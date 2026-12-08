@@ -1,0 +1,6 @@
+- 目標：感知卡頓框架（PLAN.md 同名條、TODO.md）：卡不卡改看眼睛看不看得出，以手機系統追蹤為準，照 PerfDog／Apple 每秒卡頓／只算有動畫在等的幀／放開到下一幀 100ms 判斷；之後手機上比「滑入中建、呼吸中建、靜止才建」。
+- 做到：`tool/phone_trace/perceive.py`（判斷，`perceive_test.py` 10 項過、CI 加跑）、`hitches.py` 改印每段結論、`trace_common.py` 加 presents/beat_ns/inputs/main_work。
+- 已在使用者的 vivo（USB，V2417A，0.4.4）錄 `v-cold3`，追蹤在 `%TEMP%/night-reader-phone/scene-v-cold3.pftrace`。
+- 踩到：系統幀時間軸（FrameTimeline）只有 Activity 那層 34 幀，Flutter 畫在 SurfaceView（BLAST）上的 389 幀不在裡面，`presents()` 現在取錯了。
+- 下一步：改從 SurfaceFlinger 找 SurfaceView 那層每個 buffer 換上螢幕的時刻（latch／present 的 slice 或 counter）；找不到就用繪製執行緒畫完的時刻，並在 `presents()` 註明。修好後重跑 v-cold3、m-sources，核對判斷和使用者感覺一致（書源管理、呼吸、換場起步都該判「順」）。
+- 還沒做：docs/agents/phone.md「看不看得出卡」一節（perceive.py 開頭指向它）、電腦量測降級的說明、三種建法的實驗、ADR 0036/0037。
