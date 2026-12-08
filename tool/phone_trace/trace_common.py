@@ -40,3 +40,38 @@ class Trace:
     def draws(self):
         """繪製執行緒每一幀（Rasterizer::DrawToSurfaces）。"""
         return self.slices(self.raster, 'Rasterizer::DrawToSurfaces')
+
+    def presents(self):
+        """夜讀每一幀換上螢幕的時刻（ns），取系統的幀時間軸；被丟掉的幀不算。"""
+        try:
+            rows = self.q(f"""select ts + dur as at from actual_frame_timeline_slice
+             where upid={self.upid} and present_type != 'Dropped Frame' order by at""")
+        except Exception:
+            return []
+        return sorted({r.at for r in rows})
+
+    def beat_ns(self):
+        """螢幕一拍多長（ns）：系統預定的相鄰兩次換畫面最常見的間隔。"""
+        try:
+            rows = self.q("""select ts from expected_frame_timeline_slice e
+             join process p using(upid) where p.name like '%surfaceflinger' order by ts""")
+        except Exception:
+            return None
+        gaps = sorted(b.ts - a.ts for a, b in zip(rows, rows[1:]) if b.ts > a.ts)
+        if not gaps:
+            return None
+        low = gaps[: max(1, len(gaps) // 5)]
+        return low[len(low) // 2]
+
+    def inputs(self):
+        """手指按下、放開（主執行緒收到觸控事件的時刻）。"""
+        return self.q(f"""select s.ts, s.name from slice s join thread_track tt on s.track_id=tt.id
+         where tt.utid={self.main} and s.depth=0
+           and (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%'
+             or s.name like 'dispatchInputEvent MotionEvent ACTION_UP%') order by s.ts""")
+
+    def main_work(self, lo, hi):
+        """主執行緒在 lo–hi（ns）之間超過 2ms、不是幀本身的工作。"""
+        return self.q(f"""select s.ts, s.dur, s.name from slice s join thread_track tt on s.track_id=tt.id
+         where tt.utid={self.main} and s.depth=0 and s.dur > 2000000 and s.ts < {hi} and s.ts + s.dur > {lo}
+           and s.name not in ('VsyncProcessCallback','AChoreographer_frameCallback64') order by s.ts""")
