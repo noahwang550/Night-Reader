@@ -45,7 +45,12 @@ ShelfDownloadDecision decideShelfDownload({
   required bool running,
   required bool hasNewChapters,
   required int now,
+  // 以圖／文字搜書加進書架的書（ADR 0095）：可能一次加十幾本，帶著這個標記
+  // 不自動整本下載，也不被開 App／下拉刷新／檢查更新的補排撿回去。讀者要離線
+  // 讀時自己去書籍詳情按下載。其餘入口照 ADR 0008 不變。
+  bool noAutoDownload = false,
 }) {
+  if (noAutoDownload) return ShelfDownloadDecision.leave;
   if (running || task != null && (task.isWaiting || task.isDownloading)) {
     return ShelfDownloadDecision.afterCurrentRun;
   }
@@ -59,7 +64,12 @@ ShelfDownloadDecision decideShelfDownload({
 }
 
 /// 書架上一本書要整本下載時排隊顯示的書名與總章數。
-typedef ShelfDownloadNeed = ({String bookName, int totalCount});
+/// [noAutoDownload] 是搜書加進書架時打在 [Book.variable] 的標記（ADR 0095）。
+typedef ShelfDownloadNeed = ({
+  String bookName,
+  int totalCount,
+  bool noAutoDownload,
+});
 
 /// 書架上這本書還有章節沒下載時回傳 [ShelfDownloadNeed]；不在書架、本地
 /// 書、有聲書（音訊由使用者手動下載，ADR 0055）、書源不能讀，或都下載好了
@@ -106,6 +116,7 @@ Future<ShelfDownloadNeed?> _shelfDownloadNeed(String bookUrl) async {
   return (
     bookName: book.name,
     totalCount: chapters.where(chapterIsDownloadable).length,
+    noAutoDownload: book.getVariable('noAutoDownload') == 'true',
   );
 }
 
@@ -336,6 +347,7 @@ class DownloadService extends DownloadBase
         running: activeTaskUrls.contains(bookUrl),
         hasNewChapters: hasNewChapters,
         now: DateTime.now().millisecondsSinceEpoch,
+        noAutoDownload: need.noAutoDownload,
       );
       switch (decision) {
         case ShelfDownloadDecision.queue:

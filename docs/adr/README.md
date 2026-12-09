@@ -111,6 +111,7 @@
 | [0095](0095-image-book-search-does-not-auto-download.md) | 搜書（圖片或文字）自動加入書架，但這批書不整本自動下載：ADR 0008 的例外，只限這條路徑加入的書；其他入口照舊；手動下載可用 |
 | [0096](0096-ai-agent-floating-entry.md) | AI Agent 用全 App 浮動按鈕，把既有 AI 能力整合成一個 Agent；核心閱讀不經模型、寫入先確認 |
 | [0097](0097-ai-agent-p0-conversation-budget-and-storage.md) | Agent P0 底座：對話本機存 30 天、不同步、不進備份、可手動刪；對話 24 輪、技能任務維持 36 輪，上限沿用既有旋鈕 |
+| [0098](0098-ai-agent-write-confirmation-and-animation-rhythm.md) | D1–D7 定案：寫入每次一張確認卡、差異很大才全部允許；動畫節奏沿用既有標準只補交叉引用 |
 
 ## 工程與流程
 
