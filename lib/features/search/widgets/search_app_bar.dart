@@ -31,6 +31,10 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 搜尋框右邊的 ✦：AI 找書（ADR 0060）。
   final VoidCallback onAiFind;
 
+  /// ✦ 旁邊的圖片鈕：以圖／文字搜書（ADR 0095）。選填，沒給不顯示，
+  /// 讓既有只用 AI 找書的畫面不必改。
+  final VoidCallback? onImageFind;
+
   const SearchAppBar({
     super.key,
     required this.controller,
@@ -39,6 +43,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onSearch,
     required this.onBack,
     required this.onAiFind,
+    this.onImageFind,
     this.onScopePressed,
   });
 
@@ -115,6 +120,14 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
                 onSubmitted: onSearch,
               ),
             ),
+            const SizedBox(width: AppSpacing.md),
+            if (onImageFind != null)
+              _BareAction(
+                icon: Icons.image_outlined,
+                iconSize: 24,
+                tooltip: '以圖搜書',
+                onPressed: onImageFind!,
+              ),
             const SizedBox(width: AppSpacing.md),
             _BareAction(
               icon: Icons.auto_awesome_outlined,

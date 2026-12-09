@@ -179,11 +179,13 @@ void main() {
       DownloadTask? task, {
       bool running = false,
       bool hasNewChapters = false,
+      bool noAutoDownload = false,
     }) => decideShelfDownload(
       task: task,
       running: running,
       hasNewChapters: hasNewChapters,
       now: now,
+      noAutoDownload: noAutoDownload,
     );
 
     test('queues a book with no task or a finished one', () {
@@ -193,6 +195,25 @@ void main() {
         ShelfDownloadDecision.queue,
       );
     });
+
+    test(
+      'a book marked no-auto-download is left alone even with new chapters',
+      () {
+        expect(decide(null, noAutoDownload: true), ShelfDownloadDecision.leave);
+        expect(
+          decide(
+            task(DownloadTask.statusCompleted),
+            hasNewChapters: true,
+            noAutoDownload: true,
+          ),
+          ShelfDownloadDecision.leave,
+        );
+        expect(
+          decide(task(DownloadTask.statusWaiting), noAutoDownload: true),
+          ShelfDownloadDecision.leave,
+        );
+      },
+    );
 
     test('new chapters for a running task wait for the run to end', () {
       expect(

@@ -33,7 +33,13 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 
 import 'ai_find/ai_find_page.dart';
+import 'image_find/image_find_page.dart';
 import 'widgets/search_app_bar.dart';
+
+import 'package:night_reader/core/ai_extract/title_extractor.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+
 import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';
 import 'widgets/search_scope_sheet.dart';
@@ -424,6 +430,40 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
+  /// 以圖／文字搜書（ADR 0095）：用「找書模型」抽書名，推入確認／結果頁。
+  /// 搜尋與加入先行為：搜尋送進既有搜尋框，加入書架與不自動下載標記由頁面
+  /// 的回調完成（見 ImageFindPage.onSearch / onAdd）。
+  void _onImageFind() {
+    _inputFocus.unfocus();
+    final provider = context.read<SearchProvider>();
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ImageFindPage(
+            extract: (text) async {
+              final service = await AiRepairSettings().findService();
+              if (service == null) {
+                throw const AiServiceException('還沒設定 AI 服務（找書模型）');
+              }
+              final client = AiChatClient(service);
+              return extractTitles(
+                text: text,
+                ask: (messages, cancel) =>
+                    client.complete(messages, cancelToken: cancel),
+              );
+            },
+            onSearch: (title) async {
+              // 交給既有搜尋流程；結果是否完全匹配由自動加入規則判定（後續接 DAO）。
+              _controller.text = title;
+              await provider.search(title);
+              return false;
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
   /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）。
   late final _SearchAppBarSlot _appBarSlot = _SearchAppBarSlot(
@@ -433,6 +473,7 @@ class _SearchViewState extends State<SearchView> {
     onScopePressed: _openScopeSheet,
     onBack: _onBack,
     onAiFind: _onAiFind,
+    onImageFind: _onImageFind,
   );
 
   void _openScopeSheet() {
@@ -1254,6 +1295,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
     required this.onScopePressed,
     required this.onBack,
     required this.onAiFind,
+    this.onImageFind,
   });
 
   final TextEditingController controller;
@@ -1262,6 +1304,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onScopePressed;
   final VoidCallback onBack;
   final VoidCallback onAiFind;
+  final VoidCallback? onImageFind;
 
   @override
   Size get preferredSize =>
@@ -1282,6 +1325,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
         onScopePressed: onScopePressed,
         onBack: onBack,
         onAiFind: onAiFind,
+        onImageFind: onImageFind,
       ),
     );
   }
