@@ -170,6 +170,8 @@ final class AgentCheckpoint {
 Map<String, Object?> agentMessageToJson(AiMessage message) => {
   'role': message.role,
   'content': message.content,
+  if (message.images.isNotEmpty)
+    'images': [for (final image in message.images) image.toJson()],
   if (message.reasoning.isNotEmpty) 'reasoning': message.reasoning,
   if (message.reasoningDetails.isNotEmpty)
     'reasoningDetails': message.reasoningDetails,
@@ -204,6 +206,10 @@ AiMessage agentMessageFromJson(Object? json) {
         final List<Object?> items => items,
         _ => const [],
       },
+      images: [
+        if (json['images'] case final List<Object?> images)
+          for (final image in images) AiImage.fromJson(image),
+      ],
       toolCallId: switch (json['toolCallId']) {
         final String id => id,
         _ => null,

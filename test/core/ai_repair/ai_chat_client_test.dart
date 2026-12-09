@@ -560,6 +560,53 @@ void main() {
       ],
     };
 
+    test('images go in the multimodal content array, text only stays a '
+        'string (ADR 0097)', () async {
+      final service = _Service(200, {
+        'choices': [
+          {
+            'message': {'content': 'ok'},
+          },
+        ],
+      });
+
+      await _client(service).complete([
+        const AiMessage.user(
+          ' these titles',
+          images: [
+            AiImage('YWJj', mime: 'image/png'),
+            AiImage('eHl6'),
+          ],
+        ),
+      ]);
+      final messages = (service.request!.data as Map)['messages'] as List;
+      expect(messages.first, {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': ' these titles'},
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:image/png;base64,YWJj'},
+          },
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:image/jpeg;base64,eHl6'},
+          },
+        ],
+      });
+
+      final plain = _Service(200, {
+        'choices': [
+          {
+            'message': {'content': 'ok'},
+          },
+        ],
+      });
+      await _client(plain).complete([const AiMessage.user('only text')]);
+      final plainMessages = (plain.request!.data as Map)['messages'] as List;
+      expect(plainMessages.first, {'role': 'user', 'content': 'only text'});
+    });
+
     test(
       'a tool without parameters is sent without a parameter schema',
       () async {
@@ -887,6 +934,42 @@ void main() {
         'https://openrouter.ai/api/v1/chat/completions',
       );
     });
+
+    test(
+      'images go in the responses input as input_image items (ADR 0097)',
+      () async {
+        final service = _Service(200, {
+          'output': [
+            {
+              'type': 'message',
+              'role': 'assistant',
+              'content': [
+                {'type': 'output_text', 'text': 'ok'},
+              ],
+            },
+          ],
+        });
+
+        await _client(service, baseUrl: base).complete([
+          const AiMessage.user(
+            ' names',
+            images: [AiImage('YWJj', mime: 'image/png')],
+          ),
+        ]);
+        expect((service.request!.data as Map)['input'], [
+          {
+            'role': 'user',
+            'content': [
+              {'type': 'input_text', 'text': ' names'},
+              {
+                'type': 'input_image',
+                'image_url': 'data:image/png;base64,YWJj',
+              },
+            ],
+          },
+        ]);
+      },
+    );
 
     String event(Map<String, Object?> data) =>
         'event: ${data['type']}\ndata: ${jsonEncode(data)}\n\n';
