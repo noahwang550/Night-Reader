@@ -19,6 +19,8 @@ import 'dart:io';
 /// 看過、刻意這樣命名的檔，和理由。
 const _reviewed = {
   'lib/main.dart': 'App 的進入點',
+  'lib/core/ai_agent/conversation.dart': '對話存檔與本機保存、對話預算的一組小型別',
+  'lib/core/ai_agent/tool_registry.dart': '共用工具登錄表的型別與權限分類',
   'lib/core/ai_find/ai_find_prompt.dart': '提示詞與 AI 可以下的各種指令',
   'lib/core/ai_repair/agent_loop.dart': 'AI 修復一回合的指令、結果與紀錄',
   'lib/core/ai_repair/ai_create_prompt.dart': '建立書源的提示詞、開場與要建立的網址',

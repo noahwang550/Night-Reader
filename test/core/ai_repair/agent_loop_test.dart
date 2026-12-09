@@ -548,6 +548,13 @@ void main() {
         ],
       ),
       AiMessage.tool('c1', '結果'),
+      AiMessage.user(
+        '這些書名',
+        images: [
+          AiImage('YWJj', mime: 'image/png'),
+          AiImage('eHl6'),
+        ],
+      ),
     ];
     for (final message in messages) {
       final back = agentMessageFromJson(
@@ -560,6 +567,10 @@ void main() {
       expect(back.toolCalls, message.toolCalls);
       expect(back.reasoningDetails, message.reasoningDetails);
       expect(back.responseItems, message.responseItems);
+      expect(
+        [for (final image in back.images) (image.base64, image.mime)],
+        [for (final image in message.images) (image.base64, image.mime)],
+      );
     }
   });
 }

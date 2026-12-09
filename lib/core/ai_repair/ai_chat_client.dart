@@ -19,6 +19,7 @@ final class AiMessage {
   const AiMessage(
     this.role,
     this.content, {
+    this.images = const [],
     this.toolCalls = const [],
     this.toolCallId,
     this.reasoning = '',
@@ -27,7 +28,12 @@ final class AiMessage {
   });
 
   const AiMessage.system(String content) : this('system', content);
-  const AiMessage.user(String content) : this('user', content);
+
+  /// 使用者的訊息可以帶圖片（ADR 0097）：文字照 [content]，圖片照 [images]。
+  /// 兩者一起送時，[content] 是圖片前的那句說明（例如「這些書名是什麼」）。
+  const AiMessage.user(String content, {List<AiImage> images = const []})
+    : this('user', content, images: images);
+
   const AiMessage.assistant(
     String content, {
     List<AiToolCall> toolCalls = const [],
@@ -49,6 +55,11 @@ final class AiMessage {
 
   final String role;
   final String content;
+
+  /// 這句帶的圖片（ADR 0097）。只有使用者訊息會帶；base64 只進送出給
+  /// 服務的內容，不進日誌、不進對話存檔的文字表示。
+  final List<AiImage> images;
+
   final List<AiToolCall> toolCalls;
   final String? toolCallId;
   final String reasoning;
@@ -61,6 +72,8 @@ final class AiMessage {
   AiMessage get withoutServiceData => AiMessage(
     role,
     content,
+    // 圖片是讀者給的內容，不是某個服務專有的資料，換服務照樣送。
+    images: images,
     toolCalls: [
       for (final call in toolCalls)
         AiToolCall(id: call.id, name: call.name, arguments: call.arguments),
@@ -76,7 +89,18 @@ final class AiMessage {
   /// 模式每則都要，少了回 400）。
   Map<String, Object?> toJson({bool withReasoning = false}) => {
     'role': role,
-    'content': toolCalls.isNotEmpty && content.isEmpty ? null : content,
+    // 沒圖片時照舊送字串（既有四條 AI 功能一個字都不用改）；有圖片時才
+    // 换成 OpenAI 的多模態 content 陣列（ADR 0097）。
+    'content': images.isEmpty
+        ? (toolCalls.isNotEmpty && content.isEmpty ? null : content)
+        : [
+            if (content.isNotEmpty) {'type': 'text', 'text': content},
+            for (final image in images)
+              {
+                'type': 'image_url',
+                'image_url': {'url': image.dataUrl},
+              },
+          ],
     if (role == 'assistant' && (withReasoning || reasoning.isNotEmpty))
       'reasoning_content': reasoning,
     if (_detailsToSend case final details when details.isNotEmpty)
@@ -107,6 +131,35 @@ final class AiMessage {
           }.contains(detail['format'])))
         detail,
   ];
+}
+
+/// 讀者交給 AI 的一張圖片（ADR 0097）：[base64] 是不帶 `data:` 前綴的內容，
+/// [mime] 是影像類型。[dataUrl] 是兩種協定共用的 `data:` URL。
+///
+/// 只包含格式與位元組，不做壓縮或解碼（選圖、轉正、切段由呼叫端在 isolate
+/// 做好）；base64 不進日誌：這個類別沒有 `toString`，AI 服務的錯誤也只會
+/// 帶服務回的訊息。
+final class AiImage {
+  const AiImage(this.base64, {this.mime = 'image/jpeg'});
+
+  final String base64;
+  final String mime;
+
+  String get dataUrl => 'data:$mime;base64,$base64';
+
+  /// 存進對話用的樣子：訊息的存檔格式用物件，不是 `data:` URL，日後換編碼
+  /// 也不用改存檔（[agentMessageFromJson] 讀回）。
+  Map<String, Object?> toJson() => {'base64': base64, 'mime': mime};
+
+  factory AiImage.fromJson(Object? json) {
+    if (json case {'base64': final String base64, 'mime': final String mime}) {
+      return AiImage(base64, mime: mime);
+    }
+    if (json case {'base64': final String base64}) {
+      return AiImage(base64);
+    }
+    throw const FormatException('圖片格式不對');
+  }
 }
 
 /// AI 呼叫的一個工具：[arguments] 是服務原樣給的參數 JSON 字串，[extra] 是
@@ -585,6 +638,20 @@ class AiChatClient {
                 'type': 'function_call_output',
                 'call_id': message.toolCallId,
                 'output': message.content,
+              },
+            ],
+            // 使用者的圖片訊息換成 responses 的多模態內容（ADR 0097）：
+            // `input_text` 與 `input_image` 平鋪在同一個 content 陣列；沒圖片
+            // 時照舊送一字串，既有行為不變。
+            final role when message.images.isNotEmpty => [
+              {
+                'role': role,
+                'content': [
+                  if (message.content.isNotEmpty)
+                    {'type': 'input_text', 'text': message.content},
+                  for (final image in message.images)
+                    {'type': 'input_image', 'image_url': image.dataUrl},
+                ],
               },
             ],
             final role => [
