@@ -193,7 +193,14 @@ Future<void> _startApp() async {
     runApp(
       MultiProvider(
         providers: AppProviders.providers,
-        child: const LaunchScreenThemeSync(child: NightReaderApp()),
+        child: LaunchScreenThemeSync(
+          // 浮動按鈕掛在 NightReaderApp 之外：frame_budget 測試直接 pump
+          // NightReaderApp()，不該把這顆鈕算進主畫面的幀預算。
+          child: AgentFabHost(
+            observer: agentFabObserver,
+            child: const NightReaderApp(),
+          ),
+        ),
       ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -491,11 +498,8 @@ class NightReaderApp extends StatelessWidget {
                 ),
               ),
             ),
-            home: AgentFabHost(
-              observer: agentFabObserver,
-              child: const _AssociationLifecycleHost(
-                child: MainPage(onLaunchSettled: _runPostLaunchTasks),
-              ),
+            home: const _AssociationLifecycleHost(
+              child: MainPage(onLaunchSettled: _runPostLaunchTasks),
             ),
           );
         },

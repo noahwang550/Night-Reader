@@ -50,13 +50,23 @@ class AgentFabObserver extends NavigatorObserver {
 }
 
 /// 全 App 一顆 AI Agent 浮動按鈕（ADR 0096／0098）：右下 56 玻璃圓鈕，
-/// 閱讀器頁（[AgentFabObserver] 追蹤）與鍵盤打開時隱藏，其餘畫面顯示。
-/// 掛在根層，點擊用 rootNavigatorKey 開 [AgentPage]。
-class AgentFabHost extends StatelessWidget {
+/// 閱讀器頁（[AgentFabObserver] 追蹤）與鍵盤打開時隱藏。
+///
+/// 用 [OverlayEntry] 插在 root overlay，不改動 child 的 widget 樹——直接包
+/// Stack 會讓換頁動畫的「播完」偵測失效（frame_budget 量不到段落），
+/// 所以這裡用 overlay。
+class AgentFabHost extends StatefulWidget {
   const AgentFabHost({super.key, required this.observer, required this.child});
 
   final AgentFabObserver observer;
   final Widget child;
+
+  @override
+  State<AgentFabHost> createState() => _AgentFabHostState();
+}
+
+class _AgentFabHostState extends State<AgentFabHost> {
+  OverlayEntry? _entry;
 
   Future<AiReply> _ask(List<AiMessage> messages, CancelToken cancel) async {
     final service = await AiRepairSettings().findService();
@@ -77,20 +87,52 @@ class AgentFabHost extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: observer.isReader,
-      builder: (context, isReader, _) {
-        final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-        return Stack(
-          children: [
-            child,
-            if (!isReader && !keyboardOpen)
-              Positioned(right: 20, bottom: 20, child: AgentFab(onOpen: _open)),
-          ],
-        );
-      },
+  Widget _fab(BuildContext context) {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (keyboardOpen) return const SizedBox.shrink();
+    return Positioned(
+      right: 20,
+      bottom: 20,
+      // 隔離重畫：換頁動畫的幀預算只算主畫面，別把這顆鈕算進去。
+      child: RepaintBoundary(child: AgentFab(onOpen: _open)),
     );
   }
+
+  void _insert() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _entry != null) return;
+      final overlay = Overlay.maybeOf(context, rootOverlay: true);
+      if (overlay == null) return;
+      final entry = OverlayEntry(
+        builder: (context) => ValueListenableBuilder<bool>(
+          valueListenable: widget.observer.isReader,
+          builder: (context, isReader, _) =>
+              isReader ? const SizedBox.shrink() : _fab(context),
+        ),
+      );
+      _entry = entry;
+      overlay.insert(entry);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _insert();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _insert();
+  }
+
+  @override
+  void dispose() {
+    _entry?.remove();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

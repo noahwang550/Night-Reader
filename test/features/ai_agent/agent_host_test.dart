@@ -11,6 +11,7 @@ void main() {
         home: AgentFabHost(observer: observer, child: const SizedBox()),
       ),
     );
+    await tester.pump(); // 讓 overlay entry 插入。
     expect(find.byTooltip('AI Agent'), findsOneWidget);
   });
 
@@ -24,6 +25,7 @@ void main() {
         home: AgentFabHost(observer: observer, child: const SizedBox()),
       ),
     );
+    await tester.pump();
     expect(find.byTooltip('AI Agent'), findsOneWidget);
     navigator.currentState!.push(
       MaterialPageRoute<void>(
