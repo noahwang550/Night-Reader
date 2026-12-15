@@ -81,12 +81,11 @@ class _Scenario {
   }) : launch = false;
 
   /// 開 App 這一下本身：不先等書架開好，[action] 是掛上 App（[startApp]）。
-  const _Scenario.launch(this.title)
+  const _Scenario.launch(this.title, {this.exempt})
     : action = startApp,
       prefs = _infoA,
       before = _none,
       textScale = 1.0,
-      exempt = null,
       launch = true;
 
   /// 總覽頁上顯示的說明。
@@ -365,7 +364,10 @@ final scenarios = <String, _Scenario>{
     (t) => _tapOnShelf(t, ChineseDisplay.convert(_localBook)),
   ),
   'textscale-a': _Scenario('系統字型放大到 1.5 倍（A 組欄位）', _tapBook, textScale: 1.5),
-  'launch': _Scenario.launch('開 App：書架的骨架換成書架'),
+  'launch': _Scenario.launch(
+    '開 App：書架的骨架換成書架',
+    exempt: '資料就緒直接淡入書架（ADR 0023），沒有骨架換場可對',
+  ),
   'shelf-detail': _Scenario(
     '書架長按「書籍詳情」',
     (t) => t.tap(find.text('書籍詳情')),

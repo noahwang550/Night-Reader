@@ -10,7 +10,7 @@ class AppVersion {
 
   static AppVersion? _cached;
 
-  /// 已經讀到的版本；App 啟動時就先讀好（`configureDependencies`），畫面
+  /// 已經讀到的版本；進場播完後就讀好（`startDeferredDependencies`），畫面
   /// 第一次建時不必等。
   static AppVersion? get cached => _cached;
 

@@ -22,15 +22,21 @@ void main() {
   /// 書架的內容建了幾次（[SkeletonSwitcher.builder]）。
   var contentBuilds = 0;
 
+  Future<void> slowPrepared() => Future<void>.delayed(
+    LaunchEntranceMotion.readyBudget + const Duration(milliseconds: 1),
+  );
+
   /// 像主頁：頁首左右各一顆玻璃按鈕，內容是書架的骨架換場。
   Widget host({
     required bool loading,
     Widget? later,
     CoverWait? waitForCovers,
+    Future<void> Function()? prepared,
   }) => MaterialApp(
     theme: buildAppTheme(AppStyle.paper, Brightness.light),
     home: LaunchEntrance(
       onFinished: () => finished++,
+      prepared: prepared,
       child: Scaffold(
         appBar: GlassNavHeader(
           morph: true,
@@ -109,12 +115,19 @@ void main() {
                   LaunchEntranceMotion.breathCycle * 1.5)
               .inMilliseconds ~/
           16 +
-      10;
+      40;
 
-  /// 第一幀之後：準備工作做完的那一格畫完、隔 idle，這一格開始長骨架。
-  Future<void> startGrowing(WidgetTester tester) async {
-    await tester.pump();
-    await tester.pump(LaunchEntranceMotion.idle);
+  /// 第一幀之後推進到開始長骨架（資料未就緒：等過直出的等待預算、隔 idle）。
+  Future<void> startGrowing(WidgetTester tester, {int frames = 80}) async {
+    for (var i = 0; i < frames; i++) {
+      final motion = motionOf(tester);
+      if (motion.skeleton.value > 0 ||
+          motion.screen.playing ||
+          motion.isFinished) {
+        return;
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+    }
   }
 
   /// 推進一格。定格畫面照一般的畫法拍（ADR 0035），圖要讓出真實時間才拿
@@ -237,9 +250,42 @@ void main() {
     )!;
     await tester.pump();
     expect(tester.takeException(), isStateError, reason: '錯誤照樣回報');
+    await tester.pump(LaunchEntranceMotion.readyBudget);
     await tester.pump(LaunchEntranceMotion.idle);
     await tester.pump(const Duration(milliseconds: 16));
     expect(motion.skeleton.value, greaterThan(0), reason: '不能停在底色');
+  });
+
+  testWidgets('data ready in time skips the skeleton and fades the shelf in', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(loading: false));
+    final motion = motionOf(tester);
+    for (var i = 0; i < 30 && !motion.isDirect; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(motion.isDirect, isTrue);
+    expect(motion.skeleton.value, 0, reason: '不長骨架');
+    expect(motion.breathing.value, isFalse, reason: '不呼吸');
+    expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
+    expect(motion.skeleton.value, 0, reason: '整段都沒有長骨架');
+    expect(find.text('內容'), findsOneWidget);
+    await tester.pump(LaunchEntranceMotion.directReveal ~/ 2);
+    expect(motion.screen.playing, isTrue, reason: '淡入還沒播完');
+    expect(finished, 0);
+    await tester.pump(LaunchEntranceMotion.directReveal);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(paintedGlass(tester), greaterThan(0), reason: '換回真的畫面');
+    expect(find.text('內容'), findsOneWidget);
+    expect(finished, 1);
+
+    // 之後重新載入只換書架，不再播一次進場。
+    await tester.pumpWidget(host(loading: true));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(host(loading: false));
+    await tester.pumpAndSettle();
+    expect(finished, 1, reason: '進場只結束一次');
   });
 
   testWidgets('breathes only idle after the skeleton has grown', (
@@ -301,7 +347,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('內容'), findsNothing);
 
-    // 骨架出現播完（0.6 秒）：長完停的時候拍下骨架畫面、換成內容拍下換好
+    // 骨架出現播完（0.3 秒）：長完停的時候拍下骨架畫面、換成內容拍下換好
     // 的畫面、換回骨架；停 idle 就換場、不呼吸，之後只貼兩張圖。
     final motion = motionOf(tester);
     while (!motion.screen.captured) {
@@ -317,8 +363,8 @@ void main() {
     // 換上骨架那張圖的那一格畫完，下一格開始掃。
     await frame(tester);
     await frame(tester);
-    await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
-    expect(crossfading(tester), isTrue, reason: '換場的 0.6 秒裡只貼兩張圖');
+    await tester.pump(LaunchEntranceMotion.revealDuration ~/ 2);
+    expect(crossfading(tester), isTrue, reason: '換場的 0.3 秒裡只貼兩張圖');
     expect(finished, 0);
     // 換場中按下：底下已經是換好的真畫面，換場直接播完，這一下交給它。
     await tester.tap(find.byIcon(Icons.menu), warnIfMissed: false);
@@ -326,7 +372,7 @@ void main() {
     await tester.pump();
     expect(crossfading(tester), isFalse, reason: '按下就換回真的畫面');
 
-    await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+    await tester.pump(LaunchEntranceMotion.revealDuration ~/ 2);
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
     expect(paintedGlass(tester), greaterThan(0), reason: '換回真的畫面，玻璃照常畫');
@@ -339,7 +385,7 @@ void main() {
 
   testWidgets('pictures taken while the grown skeleton is still: no breath, '
       'the sweep starts once idle has passed', (tester) async {
-    await tester.pumpWidget(host(loading: false));
+    await tester.pumpWidget(host(loading: false, prepared: slowPrepared));
     await startGrowing(tester);
     final motion = motionOf(tester);
     while (!motion.screen.captured) {
@@ -387,11 +433,13 @@ void main() {
   testWidgets('a screen size change mid-crossfade ends it and shows the real '
       'screen at once', (tester) async {
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(host(loading: false));
+    await tester.pumpWidget(host(loading: false, prepared: slowPrepared));
     await startGrowing(tester);
-    await tester.pump(const Duration(milliseconds: 620));
-    await tester.pump(LaunchEntranceMotion.idle);
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(LaunchEntranceMotion.growDuration);
+    while (!motionOf(tester).screen.captured &&
+        !motionOf(tester).screen.playing) {
+      await frame(tester);
+    }
     expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
     await tester.pump(const Duration(milliseconds: 100));
     expect(crossfading(tester), isTrue);
@@ -430,13 +478,18 @@ void main() {
 
   testWidgets('reloading mid-reveal ends the crossfade and grows the skeleton '
       'back live, without errors', (tester) async {
-    Widget at({required bool loading}) =>
-        host(loading: loading, waitForCovers: CoverWait.onDevice);
+    Widget at({required bool loading}) => host(
+      loading: loading,
+      waitForCovers: CoverWait.onDevice,
+      prepared: slowPrepared,
+    );
     await tester.pumpWidget(at(loading: false));
     await startGrowing(tester);
-    await tester.pump(const Duration(milliseconds: 650));
-    await tester.pump(LaunchEntranceMotion.idle);
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(LaunchEntranceMotion.growDuration);
+    while (!motionOf(tester).screen.captured &&
+        !motionOf(tester).screen.playing) {
+      await frame(tester);
+    }
     expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
     await tester.pump(const Duration(milliseconds: 200));
     expect(crossfading(tester), isTrue);
@@ -492,7 +545,11 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        host(loading: false, waitForCovers: CoverWait.onDevice),
+        host(
+          loading: false,
+          waitForCovers: CoverWait.onDevice,
+          prepared: slowPrepared,
+        ),
       );
       await startGrowing(tester);
       final motion = motionOf(tester);
@@ -514,7 +571,7 @@ void main() {
 
     testWidgets('the shelf built under the grown skeleton is neither drawn '
         'nor tappable', (tester) async {
-      await tester.pumpWidget(host(loading: false));
+      await tester.pumpWidget(host(loading: false, prepared: slowPrepared));
       await startGrowing(tester);
       final motion = motionOf(tester);
       while (!motion.screen.captured) {
@@ -545,7 +602,7 @@ void main() {
         host(loading: true, waitForCovers: CoverWait.onDevice),
       );
       await startGrowing(tester);
-      await tester.pump(const Duration(milliseconds: 620));
+      await tester.pump(LaunchEntranceMotion.growDuration);
       await tester.pump(LaunchEntranceMotion.idle);
       await tester.pump(LaunchEntranceMotion.pause * 2);
       expect(tester.hasRunningAnimations, isTrue, reason: '書還沒到，骨架照常呼吸');
@@ -561,8 +618,11 @@ void main() {
     testWidgets('a reload after the pictures are taken, before the sweep, '
         'drops them, breathes, prepares again once the breath rests, and '
         'still ends the entrance once', (tester) async {
-      Widget at({required bool loading}) =>
-          host(loading: loading, waitForCovers: CoverWait.onDevice);
+      Widget at({required bool loading}) => host(
+        loading: loading,
+        waitForCovers: CoverWait.onDevice,
+        prepared: slowPrepared,
+      );
       await tester.pumpWidget(at(loading: false));
       await startGrowing(tester);
       final motion = motionOf(tester);
@@ -598,6 +658,7 @@ void main() {
           data: MediaQuery.of(context).copyWith(disableAnimations: reduce),
           child: LaunchEntrance(
             onFinished: () => finished++,
+            prepared: slowPrepared,
             child: Column(
               children: [
                 const LaunchSkeleton(child: SizedBox(width: 40, height: 40)),
@@ -643,6 +704,17 @@ void main() {
       }
       expect(find.text('內容'), findsOneWidget);
       expect(finished, 1);
+    });
+
+    testWidgets('reduced motion with data ready shows content without a '
+        'fade or skeleton', (tester) async {
+      await tester.pumpWidget(bare(loading: false, reduce: true));
+      for (var i = 0; i < 10; i++) {
+        await frame(tester);
+      }
+      expect(find.text('內容'), findsOneWidget);
+      expect(finished, 1);
+      expect(tester.hasRunningAnimations, isFalse);
     });
 
     testWidgets('a reload halfway through the pictures turns the header back '

@@ -929,7 +929,7 @@ ADR 0055 的播放器（`lib/features/audiobook/audiobook_player.dart`），讀�
 | 拍好 | 真的畫面（換回原本的樣子），照常點；開 App 時骨架照常呼吸 | 換上「之前」（`play`）；沒在換場（`finish`、新的一輪、減少動態時 `play`） | 不一樣：`play` 換內容的回呼裡又叫一次 `play`，第二次接手同一輪，第一次的等待永遠不完成 |
 | 換上「之前」 | 停在「之前」那張圖；按下就直接播完、交給底下 | 停一下（這一格畫完、做完 `settle`）；沒在換場（按下、畫面大小變了、`finish`、`settle` 裡結束） | 一樣 |
 | 停一下 | 同上（ADR 0025 的預留停頓，`gap`） | 換場中；沒在換場 | 一樣 |
-| 換場中 | 兩張圖照每個像素的橫向位置混合 0.6 秒；按下就直接播完、交給底下 | 沒在換場（播完、按下、畫面大小變了、`finish`、新的一輪） | 一樣 |
+| 換場中 | 兩張圖照每個像素的橫向位置混合（骨架路徑 0.3 秒；資料就緒直出 0.18 秒整片淡入）；按下就直接播完、交給底下 | 沒在換場（播完、按下、畫面大小變了、`finish`、新的一輪） | 一樣 |
 
 **不收進階段的**：
 
@@ -1175,8 +1175,8 @@ Codex 審查逐入口對照新舊，沒有找到行為改變；找到的三處�
 
 | 階段 | 讀者看到什麼 | 可以走到 | 現在一樣嗎 |
 |---|---|---|---|
-| 底色 | 第一幀只畫底色，和系統啟動畫面一樣；等開 App 的準備工作、清記憶體、停 idle | 長出；呼吸（減少動態：骨架直接到位） | 一樣 |
-| 長出 | 整個畫面照骨架換場的方式由左而右長出骨架 0.6 秒，不呼吸、長到最深；書架資料在這時到的，最早在長完的通知時要求呼吸前準備 | 長完（長完那一格畫完） | 一樣 |
+| 底色 | 第一幀只畫底色，和系統啟動畫面一樣；等開 App 的準備工作：很快完成就直出（`_enterDirect`，跳過骨架），否則清記憶體、停 idle | 長出；呼吸（減少動態：骨架直接到位）；直出（資料就緒，`_direct`） | 一樣 |
+| 長出 | 整個畫面照骨架換場的方式由左而右長出骨架 0.3 秒，不呼吸、長到最深；書架資料在這時到的，最早在長完的通知時要求呼吸前準備 | 長完（長完那一格畫完） | 一樣（2026-12-15 時長見 ADR 0023） |
 | 長完 | 骨架靜止在最深；書架資料已經到了就在底下建好、等封面、拍好兩張定格畫面，清記憶體，再停 idle | 呼吸 | 一樣 |
 | 呼吸 | 由左而右呼吸一口（0.6 秒一輪），呼吸時底下不做事 | 收住中（停滿半輪，而且書架要換場或要在收住後準備） | 一樣 |
 | 收住中 | 每個位置把這一口呼完、停在最深 | 收住了（最後一個位置停好的那一格畫完） | 一樣 |
@@ -1188,7 +1188,7 @@ Codex 審查逐入口對照新舊，沒有找到行為改變；找到的三處�
 |---|---|---|---|
 | 還沒 | 頁首按鈕、標題、分頁列與書架都是骨架；呼吸前拍定格畫面的那幾格，底下的書架、頁首與分頁列暫時換成真的，螢幕上蓋著「之前」那張圖，看起來還是骨架 | 等收住（書架要換場）；換場中（書架一開始就是內容：按鈕直接到位，這一下就是換場） | 一樣 |
 | 等收住 | 同上，骨架照上一張表走 | 換場中（骨架收住了） | 一樣 |
-| 換場中 | 從開始處理定格換場起：呼吸前拍好的，換上「之前」那張就開始；還沒拍的（書架晚到）這時才拍、清記憶體、停 idle；整個主頁面照兩張圖由左而右換過去 0.6 秒（`SnapshotSweep`）。減少動態時直接換好 | 結束（播完、按下、畫面大小變了；放開收住的骨架之後才算） | 一樣 |
+| 換場中 | 從開始處理定格換場起：呼吸前拍好的，換上「之前」那張就開始；還沒拍的（書架晚到）這時才拍、清記憶體、停 idle；整個主頁面照兩張圖由左而右換過去 0.3 秒（資料就緒直出時是整片淡入 0.18 秒；`SnapshotSweep`）。減少動態時直接換好 | 結束（播完、按下、畫面大小變了；放開收住的骨架之後才算） | 一樣（2026-12-15 時長見 ADR 0023） |
 | 結束 | 真的畫面；背景工作從這之後才開始；之後才建的骨架照一般的節奏呼吸 | （不再換；書架之後重新載入只換書架） | 一樣 |
 
 **不收進階段的**：
@@ -1202,7 +1202,7 @@ Codex 審查逐入口對照新舊，沒有找到行為改變；找到的三處�
 - 書架骨架切換（`SkeletonSwitcher`）的 `_resting`、`_snapshotting`、`_reveal`：`_resting` 是它這一次等呼吸前準備或收住的 `Future`，`_snapshotting` 是它交給進場的定格換場（同一次進場共用的那一個，每一輪拍圖與播放由定格換場自己記），`_reveal` 是這一輪等封面，等完後留著給已經建好的內容用。等待回來比它是不是同一個；三個會同時成立（書架早到、等過封面、拍好圖之後等收住時都在）。它們等的階段就是上面兩張表，不另外收成一個狀態。
 - `LaunchSkeleton._passThrough`：建立時定下要不要畫骨架，之後不變；拍定格畫面時頁首暫時換成真的，這時才建的也一直直接畫。不是階段。
 
-**查過、沒修的**：減少動態、而且書架的骨架切換建立時就已經是內容時，`revealNow` 在建畫面途中把已經建好的頁首換成真的，除錯版報「建畫面途中要求重建」（改前改後都有，Codex 審查重現）。正式版是不是同一輪就重建沒有驗證；要避開得讓頁首第一次建就讀到對的樣子，或把通知延到下一格（頁首會多一格骨架）。開 App 時書架的資料讀取還沒回來，第一幀的骨架切換一定還在載入，碰不到，留著。
+**查過、沒修的**：減少動態、而且書架的骨架切換建立時就已經是內容時，`revealNow` 在建畫面途中把已經建好的頁首換成真的，除錯版報「建畫面途中要求重建」（改前改後都有，Codex 審查重現）。2026-12-15 由 `LaunchEntranceMotion._setRevealed` 修掉：建畫面途中先記著，下一格（post-frame）才通知，不在 build 中要求祖先重建。
 
 **改後**：
 
@@ -1213,5 +1213,13 @@ Codex 審查逐入口對照新舊，沒有找到行為改變；找到的三處�
 | 減少動態、長完停過 idle 各自設 `_breathScheduled` 與 `_breathing` | 都經過 `_breathe()`，換到呼吸並通知骨架 |
 
 對外的 `LaunchEntranceMotion`（`revealStarted`、`breathSettled`、`preparing`、`isFinished`、`requestPreparation`、`capture`、`reveal`、`revealNow`）不變；讀者看到的都一樣。
+
+**2026-12-15（ADR 0023）新增的直出路徑與等待預算**：
+
+- `_LaunchEntranceState` 多了 `_readyBudget`、`_readyTimer`：首幀後記下 `prepared` 並開始 `LaunchEntranceMotion.readyBudget`（200ms）計時；進場被拆掉時 `dispose` 一起取消計時器、完成預算。`prepared` 做完、等過一格畫面後，若 `contentReady`（`SkeletonSwitcher` 每次建畫面用 `LaunchEntranceMotion.noteContentReady(!loading)` 回報）為 true 且預算未到，`_enterDirect` 直接把 `_Timeline` 換成「收住了」、完成 `_pauseOver`、把 `direct` 通知設為 true（`isDirect`）；否則照舊清記憶體、停 50ms 長骨架。
+- `LaunchEntranceMotion.isDirect`／`direct`：直出時 `SkeletonSwitcher` 的 `_entering` 不成立，畫面上沒有骨架層，收到 `direct` 通知就等封面並呼叫 `reveal`；`reveal` 跳過 `settleBreath`，用 `directReveal` 180ms、`sweep: false` 播兩張定格畫面的整片淡入。`_Timeline.settled` 同時讓 `requestPreparation` 回 null、`settleBreath` 立刻完成，和骨架路徑分開。
+- `SkeletonSwitcher` 多聽 `entrance.direct`；`LaunchSkeleton` 的 `_revealed` 一樣在 `reveal` 的 `change` 時變 true，頁首與分頁列跟整張圖一起出現。
+- 資料未就緒的骨架路徑時長改成 `LaunchEntranceMotion.growDuration` 300ms、`revealDuration` 300ms、`idle` 50ms；呼吸 0.6 秒一輪與 `pause` 300ms 不變。`SkeletonSwitcher` 第一次換場傳 `LaunchEntranceMotion.revealDuration` 給 `entrance.reveal`，之後重新載入仍照 `SkeletonReveal.defaultDuration` 600ms。
+- 網路封面在 `LaunchEntrance.finished` 前不建 `Image`（`BookCoverWidget` 等 `LaunchEntrance.finished` 與 `NetworkService.ready` 後重畫）；首幀前只初始化首屏必需相依性，`startDeferredDependencies` 等服務在進場播完後才跑。
 
 換結構時自己弄出、合併前修掉的（Codex 審查找到）：拿掉 `LaunchSkeleton._passThrough` 改看 `_motion` 時，拍定格畫面途中才建、之後被搬到別處重掛的按鈕會變回骨架、按不到，`_passThrough` 留回去；`revealNow` 通知頁首時還讀到「還沒換」，`_finish` 放開骨架時已經讀到「結束」，兩處都改回改前的先後。

@@ -18,6 +18,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/app_providers.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/main.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
@@ -31,6 +35,24 @@ import '../../support/screenshot.dart';
 const _width = 393.0;
 const _height = 852.0;
 const _frame = Duration(milliseconds: 16);
+
+/// 第一次讀書架超過直出的等待預算：強制走資料未就緒的骨架換場。
+class _SlowFirstLoadBookDao extends BookDao {
+  _SlowFirstLoadBookDao(super.db);
+
+  var _first = true;
+
+  @override
+  Future<List<Book>> getInBookshelf() async {
+    if (_first) {
+      _first = false;
+      await Future<void>.delayed(
+        LaunchEntranceMotion.readyBudget + const Duration(milliseconds: 1),
+      );
+    }
+    return super.getInBookshelf();
+  }
+}
 
 /// 一格畫面：像素（RGBA）與這一格圖層樹的合成負擔。
 class _Shot {
@@ -123,9 +145,9 @@ const _regions = <String, Rect>{
   '搜尋鈕': Rect.fromLTRB(320, 760, 393, 830),
 };
 
-/// 一段換場的格數（0.6 秒，一格 16ms）。
+/// 一段換場的格數（0.3 秒，一格 16ms）。
 final int _span =
-    (SkeletonReveal.defaultDuration.inMicroseconds / _frame.inMicroseconds)
+    (LaunchEntranceMotion.revealDuration.inMicroseconds / _frame.inMicroseconds)
         .ceil();
 
 /// 骨架離開元件樹後多錄幾格：骨架層留到換場播完才拿掉（ADR 0035），之後
@@ -138,7 +160,7 @@ List<double> _alphas(int width, int k, int start) {
   final progress =
       ((k - start) *
               _frame.inMicroseconds /
-              SkeletonReveal.defaultDuration.inMicroseconds)
+              LaunchEntranceMotion.revealDuration.inMicroseconds)
           .clamp(0.0, 1.0);
   return [
     for (var x = 0; x < width; x++)
@@ -167,6 +189,10 @@ void main() {
         await setUpApp(prefs: {'themeMode': mode});
         await seedLibrary(withContent: false);
         await seedCovers(covers);
+        final slow = _SlowFirstLoadBookDao(getIt<AppDatabase>());
+        getIt
+          ..unregister<BookDao>()
+          ..registerSingleton<BookDao>(slow);
       });
 
       await tester.pumpWidget(

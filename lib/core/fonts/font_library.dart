@@ -66,6 +66,10 @@ class FontLibrary {
   final Map<AppFont, Future<bool>> _pending = {};
   final ValueNotifier<int> _changes = ValueNotifier(0);
 
+  /// 開 App 首幀前不下載缺少的字型（ADR 0023）；[releaseDownloads] 放開。
+  bool _holdDownloads = false;
+  final Map<AppFont, Completer<bool>> _held = {};
+
   /// 有字型變成可用時通知。
   Listenable get changes => _changes;
 
@@ -89,15 +93,71 @@ class FontLibrary {
   /// 字）；還沒下載的在背景下載，好了再換上。
   Future<void> start(Iterable<AppFont> selected) async {
     await _deleteLeftoverParts();
+    final loads = <Future<void>>[];
+    for (final font in selected) {
+      if (_fileOf(font) == null) continue;
+      final file = await _fileFor(font);
+      if (await _isComplete(file, _fileOf(font)!)) {
+        loads.add(_ensureNow(font).then((_) {}));
+      } else {
+        unawaited(ensure(font));
+      }
+    }
+    await Future.wait(loads);
+  }
+
+  /// 開 App 首幀前呼叫：只註冊已經下載好的 [selected]，不等缺少的、也不
+  /// 發下載（ADR 0023）。缺少的在進場播完後由 [startDeferred] 處理。
+  Future<void> loadDownloaded(Iterable<AppFont> selected) async {
+    final loads = <Future<void>>[];
+    for (final font in selected) {
+      if (_fileOf(font) == null) continue;
+      final file = await _fileFor(font);
+      if (await _isComplete(file, _fileOf(font)!)) {
+        loads.add(_ensureNow(font).then((_) {}));
+      }
+    }
+    await Future.wait(loads);
+  }
+
+  /// 首幀前扣住缺少字型的下載：`ensure` 先等，畫面與進場期間不發網路請求。
+  void holdDownloads() => _holdDownloads = true;
+
+  /// 放開扣住的下載：之前在等 `ensure` 的字型這時才開始下載。
+  void releaseDownloads() {
+    if (!_holdDownloads) return;
+    _holdDownloads = false;
+    final held = Map.of(_held);
+    _held.clear();
+    for (final MapEntry(key: font, value: completer) in held.entries) {
+      unawaited(
+        ensure(font).then(
+          (ok) {
+            if (!completer.isCompleted) completer.complete(ok);
+          },
+          onError: (Object _, StackTrace _) {
+            if (!completer.isCompleted) completer.complete(false);
+          },
+        ),
+      );
+    }
+  }
+
+  /// 開 App 首幀後（進場播完）呼叫：清掉上次下載一半的檔、載入已下載好的
+  /// [selected]，缺少的開始下載（ADR 0023）。
+  Future<void> startDeferred(Iterable<AppFont> selected) async {
+    releaseDownloads();
     final wanted = {
       for (final font in selected)
         if (_fileOf(font) != null) font,
     };
+    if (wanted.isEmpty) return;
+    await _deleteLeftoverParts();
     final loads = <Future<void>>[];
     for (final font in wanted) {
       final file = await _fileFor(font);
       if (await _isComplete(file, _fileOf(font)!)) {
-        loads.add(ensure(font).then((_) {}));
+        loads.add(_ensureNow(font).then((_) {}));
       } else {
         unawaited(ensure(font));
       }
@@ -108,6 +168,16 @@ class FontLibrary {
   /// 讓 [font] 可以用：沒下載就下載、核對，再註冊。回傳是否可以用。同一套
   /// 同時被要求時共用同一次下載。
   Future<bool> ensure(AppFont font) {
+    final spec = _fileOf(font);
+    if (spec == null) return Future.value(true);
+    if (_notifier(font).value is FontReady) return Future.value(true);
+    if (_holdDownloads) {
+      return (_held[font] ??= Completer<bool>()).future;
+    }
+    return _ensureNow(font);
+  }
+
+  Future<bool> _ensureNow(AppFont font) {
     final spec = _fileOf(font);
     if (spec == null) return Future.value(true);
     if (_notifier(font).value is FontReady) return Future.value(true);

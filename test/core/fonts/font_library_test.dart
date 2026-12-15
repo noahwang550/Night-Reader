@@ -132,6 +132,36 @@ void main() {
     expect(fresh.familyOf(AppFont.notoSerifTc), 'TestFamily');
   });
 
+  test('loadDownloaded registers a ready font without downloading a missing '
+      'one', () async {
+    File('${dir.path}/test.ttf').writeAsBytesSync(good);
+    final fonts = library(served: good);
+    await fonts.loadDownloaded([AppFont.wenkaiTc]);
+    expect(registered, ['TestFamily']);
+    expect(adapter.requests, 0);
+
+    File('${dir.path}/test.ttf').deleteSync();
+    final fresh = library(served: good);
+    await fresh.loadDownloaded([AppFont.notoSerifTc]);
+    expect(fresh.familyOf(AppFont.notoSerifTc), isNull);
+    expect(adapter.requests, 0, reason: '首幀前不發下載');
+  });
+
+  test('held downloads start only after releaseDownloads', () async {
+    final fonts = library(served: good);
+    fonts.holdDownloads();
+    final pending = fonts.ensure(AppFont.wenkaiTc);
+    await pumpEventQueue();
+    expect(adapter.requests, 0, reason: '進場期間不發下載');
+
+    fonts.releaseDownloads();
+    await pumpEventQueue();
+    expect(adapter.requests, 1);
+    adapter.gate.complete();
+    expect(await pending, isTrue);
+    expect(fonts.familyOf(AppFont.wenkaiTc), 'TestFamily');
+  });
+
   test(
     'a file that cannot be registered is deleted and downloaded again',
     () async {

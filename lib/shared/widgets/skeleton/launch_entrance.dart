@@ -12,19 +12,21 @@ import 'skeleton_reveal.dart';
 import 'snapshot_sweep.dart';
 
 /// 開 App 的進場（ADR 0025）：系統啟動畫面只有底色，Flutter 第一幀也只畫
-/// 底色；開 App 的準備工作（[prepared]）做完、畫面畫完，先清掉開 App 留下
-/// 的記憶體（[_collectGarbage]），再隔 [LaunchEntranceMotion.idle]，
-/// 整個畫面才照骨架換場（[SkeletonReveal]）的方式與時長長出骨架：書架、頁首
-/// 的標題與兩側按鈕、底部分頁列（書架以外用 [LaunchSkeleton]）。長出時骨架
-/// 不呼吸、長到最深；長完、書也讀到了，就在靜止的畫面上一次準備好書架與
-/// 封面，把骨架畫面與換好的畫面各畫成一張圖、換回骨架，清掉建書架留下的
-/// 記憶體，再停 [LaunchEntranceMotion.idle] 就換場，不呼吸（ADR 0035）：換場
-/// 的 0.6 秒只把兩張圖照每個像素的橫向位置混合（[SnapshotSweep]，ADR
-/// 0031），頁首、分頁列與書架照同一條曲線由左而右換過去。長完時書還沒讀到
-/// （或準備到一半放棄），停 [LaunchEntranceMotion.idle] 後由左而右呼吸一口
-/// 等它（[Skeleton] 底下的呼吸看這裡的 [LaunchEntranceMotion.breathing]）；
-/// 呼吸時底下不做事，收住、停在最深後才準備、拍圖，再隔
-/// [LaunchEntranceMotion.idle] 換場。動畫在動的每一格，主執行緒都不做別的事。
+/// 底色；開 App 的準備工作（[prepared]）很快做完、書架內容也可以顯示時，
+/// 不長骨架，直接以約 [LaunchEntranceMotion.directReveal] 的整頁淡入顯示
+/// 書架（ADR 0023）。資料還沒就緒時才照 [SkeletonReveal] 的方式長出骨架
+/// （[LaunchEntranceMotion.growDuration]）：書架、頁首的標題與兩側按鈕、
+/// 底部分頁列（書架以外用 [LaunchSkeleton]）。長出時骨架不呼吸、長到最深；
+/// 長完、書也讀到了，就在靜止的畫面上一次準備好書架與封面，把骨架畫面與
+/// 換好的畫面各畫成一張圖、換回骨架，清掉建書架留下的記憶體，再停
+/// [LaunchEntranceMotion.idle] 就換場，不呼吸（ADR 0035）：換場的時長見
+/// [LaunchEntranceMotion.revealDuration]，只把兩張圖照每個像素的橫向位置
+/// 混合（[SnapshotSweep]，ADR 0031），頁首、分頁列與書架照同一條曲線由左而
+/// 右換過去。長完時書還沒讀到（或準備到一半放棄），停
+/// [LaunchEntranceMotion.idle] 後由左而右呼吸一口等它（[Skeleton] 底下的
+/// 呼吸看這裡的 [LaunchEntranceMotion.breathing]）；呼吸時底下不做事，收住、
+/// 停在最深後才準備、拍圖，再隔 [LaunchEntranceMotion.idle] 換場。動畫在動
+/// 的每一格，主執行緒都不做別的事。
 ///
 /// 包在主頁面外面；底下的頁首（`GlassNavHeader`）、分頁列與書架用
 /// [maybeOf] 取得進場的狀態。從主頁面推出去的頁面不在底下，不受影響。
@@ -44,8 +46,8 @@ class LaunchEntrance extends StatefulWidget {
   final VoidCallback? onFinished;
 
   /// 開 App 的準備工作（讀書架、載入繁簡字典）做完時完成；第一幀畫完後
-  /// 呼叫。資料回來會讓畫面重建一次，等它做完才開始長骨架，這次重建不會
-  /// 落在長出的第一格。null 時第一幀畫完就開始。
+  /// 呼叫。資料回來會讓畫面重建一次，等它做完才決定直接顯示書架或開始長
+  /// 骨架，這次重建不會落在長出的第一格。null 時第一幀畫完就開始。
   final Future<void> Function()? prepared;
 
   static LaunchEntranceMotion? maybeOf(BuildContext context) => context
@@ -137,11 +139,25 @@ class LaunchEntranceMotion {
   /// 每個位置剛好呼一口（使用者 2026-10-23 選「固定停一口氣」）。
   static const Duration pause = breath;
 
+  /// 資料就緒直接顯示書架時，準備工作最多在首幀後等多久；超過就照資料
+  /// 未就緒的骨架路徑（ADR 0023）。
+  static const Duration readyBudget = Duration(milliseconds: 200);
+
+  /// 資料未就緒時骨架長出的時長（ADR 0023，原 0.6 秒）。
+  static const Duration growDuration = Duration(milliseconds: 300);
+
+  /// 骨架長完、兩張定格畫面拍好後，定格換場的時長（ADR 0023，原 0.6 秒）。
+  static const Duration revealDuration = Duration(milliseconds: 300);
+
+  /// 資料就緒、直接顯示書架時的整頁淡入時長（ADR 0023）。
+  static const Duration directReveal = Duration(milliseconds: 180);
+
   /// 主執行緒的一段工作做完後，隔多久才播下一段動畫：開 App 的準備工作
   /// 之後才長骨架、長完的重建之後才呼吸、拍完兩張定格畫面之後才換場。
   /// 動畫的每一格都不和工作擠在一起，手機慢的時候工作拖長，間隔照樣在
-  /// （使用者 2026-10-24 定的，原本是從開始拍起至少停 0.15 秒）。
-  static const Duration idle = AppMotion.stillGap;
+  /// （使用者 2026-10-24 定的，原本是從開始拍起至少停 0.15 秒）。開 App
+  /// 的等待預算依 ADR 0023 從 0.1 秒壓到 0.05 秒。
+  static const Duration idle = Duration(milliseconds: 50);
 
   /// 換場前收住骨架的呼吸（[reveal]）：拍定格畫面的那幾格畫面一定停住，
   /// 呼吸到一半定住就是頓一下（使用者 2026-10-23 在手機上看到的）；先讓
@@ -153,6 +169,24 @@ class LaunchEntranceMotion {
   /// 重建落在靜止的畫面上，呼吸的第一格才不會跟著重。
   ValueListenable<bool> get breathing => _breathing;
   final ValueNotifier<bool> _breathing = ValueNotifier(false);
+
+  /// 資料在首幀後很快準備好：不長骨架，直接淡入書架（ADR 0023）。
+  bool get isDirect => _direct.value;
+  ValueListenable<bool> get direct => _direct;
+  final ValueNotifier<bool> _direct = ValueNotifier(false);
+
+  /// 書架內容已經可以顯示（`SkeletonSwitcher.loading` 為 false）。
+  bool get contentReady => _contentReady;
+  bool _contentReady = false;
+  final Completer<void> _contentReadyFirst = Completer<void>();
+  Future<void> get whenContentReady => _contentReadyFirst.future;
+
+  /// `SkeletonSwitcher` 在每次建畫面時告訴進場內容是不是可以顯示了。
+  void noteContentReady(bool ready) {
+    if (_contentReady == ready) return;
+    _contentReady = ready;
+    if (ready && !_contentReadyFirst.isCompleted) _contentReadyFirst.complete();
+  }
 
   /// 整段進場已經結束：之後才建的骨架照一般的節奏呼吸。
   bool get isFinished => _reveal == _Reveal.done;
@@ -204,17 +238,17 @@ class LaunchEntranceMotion {
         change: () {
           change();
           shown = true;
-          if (!_disposed) _revealed.value = true;
+          _setRevealed(true);
         },
         restore: () {
           restore();
           shown = false;
-          if (!_disposed) _revealed.value = false;
+          _setRevealed(false);
         },
       );
     } finally {
       // 拍到一半就放棄（書架又回到載入中、被拆掉）：頁首與分頁列換回骨架。
-      if (shown && !_disposed) _revealed.value = false;
+      if (shown) _setRevealed(false);
       donePreparing();
     }
   }
@@ -235,14 +269,14 @@ class LaunchEntranceMotion {
       return;
     }
     _reveal = _Reveal.waiting;
-    await settleBreath();
+    if (!isDirect) await settleBreath();
     // 等的期間整個進場被拆掉了（例如 App 換掉主頁面）：不再換場。
     if (_disposed) return;
     _reveal = _Reveal.playing;
     final captured = screen.captured;
     await screen.play(
-      duration: duration,
-      sweep: sweep,
+      duration: isDirect ? directReveal : duration,
+      sweep: isDirect ? false : sweep,
       gap: captured ? Duration.zero : idle,
       // 換場前畫面停著時清掉建書架留下的記憶體：不清的話，換場開始後約
       // 0.15 秒 Dart 趁兩格之間的空檔回收一次，手機上一次 12～13ms，超過
@@ -251,7 +285,7 @@ class LaunchEntranceMotion {
       settle: captured ? null : _collectGarbage,
       change: () {
         change();
-        if (!_disposed) _revealed.value = true;
+        _setRevealed(true);
       },
     );
     if (!_disposed) _finish();
@@ -260,7 +294,8 @@ class LaunchEntranceMotion {
   /// 停頓滿了、呼吸也收住（[rest]），畫面靜止時完成。開 App 的書架等它才在
   /// 骨架底下準備內容：準備的工作全落在靜止的畫面裡，呼吸的每一格底下都
   /// 不做事（ADR 0031）。重複呼叫回傳同一個。
-  Future<void> settleBreath() => _breathSettling ??= _settleBreath();
+  Future<void> settleBreath() =>
+      isDirect ? Future<void>.value() : (_breathSettling ??= _settleBreath());
   Future<void>? _breathSettling;
 
   /// [settleBreath] 已經完成。
@@ -282,8 +317,22 @@ class LaunchEntranceMotion {
   void revealNow() {
     if (_reveal != _Reveal.none) return;
     _reveal = _Reveal.playing;
-    _revealed.value = true;
+    _setRevealed(true);
     _finish();
+  }
+
+  /// 頁首與分頁列換成真的；建畫面途中（例如書架元件 initState 呼叫
+  /// [revealNow]）先記著，下一格再通知，不在 build 中要求祖先重建。
+  void _setRevealed(bool value) {
+    if (_disposed || _revealed.value == value) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && _revealed.value != value) _revealed.value = value;
+      });
+      return;
+    }
+    _revealed.value = value;
   }
 
   /// 放開收住的骨架之後才算結束：放開時接著呼吸的骨架同步通知，聽的人
@@ -300,6 +349,15 @@ class LaunchEntranceMotion {
     if (!_pauseOver.isCompleted) _pauseOver.complete();
   }
 
+  /// 資料就緒：跳過骨架長出、呼吸與定格換場，直接淡入（ADR 0023）。
+  void _enterDirect() {
+    if (_direct.value) return;
+    // 先換好狀態再通知書架：SkeletonSwitcher 一收到就會開始準備換場。
+    _timeline = _Timeline.settled;
+    _skipBreath();
+    _direct.value = true;
+  }
+
   /// 開始呼吸：骨架聽 [breathing]。
   void _breathe() {
     _timeline = _Timeline.breathing;
@@ -313,6 +371,7 @@ class LaunchEntranceMotion {
     donePreparing();
     _revealed.dispose();
     _breathing.dispose();
+    _direct.dispose();
   }
 }
 
@@ -357,7 +416,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
     if (_motion != null) return;
     // 方式與時長在第一次建畫面時定下來，播放中改設定不影響這一次。
     final reveal = SkeletonReveal.of(context);
-    _controller.duration = reveal.duration;
+    _controller.duration = LaunchEntranceMotion.growDuration;
     final motion = _motion = LaunchEntranceMotion._(
       _controller,
       sweep: reveal.sweeps,
@@ -388,7 +447,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
     // 留下的記憶體，再停 idle 才開始呼吸（長完的通知在這一格建畫面之前，從
     // 那時就算的話，這一格越重、停得越短），開始呼吸才算停頓。
     void onStatus(AnimationStatus status) {
-      if (!status.isCompleted) return;
+      if (!status.isCompleted || motion.isDirect) return;
       _controller.removeStatusListener(onStatus);
       SchedulerBinding.instance.endOfFrame.then((_) async {
         if (!mounted) return;
@@ -416,25 +475,47 @@ class _LaunchEntranceState extends State<LaunchEntrance>
     }
 
     _controller.addStatusListener(onStatus);
-    // 第一幀只畫底色、和系統啟動畫面一樣；畫完、準備工作也做完，清掉開 App
+    // 第一幀只畫底色、和系統啟動畫面一樣；畫完、準備工作也做完：內容已經
+    // 可以顯示而且很快完成就跳過骨架直接淡入（ADR 0023），否則清掉開 App
     // 留下的記憶體，再隔 idle 才開始長骨架。
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final budget = _readyBudget = Completer<void>();
+      _readyTimer = Timer(LaunchEntranceMotion.readyBudget, () {
+        if (!budget.isCompleted) budget.complete();
+      });
       try {
-        await widget.prepared?.call();
-      } catch (error, stackTrace) {
-        // 準備工作失敗也照常進場：書架自己會顯示讀不到，不能停在底色。
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'launch entrance',
-            context: ErrorDescription('開 App 的準備工作失敗'),
-          ),
-        );
+        try {
+          await widget.prepared?.call();
+        } catch (error, stackTrace) {
+          // 準備工作失敗也照常進場：書架自己會顯示讀不到，不能停在底色。
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stackTrace,
+              library: 'launch entrance',
+              context: ErrorDescription('開 App 的準備工作失敗'),
+            ),
+          );
+        }
+        // 資料回來排的那次重建：等它畫完。
+        await SchedulerBinding.instance.endOfFrame;
+        if (!mounted) return;
+        if (!budget.isCompleted) {
+          if (!motion.contentReady) {
+            await Future.any([motion.whenContentReady, budget.future]);
+          }
+          if (!mounted) return;
+          if (motion.contentReady && !budget.isCompleted) {
+            motion._enterDirect();
+            return;
+          }
+        }
+      } finally {
+        _readyTimer?.cancel();
+        _readyTimer = null;
+        if (identical(_readyBudget, budget)) _readyBudget = null;
       }
-      // 資料回來排的那次重建：等它畫完。
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted) return;
+      if (!mounted || motion.isDirect) return;
       _collectGarbage();
       _timer = Timer(LaunchEntranceMotion.idle, () {
         if (!mounted) return;
@@ -446,6 +527,10 @@ class _LaunchEntranceState extends State<LaunchEntrance>
 
   /// 長骨架前的間隔、長完到呼吸的間隔與停頓，同一時間只有一個。
   Timer? _timer;
+
+  /// 直出等待預算的計時器與訊號：進場被拆掉時一起結束。
+  Timer? _readyTimer;
+  Completer<void>? _readyBudget;
 
   /// 進場期間的低延遲模式。
   PerformanceModeRequestHandle? _latency;
@@ -459,6 +544,11 @@ class _LaunchEntranceState extends State<LaunchEntrance>
   void dispose() {
     _releaseLatency();
     _timer?.cancel();
+    _readyTimer?.cancel();
+    _readyTimer = null;
+    final budget = _readyBudget;
+    _readyBudget = null;
+    if (budget != null && !budget.isCompleted) budget.complete();
     _controller.dispose();
     _motion?._dispose();
     super.dispose();

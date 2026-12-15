@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -469,6 +470,66 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(revealed(tester), greaterThan(0), reason: '0.3 秒到了就換場');
+    });
+  });
+
+  group('network covers during the launch entrance', () {
+    late _DiskCache cache;
+    const network = 'https://covers.example/launch.jpg';
+
+    setUp(
+      () =>
+          CachedNetworkImageProvider.defaultCacheManager = cache = _DiskCache(),
+    );
+
+    Widget page({
+      required LaunchEntranceMotion Function(LaunchEntranceMotion) on,
+    }) => MaterialApp(
+      home: LaunchEntrance(
+        child: Builder(
+          builder: (context) {
+            final motion = LaunchEntrance.maybeOf(context)!;
+            on(motion);
+            return Center(
+              child: BookCoverWidget(bookName: '書', coverUrl: network),
+            );
+          },
+        ),
+      ),
+    );
+
+    testWidgets('a network cover not on the phone waits until the entrance '
+        'finishes before reading it', (tester) async {
+      late LaunchEntranceMotion motion;
+      await tester.pumpWidget(page(on: (m) => motion = m));
+      await tester.pump();
+      expect(find.byType(Image), findsNothing, reason: '進場中先不建 Image');
+
+      motion.revealNow();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget, reason: '進場播完才開始讀封面');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
+
+    testWidgets('a network cover already on the phone still shows during the '
+        'entrance', (tester) async {
+      cache.onDevice[network] = Uri.parse(coverUrl).toFilePath();
+      late LaunchEntranceMotion motion;
+      await tester.pumpWidget(page(on: (m) => motion = m));
+      for (var i = 0; i < 12 && find.byType(Image).evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(motion.isFinished, isFalse);
+      expect(find.byType(Image), findsOneWidget, reason: '手機裡有的封面照常畫');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
     });
   });
 }

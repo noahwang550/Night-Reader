@@ -37,12 +37,23 @@ class NetworkService {
   );
 
   bool _isInitialized = false;
+  Future<void>? _initializing;
+
+  /// [init] 正在跑的那一個 future；還沒開始時已完成。首幀後才開始初始化
+  /// （ADR 0023），等它可用的人（例如進場後才抓的網路封面）等這一個。
+  Future<void> get ready => _initializing ?? Future<void>.value();
 
   /// [cookieJar] 給了就用它：書源 isolate 用一個轉給主 isolate 的 jar，
   /// Cookie 檔只有主 isolate 寫（ADR 0028）。
-  Future<void> init({bool ephemeral = false, CookieJar? cookieJar}) async {
-    if (_isInitialized) return;
+  Future<void> init({bool ephemeral = false, CookieJar? cookieJar}) {
+    if (_isInitialized) return Future<void>.value();
+    return _initializing ??= _init(
+      ephemeral: ephemeral,
+      cookieJar: cookieJar,
+    ).whenComplete(() => _initializing = null);
+  }
 
+  Future<void> _init({bool ephemeral = false, CookieJar? cookieJar}) async {
     if (cookieJar != null) {
       _cookieJar = cookieJar;
     } else if (ephemeral) {

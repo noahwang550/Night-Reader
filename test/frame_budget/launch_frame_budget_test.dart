@@ -65,18 +65,29 @@ void main() {
         visuallyStill: () {
           final entrance = launchEntrance();
           return (entrance?.preparing ?? false) ||
-              (entrance?.screen.captured ?? false);
+              (entrance?.screen.captured ?? false) ||
+              (entrance != null &&
+                  !entrance.isFinished &&
+                  !entrance.screen.sweeping &&
+                  (entrance.isDirect || entrance.revealStarted));
         },
         // 骨架長完、還沒呼吸的那段（長完停）在底下建書卡、解碼封面、拍兩張
         // 定格畫面（ADR 0035）。書架換場（ADR 0031）只貼兩張圖的那幾格：
         // 頁首與分頁列已經換成真的，但畫面上沒有在畫的背景模糊。
         note: () {
           final entrance = launchEntrance();
+          // 直出時等封面、拍兩張定格畫面、清記憶體都是預留停頓；開始
+          // 混合後才算換場中。
+          if (entrance != null && entrance.isDirect && !entrance.isFinished) {
+            if (!entrance.screen.sweeping) return null;
+            return _paintsBlur(tester) ? null : '換場中';
+          }
           // 長完停拍定格畫面時頁首與分頁列會暫時換成真的（revealed），那
           // 幾幀還在長完停；換場從 revealStarted 起算。
           if (entrance != null &&
               entrance.revealStarted &&
               !entrance.isFinished) {
+            if (!entrance.screen.sweeping) return null;
             return _paintsBlur(tester) ? null : '換場中';
           }
           if (find.byType(SkeletonBox).evaluate().isEmpty) return null;
@@ -90,7 +101,8 @@ void main() {
         until: () {
           final skeletons = find.byType(SkeletonBox).evaluate().isNotEmpty;
           sawSkeleton |= skeletons;
-          return sawSkeleton && !skeletons;
+          final entrance = launchEntrance();
+          return sawSkeleton && !skeletons && (entrance?.isFinished ?? false);
         },
         tailFrames: 60,
       );

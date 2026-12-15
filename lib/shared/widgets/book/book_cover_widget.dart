@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
 import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 書的封面：只畫圖片本身加底下的陰影（ADR 0021）。
@@ -336,9 +339,13 @@ class _CoverImageState extends State<_CoverImage> {
   CoverReveal? _waitingOn;
 
   /// 網路封面是不是已經存在手機裡（磁碟快取）；null 是還沒查或還在查。
-  /// 只在 [CoverWait.onDevice] 的等待裡查：不在手機裡的要上網抓，換場不等它。
+  /// 不在手機裡的要上網抓，換場不等它；開 App 進場期間也先不抓（ADR 0023）。
   bool? _onDevice;
   bool _checking = false;
+
+  /// 開 App 的進場期間等快取查詢完再決定畫不畫（查到在手機裡就畫）。
+  bool _waitingForOnDeviceCheck = false;
+  bool _watchingEntrance = false;
 
   @override
   void dispose() {
@@ -394,6 +401,22 @@ class _CoverImageState extends State<_CoverImage> {
     if (!mounted) return;
     _onDevice = onDevice;
     if (!onDevice) _unregister();
+    if (_waitingForOnDeviceCheck) {
+      _waitingForOnDeviceCheck = false;
+      setState(() {});
+    }
+  }
+
+  /// 進場播完、網路服務準備好後重畫一次：這時才開始抓不在手機裡的網路封面。
+  void _watchEntrance(LaunchEntranceMotion entrance) {
+    if (_watchingEntrance) return;
+    _watchingEntrance = true;
+    unawaited(
+      entrance.finished.then((_) async {
+        await NetworkService().ready.catchError((Object _) {});
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   String get bookName => widget.bookName;
@@ -479,6 +502,22 @@ class _CoverImageState extends State<_CoverImage> {
         errorBuilder: (context, error, stackTrace) =>
             _buildFailedCover(context, source),
       );
+    }
+
+    // 開 App 的進場期間不連網抓封面（ADR 0023）：進場只做本地讀庫與首屏
+    // 必需的工作，封面等進場播完才抓；手機裡已經有的照常畫。CachedNetwork
+    // ImageProvider 與書源封面（SourceCoverLoader）都會在 build 時發請求，
+    // 所以在建 Image 之前就擋下。
+    final entrance = LaunchEntrance.maybeOf(context);
+    if (entrance != null && !entrance.isFinished) {
+      _watchEntrance(entrance);
+      _checkOnDevice(source);
+      if (_onDevice != true) {
+        final reveal = CoverRevealScope.waitingOf(context);
+        _waitingForOnDeviceCheck = _onDevice == null;
+        _register(reveal, network: true);
+        return _buildPlaceholder(context);
+      }
     }
 
     // 與檔案、記憶體封面走同一條淡入（[_fadeInFrame]）；磁碟快取照舊由

@@ -41,9 +41,9 @@ class CrashHandler {
       <String, DateTime>{};
   static AppLifecycleListener? _lifecycle;
 
-  static Future<void> init() async {
-    _packageInfo = await PackageInfo.fromPlatform();
-
+  /// 首幀前同步裝好錯誤處理與進出背景的紀錄：CrashHandler 的非同步初始化
+  /// 移到進場播完後做（ADR 0023），但錯誤照樣當場記進記憶體與日誌。
+  static void installErrorHandlers() {
     FlutterError.onError = (FlutterErrorDetails details) {
       FlutterError.presentError(details);
       recordFlutterError(details);
@@ -59,9 +59,20 @@ class CrashHandler {
       onResume: () => CrashTrail.action('回到前景'),
       onPause: () => CrashTrail.action('進到背景'),
     );
+  }
+
+  /// 首幀後的非同步初始化：讀版號、開始寫這次的 CrashTrail（會讀上次留下
+  /// 的那份）。錯誤處理已在 [installErrorHandlers] 裝好，這裡不覆蓋它。
+  static Future<void> initDeferred() async {
+    _packageInfo = await PackageInfo.fromPlatform();
     try {
       await CrashTrail.start(await _logDirectory());
     } catch (_) {}
+  }
+
+  static Future<void> init() async {
+    installErrorHandlers();
+    await initDeferred();
   }
 
   static void recordFlutterError(FlutterErrorDetails details) {
