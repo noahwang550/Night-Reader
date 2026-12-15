@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/ai_extract/image_input.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -123,6 +124,25 @@ class _ImageFindPageState extends State<ImageFindPage> {
     (item) => item.title == title,
     orElse: () => (title: title, author: '', confidence: 'certain'),
   );
+
+  /// 邊界層再擋一次：只保留與查詢書名相關的結果，只有完全匹配能自動加入。
+  FindSearchOutcome _relevantOutcome(
+    ExtractedTitle extracted,
+    FindSearchOutcome outcome,
+  ) {
+    final match = outcome.match;
+    final relevantMatch =
+        match != null && isExactTitleMatch(extracted.title, match.name)
+        ? match
+        : null;
+    return FindSearchOutcome(
+      match: relevantMatch,
+      candidates: [
+        for (final book in outcome.candidates)
+          if (isRelevantTitleMatch(extracted.title, book.name)) book,
+      ],
+    );
+  }
 
   List<SearchBook> _candidatesFor(
     FindSearchOutcome outcome, {
@@ -267,9 +287,10 @@ class _ImageFindPageState extends State<ImageFindPage> {
 
   Future<void> _handleBatchResult(ImageFindBookResult result) async {
     final extracted = result.book;
+    final relevantOutcome = _relevantOutcome(extracted, result.outcome);
     final processed = await _autoAdd(
       extracted,
-      result.outcome,
+      relevantOutcome,
       cancelled: () =>
           !mounted ||
           _state.phase != FindPhase.searching ||
@@ -450,7 +471,10 @@ class _ImageFindPageState extends State<ImageFindPage> {
       if (!mounted) return;
       if (results.isNotEmpty) result = results.first;
     }
-    final outcome = result?.outcome ?? const FindSearchOutcome();
+    final outcome = _relevantOutcome(
+      extracted,
+      result?.outcome ?? const FindSearchOutcome(),
+    );
     final processed = await _autoAdd(extracted, outcome);
     if (!mounted) return;
     final candidates = _candidatesFor(
@@ -504,7 +528,8 @@ class _ImageFindPageState extends State<ImageFindPage> {
     }
     if (results.isEmpty) return;
     final result = results.first;
-    final processed = await _autoAdd(extracted, result.outcome);
+    final relevantOutcome = _relevantOutcome(extracted, result.outcome);
+    final processed = await _autoAdd(extracted, relevantOutcome);
     if (!mounted) return;
     final candidates = _candidatesFor(
       processed.outcome,

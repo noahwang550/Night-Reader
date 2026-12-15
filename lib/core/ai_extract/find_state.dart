@@ -1,4 +1,5 @@
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 enum FindPhase { confirming, searching, results }
@@ -327,7 +328,7 @@ final class FindState {
     for (final book in input) {
       if (result.length >= maxCandidates) break;
       final key =
-          '${book.origin}|${book.bookUrl}|${normalizeTitle(book.name)}|'
+          '${book.origin}|${book.bookUrl}|${canonicalTitleKey(book.name)}|'
           '${normalizeTitle(book.author ?? '')}|${book.type}';
       if (seen.add(key)) result.add(book);
     }

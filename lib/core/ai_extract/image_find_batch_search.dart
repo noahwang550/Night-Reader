@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:night_reader/core/ai_extract/auto_match.dart';
 import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -611,10 +612,17 @@ class ImageFindBatchSearch {
 
     if (error == null) {
       session._sourceFailures[task.source.bookSourceUrl] = 0;
-      for (final found in books ?? const <SearchBook>[]) {
+      // 統一相關性判定：完全無關的站內結果直接丟棄，不算找到也不進候選。
+      final relevant = [
+        for (final found in books ?? const <SearchBook>[])
+          if (titleRelevanceOf(book.book.title, found.name) !=
+              TitleRelevance.unrelated)
+            found,
+      ];
+      for (final found in relevant) {
         found.respondTime = elapsedMs;
       }
-      book.all.addAll(books ?? const <SearchBook>[]);
+      book.all.addAll(relevant);
       if (!book.finalised) {
         final match = pickBestAutoMatch(
           book.book,

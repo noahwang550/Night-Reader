@@ -136,7 +136,7 @@ void main() {
   testWidgets('需確認 shows first three candidates and can add one', (
     tester,
   ) async {
-    final candidates = [for (var i = 1; i <= 5; i++) book('候选$i')];
+    final candidates = [for (var i = 1; i <= 5; i++) book('诡秘之主 外传$i')];
     final added = <String>[];
     await tester.pumpWidget(
       wrap(
@@ -159,20 +159,20 @@ void main() {
 
     expect(find.text('已完成 1／1 本'), findsOneWidget);
     expect(find.text('需確認：請自己挑一本加入'), findsOneWidget);
-    expect(find.text('候选1'), findsOneWidget);
-    expect(find.text('候选3'), findsOneWidget);
-    expect(find.text('候选4'), findsNothing);
+    expect(find.text('诡秘之主 外传1'), findsOneWidget);
+    expect(find.text('诡秘之主 外传3'), findsOneWidget);
+    expect(find.text('诡秘之主 外传4'), findsNothing);
     expect(find.text('查看全部 5 本'), findsOneWidget);
 
     await tester.tap(find.text('查看全部 5 本'));
     await tester.pump();
-    expect(find.text('候选4'), findsOneWidget);
-    expect(find.text('候选5'), findsOneWidget);
+    expect(find.text('诡秘之主 外传4'), findsOneWidget);
+    expect(find.text('诡秘之主 外传5'), findsOneWidget);
     expect(find.text('收起'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(TextButton, '加入').at(1));
     await tester.pumpAndSettle();
-    expect(added, ['候选2']);
+    expect(added, ['诡秘之主 外传2']);
     expect(find.text('已加入書架（不下載）'), findsOneWidget);
     expect(find.text('需確認：請自己挑一本加入'), findsNothing);
   });
@@ -269,14 +269,14 @@ void main() {
   testWidgets('each book appears as soon as it finishes', (tester) async {
     final second = Completer<List<SearchBook>>();
     final engineFuture = engine([source('s1')], (source, key, {cancelToken}) {
-      if (key == '甲') return Future.value([book('甲候选')]);
+      if (key == '甲书') return Future.value([book('甲书外传')]);
       return second.future;
     });
     await tester.pumpWidget(
       wrap(
         ImageFindPage(
-          initialText: '甲、乙',
-          extract: (_) async => [title('甲'), title('乙')],
+          initialText: '甲书、乙书',
+          extract: (_) async => [title('甲书'), title('乙书')],
           createSearch: () => engineFuture,
         ),
       ),
@@ -289,7 +289,7 @@ void main() {
     expect(find.textContaining('已完成 1／2 本'), findsOneWidget);
     expect(find.textContaining('正在搜 1 個書源'), findsOneWidget);
     expect(find.text('需確認：請自己挑一本加入'), findsOneWidget);
-    expect(find.text('甲候选'), findsOneWidget);
+    expect(find.text('甲书外传'), findsOneWidget);
     expect(find.text('未搜尋：按了結束前還沒搜這本'), findsNothing);
 
     second.complete(const []);
@@ -316,7 +316,7 @@ void main() {
             (source, key, {cancelToken}) async {
               sent.add(source.bookSourceName);
               if (source.bookSourceName == 's3') {
-                return [book('新发现')];
+                return [book('诡秘之主 新发现')];
               }
               return const [];
             },
@@ -341,8 +341,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent, ['s1', 's2', 's3']);
     expect(find.text('需確認：請自己挑一本加入'), findsOneWidget);
-    expect(find.text('新发现'), findsOneWidget);
+    expect(find.text('诡秘之主 新发现'), findsOneWidget);
   });
+
+  testWidgets(
+    'all unrelated results become notFound and 徹底搜 can find related',
+    (tester) async {
+      final sent = <String>[];
+      await tester.pumpWidget(
+        wrap(
+          ImageFindPage(
+            initialText: '我不是戏神',
+            extract: (_) async => [title('我不是戏神')],
+            createSearch: () => engine(
+              [
+                source('s1', order: 0),
+                source('s2', order: 1),
+                source('s3', order: 2),
+              ],
+              (source, key, {cancelToken}) async {
+                sent.add(source.bookSourceName);
+                if (source.bookSourceName == 's3') {
+                  return [book('《我不是戏神》', author: '三九音域')];
+                }
+                return [
+                  book('战神殿', author: '甲'),
+                  book('前妻当婚', author: '乙'),
+                  book('圣皇传', author: '丙'),
+                ];
+              },
+              config: const ImageFindBatchConfig(
+                wave1SourceCount: 1,
+                wave2SourceCount: 1,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.textContaining('辨識'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('開始搜尋'));
+      await tester.pumpAndSettle();
+
+      expect(sent, ['s1', 's2']);
+      expect(find.text('沒找到（已搜 2 個書源）：可改書名重搜'), findsOneWidget);
+      expect(find.text('徹底搜'), findsOneWidget);
+      expect(find.text('战神殿'), findsNothing);
+      expect(find.text('前妻当婚'), findsNothing);
+      expect(find.text('圣皇传'), findsNothing);
+      expect(find.text('需確認：請自己挑一本加入'), findsNothing);
+
+      await tester.tap(find.text('徹底搜'));
+      await tester.pumpAndSettle();
+      expect(sent, ['s1', 's2', 's3']);
+      expect(find.text('需確認：請自己挑一本加入'), findsOneWidget);
+      expect(find.text('《我不是戏神》'), findsOneWidget);
+      expect(find.text('战神殿'), findsNothing);
+    },
+  );
 
   testWidgets('manual 徹底搜 can be stopped', (tester) async {
     final pending = Completer<List<SearchBook>>();

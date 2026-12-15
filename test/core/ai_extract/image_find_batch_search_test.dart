@@ -164,7 +164,7 @@ void main() {
         sourceSearch: (source, key, {cancelToken}) {
           sent.add(source.bookSourceName);
           if (source.bookSourceName == 'first') {
-            return Future.value([book('候选')]);
+            return Future.value([book('诡秘之主 同人')]);
           }
           hungToken = cancelToken;
           return Completer<List<SearchBook>>().future;
@@ -181,7 +181,7 @@ void main() {
       expect(hungToken!.isCancelled, isTrue);
       expect(results.single.timedOut, isTrue);
       expect(results.single.searchedSources, 2);
-      expect(results.single.outcome.candidates.map((b) => b.name), ['候选']);
+      expect(results.single.outcome.candidates.map((b) => b.name), ['诡秘之主 同人']);
     });
   });
 
@@ -272,7 +272,7 @@ void main() {
             sent.add(source.bookSourceName);
             tokens[source.bookSourceName] = cancelToken;
             if (source.bookSourceName == 's2') {
-              return Future.value([book('候选')]);
+              return Future.value([book('诡秘之主 同人')]);
             }
             if (source.bookSourceName == 's3') {
               return Future.value(const []);
@@ -281,7 +281,9 @@ void main() {
           },
         );
         final results = <ImageFindBookResult>[];
-        final session = engine.startRun([title('书')], onBookDone: results.add);
+        final session = engine.startRun([
+          title('诡秘之主'),
+        ], onBookDone: results.add);
         async.elapse(const Duration(seconds: 3, milliseconds: 999));
         expect(sent.toSet(), {'s0', 's1'});
         expect(results, isEmpty);
@@ -291,7 +293,9 @@ void main() {
         expect(sent.toSet(), {'s0', 's1', 's2', 's3'});
         expect(session.isFinished, isTrue);
         expect(results.single.searchedSources, 4);
-        expect(results.single.outcome.candidates.map((b) => b.name), ['候选']);
+        expect(results.single.outcome.candidates.map((b) => b.name), [
+          '诡秘之主 同人',
+        ]);
         expect(results.single.timedOut, isFalse);
       });
     },
@@ -571,4 +575,117 @@ void main() {
       });
     },
   );
+
+  test('unrelated site results are dropped from match and candidates', () {
+    fakeAsync((async) {
+      final engine = ImageFindBatchSearch(
+        sources: [source('site', order: 0)],
+        now: () => now(async),
+        sourceSearch: (source, key, {cancelToken}) async => [
+          book('战神殿', author: '甲'),
+          book('前妻当婚', author: '乙'),
+          book('圣皇传', author: '丙'),
+        ],
+      );
+      final results = <ImageFindBookResult>[];
+      final session = engine.startRun([
+        title('我不是戏神'),
+      ], onBookDone: results.add);
+      async.elapse(const Duration(seconds: 1));
+      expect(session.isFinished, isTrue);
+      expect(results.single.searchedSources, 1);
+      expect(results.single.outcome.match, isNull);
+      expect(results.single.outcome.candidates, isEmpty);
+    });
+  });
+
+  test('only relevant results remain candidates; exact still auto-adds', () {
+    fakeAsync((async) {
+      final engine = ImageFindBatchSearch(
+        sources: [source('site', order: 0)],
+        now: () => now(async),
+        config: const ImageFindBatchConfig(wave1SourceCount: 1),
+        sourceSearch: (source, key, {cancelToken}) async => [
+          book('斗破苍穹', author: '别人'),
+          book('诡秘之主 同人', author: '乌贼'),
+        ],
+      );
+      final results = <ImageFindBookResult>[];
+      final session = engine.startRun([
+        title('诡秘之主', author: '乌贼'),
+      ], onBookDone: results.add);
+      async.elapse(const Duration(seconds: 1));
+      expect(session.isFinished, isTrue);
+      expect(results.single.outcome.match, isNull);
+      expect(results.single.outcome.candidates.map((b) => b.name), ['诡秘之主 同人']);
+
+      final exactEngine = ImageFindBatchSearch(
+        sources: [source('site', order: 0)],
+        now: () => now(async),
+        config: const ImageFindBatchConfig(wave1SourceCount: 1),
+        sourceSearch: (source, key, {cancelToken}) async => [
+          book('战神殿', author: '甲'),
+          book('《诡秘之主》第一卷', author: '乌贼'),
+        ],
+      );
+      final exactResults = <ImageFindBookResult>[];
+      final exactSession = exactEngine.startRun([
+        title('诡秘之主', author: '乌贼'),
+      ], onBookDone: exactResults.add);
+      async.elapse(const Duration(seconds: 1));
+      expect(exactSession.isFinished, isTrue);
+      expect(exactResults.single.outcome.match?.name, '《诡秘之主》第一卷');
+      expect(exactResults.single.outcome.candidates.map((b) => b.name), [
+        '《诡秘之主》第一卷',
+      ]);
+    });
+  });
+
+  test('a book with only unrelated results has no candidates and exhaustive can find relevant', () {
+    fakeAsync((async) {
+      final sources = [
+        source('s0', order: 0),
+        source('s1', order: 1),
+        source('s2', order: 2),
+      ];
+      var exhaustive = false;
+      final engine = ImageFindBatchSearch(
+        sources: sources,
+        now: () => now(async),
+        config: const ImageFindBatchConfig(
+          wave1SourceCount: 1,
+          wave2SourceCount: 1,
+          wave1Budget: Duration(seconds: 20),
+          perBookBudget: Duration(seconds: 20),
+        ),
+        sourceSearch: (source, key, {cancelToken}) async {
+          if (!exhaustive) {
+            return [book('战神殿', author: '甲')];
+          }
+          return [book('《我不是戏神》', author: '三九音域')];
+        },
+      );
+      final results = <ImageFindBookResult>[];
+      final session = engine.startRun([
+        title('我不是戏神', author: '三九音域'),
+      ], onBookDone: results.add);
+      async.elapse(const Duration(seconds: 1));
+      expect(session.isFinished, isTrue);
+      expect(results.single.searchedSources, 2);
+      expect(results.single.remainingSources, 1);
+      expect(results.single.outcome.match, isNull);
+      expect(results.single.outcome.candidates, isEmpty);
+
+      exhaustive = true;
+      final exhaustiveResults = <ImageFindBookResult>[];
+      final exhaustiveSession = engine.startExhaustive(
+        title('我不是戏神', author: '三九音域'),
+        onBookDone: exhaustiveResults.add,
+      );
+      async.elapse(const Duration(seconds: 1));
+      expect(exhaustiveSession.isFinished, isTrue);
+      expect(exhaustiveResults.single.searchedSources, 3);
+      expect(exhaustiveResults.single.outcome.match?.name, '《我不是戏神》');
+    });
+  });
 }
