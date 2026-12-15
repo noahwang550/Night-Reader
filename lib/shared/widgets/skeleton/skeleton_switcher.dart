@@ -102,16 +102,19 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
   SkeletonSwitcher? _contentFor;
   CoverReveal? _contentReveal;
 
-  /// 骨架還在進場：這段期間當作還在載入。
+  /// 骨架還在進場：這段期間當作還在載入。資料就緒直出時沒有骨架要等。
   bool get _entering {
     final entrance = widget.entrance;
-    return entrance != null && !entrance.skeleton.isCompleted;
+    return entrance != null &&
+        !entrance.skeleton.isCompleted &&
+        !entrance.isDirect;
   }
 
   @override
   void initState() {
     super.initState();
     widget.entrance?.skeleton.addStatusListener(_onEntranceStatus);
+    widget.entrance?.direct.addListener(_onEntranceDirect);
     // 一開始就是內容（沒有骨架可換）時，進場的按鈕也直接到位。
     if (_controller.isCompleted) widget.entrance?.revealNow();
   }
@@ -121,7 +124,9 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.entrance, oldWidget.entrance)) {
       oldWidget.entrance?.skeleton.removeStatusListener(_onEntranceStatus);
+      oldWidget.entrance?.direct.removeListener(_onEntranceDirect);
       widget.entrance?.skeleton.addStatusListener(_onEntranceStatus);
+      widget.entrance?.direct.addListener(_onEntranceDirect);
     }
     if (widget.loading == oldWidget.loading) return;
     _reveal = null;
@@ -141,6 +146,15 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
 
   void _onEntranceStatus(AnimationStatus status) {
     if (status != AnimationStatus.completed || !mounted) return;
+    setState(() {});
+    if (!widget.loading) _onLoaded();
+  }
+
+  /// 進場決定資料就緒直出（ADR 0023）：沒有骨架，等封面（手機裡已有的）
+  /// 後直接淡入。
+  void _onEntranceDirect() {
+    final entrance = widget.entrance;
+    if (!mounted || entrance == null || !entrance.isDirect) return;
     setState(() {});
     if (!widget.loading) _onLoaded();
   }
@@ -236,7 +250,7 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     }
     final played = entrance.reveal(
       change: showContent,
-      duration: _controller.duration!,
+      duration: LaunchEntranceMotion.revealDuration,
       sweep: _sweep,
     );
     unawaited(
@@ -267,6 +281,7 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
   @override
   void dispose() {
     widget.entrance?.skeleton.removeStatusListener(_onEntranceStatus);
+    widget.entrance?.direct.removeListener(_onEntranceDirect);
     // 拍到一半、拍好還沒播或換場中就被拆掉：結束這一輪、放掉圖，骨架照常
     // 呼吸（換場由這個元件接著播，拆掉就沒有人播了）。
     _snapshotting?.finish();
@@ -278,7 +293,10 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
   @override
   Widget build(BuildContext context) {
     final reveal = _reveal;
-    final entrance = _entering ? widget.entrance : null;
+    final launch = widget.entrance;
+    launch?.noteContentReady(!widget.loading);
+    final directLaunch = launch?.isDirect ?? false;
+    final entrance = _entering ? launch : null;
     final appearing = entrance?.skeleton;
     final loading = widget.loading || entrance != null || _resting != null;
     // 還沒開始換場：內容建在骨架底下看不到（有墊色時被骨架整個蓋住，沒有
@@ -304,22 +322,27 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     }
     final content = _lastContent;
     final backdrop = widget.backdrop;
-    final skeletonLayer = SkeletonRevealLayer(
-      key: const ValueKey('skeleton'),
-      presence: appearing ?? _skeleton,
-      side: SkeletonRevealSide.skeleton,
-      incoming: entrance == null ? _incoming : SkeletonRevealSide.skeleton,
-      sweep: entrance?.sweep ?? _sweep,
-      child: backdrop == null
-          ? Skeleton(child: widget.skeleton)
-          // 蓋在內容上面時不擋點擊：換場途中已經露出來的書照樣點得到。
-          : IgnorePointer(
-              child: ColoredBox(
-                color: backdrop,
-                child: Skeleton(child: widget.skeleton),
-              ),
-            ),
-    );
+    // 資料就緒直出時沒有骨架：整段進場都不畫骨架層，直接等淡入。
+    final skeletonLayer = directLaunch
+        ? null
+        : SkeletonRevealLayer(
+            key: const ValueKey('skeleton'),
+            presence: appearing ?? _skeleton,
+            side: SkeletonRevealSide.skeleton,
+            incoming: entrance == null
+                ? _incoming
+                : SkeletonRevealSide.skeleton,
+            sweep: entrance?.sweep ?? _sweep,
+            child: backdrop == null
+                ? Skeleton(child: widget.skeleton)
+                // 蓋在內容上面時不擋點擊：換場途中已經露出來的書照樣點得到。
+                : IgnorePointer(
+                    child: ColoredBox(
+                      color: backdrop,
+                      child: Skeleton(child: widget.skeleton),
+                    ),
+                  ),
+          );
     // 等封面時內容已經建在骨架底下：有 [backdrop] 時被墊色的骨架整個蓋住，
     // 沒有時是全透明。
     final contentLayer =
@@ -346,7 +369,8 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
         : null;
     // 開 App 的定格換場播完前骨架層留著（換成內容後全透明、不畫）：長完停
     // 時拍好兩張圖換回骨架時不必重建整片骨架。
-    final showSkeleton = !_controller.isCompleted || _snapshotting != null;
+    final showSkeleton =
+        !directLaunch && (!_controller.isCompleted || _snapshotting != null);
     // 兩層各有 key：另一層進出 Stack 時不會被錯配、重建。有墊色時骨架在
     // 上面蓋住內容；沒有時骨架在下、內容在上，各自淡入淡出。
     return Stack(

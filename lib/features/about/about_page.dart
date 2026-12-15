@@ -64,7 +64,7 @@ class _AboutPageState extends State<AboutPage> {
 
   // 版號與更新偏好是進頁後才讀到的，各自是一個訊號，只有用到的那一列跟著
   // 重建：原本讀到時 setState，整頁在進場動畫途中重建一次（ADR 0029）。
-  // 版號 App 啟動時就讀好了，進頁第一格（連同骨架）就畫得出來；還沒讀到時
+  // 版號在進場播完後讀好，進頁第一格（連同骨架）就畫得出來；還沒讀到時
   // 先不顯示，讀不到時顯示「未知版本」，不會停在錯誤的預設值。
   final _package = ValueNotifier<({String? version, String buildNumber})>(
     switch (AppVersion.cached) {

@@ -62,11 +62,16 @@ class MainPage extends StatefulWidget {
     super.key,
     this.destinations,
     this.onDestinationDoubleTap,
+    this.onLaunchStarting,
     this.onLaunchSettled,
   });
 
   final List<MainDestination>? destinations;
   final MainDestinationDoubleTapCallback? onDestinationDoubleTap;
+
+  /// 開 App 的進場播完、背景工作開始前呼叫一次並等它完成：首幀後或進場
+  /// 播完才做的服務初始化（網路、CrashHandler 非同步部分、字型等，ADR 0023）。
+  final Future<void> Function()? onLaunchStarting;
 
   /// 開 App 的進場播完後呼叫一次，App 層的啟動維護從這裡開始（ADR 0018）。
   final VoidCallback? onLaunchSettled;
@@ -322,9 +327,10 @@ class _MainPageState extends State<MainPage>
     }
   }
 
-  /// 開 App 的進場播完：啟動維護、書架補下載與檢查更新、接著上次沒下載完
-  /// 的書、App 更新檢查這時才開始。原本第一幀後就開始，書架讀完的那一刻
-  /// 正好是書架換場開始，這些工作留在主執行緒的部分全疊在換場上（ADR 0018）。
+  /// 開 App 的進場播完：先等首幀後才做的服務初始化（`onLaunchStarting`），
+  /// 再開始啟動維護、書架補下載與檢查更新、接著上次沒下載完的書、App 更新
+  /// 檢查。原本第一幀後就開始，書架讀完的那一刻正好是書架換場開始，這些
+  /// 工作留在主執行緒的部分全疊在換場上（ADR 0018、0023）。
   ///
   /// 多台手機同步（ADR 0039）也在這時同步第一次。
   ///
@@ -338,6 +344,11 @@ class _MainPageState extends State<MainPage>
 
   Future<void> _startLaunchWork() async {
     _launchWorkStarted = true;
+    try {
+      await widget.onLaunchStarting?.call();
+    } catch (e, stack) {
+      AppLog.e('Deferred startup failed: $e', error: e, stackTrace: stack);
+    }
     final tasks = <void Function()>[
       // 同步排第一個：開 App 後馬上點書，閱讀器要等它的閱讀進度做完。
       () => unawaited(SyncService.instance.start()),

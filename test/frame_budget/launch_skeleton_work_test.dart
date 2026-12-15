@@ -123,8 +123,16 @@ class _HeldShelfBookDao extends BookDao {
 
   Completer<void>? hold;
 
+  /// 第一次讀要等測試放行（等過直出的等待預算才放）。
+  Completer<void>? firstGate;
+
   @override
   Future<List<Book>> getInBookshelf() async {
+    final first = firstGate;
+    if (first != null) {
+      firstGate = null;
+      await first.future;
+    }
     final wait = hold;
     if (wait != null) await wait.future;
     return super.getInBookshelf();
@@ -183,6 +191,8 @@ void main() {
         ..physicalSize = size
         ..padding = const FakeViewPadding(top: 32, bottom: 24)
         ..viewPadding = const FakeViewPadding(top: 32, bottom: 24);
+      final firstLoadGate = Completer<void>();
+      shelfDao.firstGate = firstLoadGate;
       await tester.pumpWidget(
         MultiProvider(
           providers: AppProviders.providers,
@@ -197,6 +207,10 @@ void main() {
       BookshelfProvider? provider;
       var holding = false;
       for (var i = 0; i < 600; i++) {
+        if (i == 20) {
+          // 等過直出的等待預算才讓第一次讀書架完成：走資料未就緒的骨架路徑。
+          if (!firstLoadGate.isCompleted) firstLoadGate.complete();
+        }
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         final painted = <RenderObject>{};
         debugOnProfilePaint = painted.add;

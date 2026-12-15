@@ -23,7 +23,7 @@ void main() {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
-      // App 啟動時就讀好版號（configureDependencies）。
+      // 版號在進場播完後讀好（startDeferredDependencies）；測試這裡直接先讀。
       await AppVersion.current();
     });
     final problems = <String, List<String>>{};

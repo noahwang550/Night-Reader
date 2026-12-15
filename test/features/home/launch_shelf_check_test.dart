@@ -16,6 +16,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/main.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
@@ -25,9 +26,18 @@ class _GatedBookDao extends BookDao {
   _GatedBookDao(super.db);
 
   Completer<void>? gate;
+  var _first = true;
 
   @override
   Future<List<Book>> getInBookshelf() async {
+    if (_first) {
+      _first = false;
+      // 第一次讀書架超過直出的等待預算：進場走骨架路徑，才能在進場途中
+      // 安排一次慢的重讀。
+      await Future<void>.delayed(
+        LaunchEntranceMotion.readyBudget + const Duration(milliseconds: 1),
+      );
+    }
     final waiting = gate;
     if (waiting != null) {
       gate = null;

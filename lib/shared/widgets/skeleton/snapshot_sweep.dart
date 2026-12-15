@@ -92,6 +92,10 @@ class SnapshotSweepController {
   /// 螢幕上只貼兩張圖、底下不畫：換場中，或拍好後開始掃之前停住的那幾格。
   bool get playing => _state?._stage.mixing ?? false;
 
+  /// 正在混合兩張圖：換場的動畫真的在動的那幾格（換上「之前」、停一下、
+  /// 拍圖與等畫面靜止的格不算）。
+  bool get sweeping => _state?._stage == _Stage.sweeping;
+
   /// 拍到一半、拍好還沒播，或換場還沒播完時，換回真的畫面（底下已經換好）、
   /// 放掉圖，完成這一次換場。建畫面途中呼叫時（例如底下的元件在
   /// didUpdateWidget 裡）等這一幀畫完再換。

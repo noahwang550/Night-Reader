@@ -29,14 +29,15 @@ import '../database/dao/reader_chapter_content_dao.dart';
 import '../playback/tts_service.dart';
 import '../source_check/check_source_service.dart';
 import '../app_update/app_version.dart';
+import '../diagnostics/app_log_service.dart';
 import '../diagnostics/crash_handler.dart';
 import '../engine/source_isolate/source_isolate.dart';
 
 final getIt = GetIt.instance;
 
-/// Dependency Injection Setup
-/// 註冊所有全域服務與單例
-Future<void> configureDependencies() async {
+/// 首屏必需的相依性：註冊所有全域服務與單例，並先把 SharedPreferences
+/// 讀好（主題、介面字型、外觀等設定同步讀取）。首幀前只做這些（ADR 0023）。
+Future<void> configureStartupDependencies() async {
   // 1. 日誌服務 (優先註冊)
   getIt.registerSingleton<Logger>(
     Logger(
@@ -67,12 +68,24 @@ Future<void> configureDependencies() async {
   // 預先載入 SharedPreferences，讓 SettingsProvider / BookshelfProvider 建構時同步讀取，消除第一幀閃爍
   final prefs = await SharedPreferences.getInstance();
   getIt.registerSingleton<SharedPreferences>(prefs);
+}
 
-  // 4. 初始化啟動所需服務。
+/// 首幀後、進場播完才做的服務初始化（ADR 0023）：崩潰日誌的非同步部分、
+/// 網路連線、版號、書源 isolate 與朗讀引擎。都不擋首幀，也不和進場動畫重疊。
+Future<void> startDeferredDependencies({bool initNetwork = true}) async {
+  Future<void> guarded(String name, Future<void> task) =>
+      task.catchError((Object error, StackTrace stack) {
+        AppLog.e('$name 失敗: $error', error: error, stackTrace: stack);
+      });
   await Future.wait([
-    CrashHandler.init(),
-    getIt<NetworkService>().init(),
-    AppVersion.current(),
+    guarded('CrashHandler 初始化', CrashHandler.initDeferred()),
+    guarded(
+      '網路連線初始化',
+      initNetwork
+          ? getIt<NetworkService>().init()
+          : getIt<NetworkService>().ready,
+    ),
+    guarded('版號讀取', AppVersion.current()),
   ]);
 
   // 書源的抓取與解析改在書源 isolate（只有 App 的主 isolate 會開，見
@@ -82,6 +95,13 @@ Future<void> configureDependencies() async {
   // 朗讀引擎現在就開始開，和讀書架、載字典同時進行。開 App 的進場在底色
   // 時只等系統播放資訊的媒體工作階段（[SystemPlayback.ready]），不等引擎。
   unawaited(getIt<TTSService>().init());
+}
+
+/// 全部相依性（背景任務入口用）：首屏必需＋首幀後的服務。
+Future<void> configureDependencies() async {
+  await configureStartupDependencies();
+  CrashHandler.installErrorHandlers();
+  await startDeferredDependencies();
 }
 
 /// 註冊資料庫與所有 DAO。主 isolate 與書源 isolate（連到同一個資料庫）共用。

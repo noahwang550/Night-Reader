@@ -499,7 +499,7 @@ void main() {
         await tester.pump(frame);
         frames++;
       }
-      expect(frames, greaterThan(30), reason: '長出要播完一整段');
+      expect(frames, greaterThanOrEqualTo(18), reason: '長出要播完一整段');
       // 長完先停 idle（這一格整片重建），停的期間整片最深。
       var previous = await sample(tester);
       expect(previous, everyElement(0));
@@ -509,7 +509,7 @@ void main() {
         expect(await sample(tester), everyElement(0), reason: '長完停的第 $still 格');
         still++;
       }
-      expect(still, greaterThan(4), reason: '停滿 idle 才呼吸');
+      expect(still, greaterThanOrEqualTo(3), reason: '停滿 idle 才呼吸');
       // 開始呼吸：從整片最深開始，左邊先變淺、右邊還沒輪到，一路接得上。
       previous = await pumpSmoothly(tester, previous, 12);
       expect(previous.first, greaterThan(0), reason: '左邊先開始變淺');

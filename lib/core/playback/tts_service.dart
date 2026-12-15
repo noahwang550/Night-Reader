@@ -218,8 +218,8 @@ class TTSService extends ChangeNotifier {
     }
   }
 
-  /// 開朗讀引擎（系統通知欄的播放控制與 flutter_tts）。開 App 時就開始
-  /// （`configureDependencies`）。進場只等播放控制（[SystemPlayback.ready]），
+  /// 開朗讀引擎（系統通知欄的播放控制與 flutter_tts）。進場播完才開始
+  /// （`startDeferredDependencies`）。進場只等播放控制（[SystemPlayback.ready]），
   /// 不等引擎：`flutter_tts` 的呼叫在外掛自己的執行緒上做
   /// （`third_party/flutter_tts/PATCHES.md` nightreader.5），系統的朗讀服務
   /// 約 1 秒後才回應，回應時不佔 Flutter 畫畫面的主執行緒。

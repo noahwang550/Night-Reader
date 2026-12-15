@@ -44,6 +44,7 @@ import 'features/home/main_page.dart';
 import 'features/home/startup_failure_panel.dart';
 import 'core/engine/source_isolate/source_isolate.dart';
 import 'core/network/cloudflare.dart';
+import 'core/network/network_service.dart';
 import 'core/network/webview_cloudflare_solver.dart';
 import 'core/diagnostics/app_log_service.dart';
 import 'core/source_switch/auto_source_switch.dart';
@@ -138,6 +139,18 @@ Future<void> _startApp() async {
   // Cloudflare 的瀏覽器檢查交給看不到的瀏覽器通過（[HiddenWebViews]）。
   CloudflareClearance.solver = WebViewCloudflareSolver();
 
+  // 首幀前先裝好錯誤處理與進出背景的紀錄：CrashHandler 讀版號與開始寫
+  // CrashTrail 的非同步初始化移到進場播完後（ADR 0023）。
+  CrashHandler.installErrorHandlers();
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    AppLog.e(
+      'Flutter Error: ${details.exception}',
+      error: details.exception,
+      stackTrace: details.stack,
+    );
+    CrashHandler.recordFlutterError(details);
+  };
   ErrorWidget.builder = (FlutterErrorDetails details) {
     AppLog.e(
       'Rendering Error: ${details.exception}',
@@ -150,35 +163,25 @@ Future<void> _startApp() async {
 
   try {
     AppLog.i('Configuring Dependencies...');
-    await configureDependencies();
+    await configureStartupDependencies();
     AppLog.i('Dependencies Configured Successfully');
     // 同步可能在進場前就刪掉書源：先開始接收，進場播完才換（ADR 0069）。
     AutoSourceSwitch.instance.listen();
 
-    FlutterError.onError = (details) {
-      FlutterError.presentError(details);
-      AppLog.e(
-        'Flutter Error: ${details.exception}',
-        error: details.exception,
-        stackTrace: details.stack,
-      );
-      CrashHandler.recordFlutterError(details);
-    };
-
     AppLog.i('$kAppDisplayName Ready to Run');
 
-    // 選了下載的字型（ADR 0045）而且已經下載過：第一幀前註冊好，開 App 就是
-    // 這套字，不會先畫系統字型再換。還沒下載的在背景下載。讀不到也照樣開。
+    // 選了下載的字型（ADR 0045）而且已經下載過：首幀前只註冊首屏要用的
+    // 介面字型，而且不發下載（ADR 0023）。正文字型與缺少的下載在進場播完
+    // 後才處理。讀不到也照樣開。
+    FontLibrary.instance.holdDownloads();
     try {
       final prefs = getIt<SharedPreferences>();
-      await FontLibrary.instance.start([
+      await FontLibrary.instance.loadDownloaded([
         AppFont.fromStorage(prefs.getString(PreferKey.uiFont)),
-        AppFont.fromStorage(prefs.getString(PreferKey.readerFont)),
       ]);
     } catch (error, stack) {
       AppLog.e('字型載入失敗: $error', error: error, stackTrace: stack);
     }
-
     // 第一幀前定下書名的繁簡轉換模式；字典在背景載入，書架等它好了才換場。
     unawaited(ChineseDisplay.start(getIt<SharedPreferences>()));
     _restoreWebViewUserAgent(getIt<SharedPreferences>());
@@ -308,12 +311,42 @@ class _StartupFailureApp extends StatelessWidget {
   }
 }
 
+Future<void>? _deferredStartup;
+
 Future<void> _runPostFirstFrameStartupTasks() async {
+  // 網路服務初始化只是建連線與 Cookie 檔，不發請求；在這裡先開始，進場後
+  // 才會用到的網路封面與書架更新等它好（ADR 0023）。
+  unawaited(
+    NetworkService().init().catchError((Object error, StackTrace stack) {
+      AppLog.e('Network init failed: $error', error: error, stackTrace: stack);
+    }),
+  );
   if (kDebugMode) {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('recordLog', true);
     AppLog.i('Debug Mode: recordLog forced to TRUE');
   }
+}
+
+/// 進場播完才開始的非首屏初始化：CrashHandler、版號、網路（若還沒好）、
+/// 字型（正文字型與缺少的下載）、書源 isolate 與朗讀引擎（ADR 0023）。
+Future<void> _startDeferredStartup() {
+  return _deferredStartup ??= () async {
+    final prefs = getIt<SharedPreferences>();
+    final fonts = [
+      AppFont.fromStorage(prefs.getString(PreferKey.uiFont)),
+      AppFont.fromStorage(prefs.getString(PreferKey.readerFont)),
+    ];
+    await Future.wait([
+      startDeferredDependencies(initNetwork: false),
+      FontLibrary.instance.startDeferred(fonts).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        AppLog.e('字型延後載入失敗: $error', error: error, stackTrace: stack);
+      }),
+    ]);
+  }();
 }
 
 /// 開 App 的進場播完才做的清理，不和進場搶主執行緒（ADR 0018）。
@@ -499,7 +532,10 @@ class NightReaderApp extends StatelessWidget {
               ),
             ),
             home: const _AssociationLifecycleHost(
-              child: MainPage(onLaunchSettled: _runPostLaunchTasks),
+              child: MainPage(
+                onLaunchStarting: _startDeferredStartup,
+                onLaunchSettled: _runPostLaunchTasks,
+              ),
             ),
           );
         },
