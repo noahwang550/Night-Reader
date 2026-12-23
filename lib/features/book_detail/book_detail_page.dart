@@ -19,6 +19,8 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/features/recommendation/reading_status_actions.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -87,6 +89,7 @@ class BookDetailPage extends StatefulWidget {
 }
 
 enum _MenuAction {
+  readingStatus,
   checkUpdate,
   autoUpdate,
   download,
@@ -854,6 +857,11 @@ class _BookDetailPageState extends State<BookDetailPage>
             onSelected: (v) => _handleMenuSelection(context, v),
             // 每一項都在；這本書用不到的灰掉（ADR 0059）。
             entriesBuilder: (ctx) => [
+              const GlassMenuItem(
+                value: _MenuAction.readingStatus,
+                label: '閱讀狀態',
+                icon: Icons.checklist_rounded,
+              ),
               GlassMenuItem(
                 value: _MenuAction.checkUpdate,
                 label: shape.checkingUpdate ? '正在檢查更新…' : '檢查更新',
@@ -928,6 +936,18 @@ class _BookDetailPageState extends State<BookDetailPage>
   ) async {
     final provider = context.read<BookDetailProvider>();
     switch (action) {
+      case _MenuAction.readingStatus:
+        final picked = await showReadingStatusSheet(
+          context,
+          recordName: provider.book.recordName,
+          bookUrl: provider.book.bookUrl,
+          bookName: provider.book.name,
+        );
+        if (picked != null && context.mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: UiText('已標記為 ${picked.label}')));
+        }
       case _MenuAction.checkUpdate:
         await _handleCheckUpdate(context, provider);
       case _MenuAction.autoUpdate:

@@ -7,6 +7,8 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/features/recommendation/reading_status_actions.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
@@ -141,6 +143,11 @@ final class ReaderMenuPages {
           value: _ReaderMoreAction.login,
           enabled: loginSource != null,
         ),
+        AppSheetAction(
+          label: '閱讀狀態',
+          icon: Icons.checklist_rounded,
+          value: _ReaderMoreAction.readingStatus,
+        ),
         const AppSheetAction(
           label: '書籍詳情',
           icon: Icons.info_outline_rounded,
@@ -158,6 +165,17 @@ final class ReaderMenuPages {
       case _ReaderMoreAction.bookmark:
         _host.menu.dismissControls();
         await _coordinator.addBookmarkAtTop();
+      case _ReaderMoreAction.readingStatus:
+        _host.menu.dismissControls();
+        final picked = await showReadingStatusSheet(
+          _context(),
+          recordName: _book.recordName,
+          bookUrl: _book.bookUrl,
+          bookName: _book.name,
+        );
+        if (picked != null && _mounted()) {
+          _showNotice('已標記為 ${picked.label}');
+        }
       case _ReaderMoreAction.changeSource:
         _host.menu.dismissControls();
         await _changeSource.show();
@@ -588,6 +606,7 @@ Future<({int index, List<BookChapter>? latest})?> resolveDetailChapter({
 
 enum _ReaderMoreAction {
   bookmark,
+  readingStatus,
   changeSource,
   borrowChapter,
   refetchChapter,

@@ -1,4 +1,4 @@
-// 點分頁換頁（書架、發現、我的）的每一幀成本，從點下去到換頁播完、骨架
+// 點分頁換頁（書架、推薦、發現、我的）的每一幀成本，從點下去到換頁播完、骨架
 // 換成內容後再一秒（ADR 0018）。用法見 `test/support/frame_budget.dart`；帶
 // `frame_budget` 標籤，平常的全套測試跳過。
 @Tags(['frame_budget'])
@@ -37,9 +37,11 @@ void main() {
             .outgoing ==
         null;
 
-    // 第一次到發現與我的時分頁才建起來；來回兩輪，第二輪是建好之後的樣子。
+    // 第一次到推薦、發現與我的時分頁才建起來；來回兩輪，第二輪是建好之後的樣子。
     for (final round in ['第一輪', '第二輪']) {
       for (final (from, to) in [
+        ('書架', '推薦'),
+        ('推薦', '書架'),
         ('書架', '發現'),
         ('發現', '書架'),
         ('書架', '我的'),
@@ -72,14 +74,14 @@ void main() {
       settled: switched,
     );
 
-    // 按著膠囊從書架一路拖到我的：經過發現時就換過去，跨進我的再從畫面
-    // 現在的樣子接著換。
+    // 按著膠囊從書架一路拖到我的：經過推薦與發現時就換過去，跨進我的再
+    // 從畫面現在的樣子接著換。
     await rest(tester);
     await tapTab('書架');
     await rest(tester);
     await measureNavigation(
       tester,
-      '拖著膠囊 書架→發現→我的',
+      '拖著膠囊 書架→推薦→發現→我的',
       action: () async {
         final from = tester.getCenter(tab('書架'));
         final to = tester.getCenter(tab('我的'));

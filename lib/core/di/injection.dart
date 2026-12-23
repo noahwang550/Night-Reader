@@ -26,6 +26,7 @@ import '../database/dao/search_book_dao.dart';
 import '../database/dao/search_history_dao.dart';
 import '../database/dao/search_keyword_dao.dart';
 import '../database/dao/reader_chapter_content_dao.dart';
+import '../database/dao/recommendation_dao.dart';
 import '../database/dao/content_quality_dao.dart';
 import '../content_quality/chapter_integrity_service.dart';
 import '../source/book_source_service.dart';
@@ -149,6 +150,9 @@ void registerDatabase(AppDatabase database) {
   );
   getIt.registerLazySingleton<ReaderChapterContentDao>(
     () => ReaderChapterContentDao(getIt<AppDatabase>()),
+  );
+  getIt.registerLazySingleton<RecommendationDao>(
+    () => RecommendationDao(getIt<AppDatabase>()),
   );
   getIt.registerLazySingleton<ContentQualityDao>(
     () => ContentQualityDao(getIt<AppDatabase>()),

@@ -28,6 +28,7 @@ import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/recommendation_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -159,6 +160,7 @@ Future<void> setUpApp({
     ..registerLazySingleton<ReaderChapterContentDao>(
       () => ReaderChapterContentDao(_db),
     )
+    ..registerLazySingleton<RecommendationDao>(() => RecommendationDao(_db))
     ..registerLazySingleton<ContentQualityDao>(() => ContentQualityDao(_db))
     ..registerSingleton<NetworkService>(NetworkService())
     ..registerSingleton<TTSService>(TTSService())

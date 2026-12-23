@@ -26,6 +26,7 @@ import '../models/cache.dart';
 import '../models/search/search_book.dart';
 import '../models/download_task.dart';
 import '../models/search/search_keyword.dart';
+import '../models/recommendation/reading_status.dart';
 import 'dao/ai_find_dao.dart';
 import 'dao/book_dao.dart';
 import 'dao/chapter_dao.dart';
@@ -42,6 +43,7 @@ import 'dao/search_book_dao.dart';
 import 'dao/download_dao.dart';
 import 'dao/search_keyword_dao.dart';
 import 'dao/reader_chapter_content_dao.dart';
+import 'dao/recommendation_dao.dart';
 import 'dao/content_quality_dao.dart';
 
 part 'app_database.g.dart';
@@ -65,6 +67,10 @@ part 'app_database.g.dart';
     Bookmarks,
     Highlights,
     AiFindRecords,
+    ReadingStatuses,
+    RecommendationFeedback,
+    RecommendationRuns,
+    RecommendationItems,
     ChapterQualityEntries,
     ChapterContentVersions,
     ChapterRawSnapshots,
@@ -89,6 +95,7 @@ part 'app_database.g.dart';
     BookmarkDao,
     HighlightDao,
     AiFindDao,
+    RecommendationDao,
     ContentQualityDao,
   ],
 )
@@ -127,7 +134,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 26;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -273,6 +280,18 @@ class AppDatabase extends _$AppDatabase {
         await _fillBookGroupSyncIds();
       }
       if (from < 25) {
+        // 閱讀記憶與推薦：明確閱讀狀態、推薦回饋、推薦快取。
+        await m.createTable(readingStatuses);
+        await m.createTable(recommendationFeedback);
+        await m.createTable(recommendationRuns);
+        await m.createTable(recommendationItems);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_recommendation_items_run '
+          'ON recommendation_items (runId, rank)',
+        );
+      }
+      if (from < 26) {
+        // 正文品質、版本、原始 HTML 快照、跨書源比對快取、書源品質與書本指紋。
         await m.createTable(chapterQualityEntries);
         await m.createTable(chapterContentVersions);
         await m.createTable(chapterRawSnapshots);
@@ -628,6 +647,10 @@ class AppDatabase extends _$AppDatabase {
     '''
     CREATE INDEX IF NOT EXISTS idx_search_keywords_last_use_time
     ON search_keywords (lastUseTime DESC)
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS idx_recommendation_items_run
+    ON recommendation_items (runId, rank)
     ''',
   ];
 

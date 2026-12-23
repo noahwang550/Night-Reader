@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/app_database.dart';
 
-/// schema 25：新增正文品質、版本、原始頁面、比對快取、書源品質與書本指紋表。
+/// schema 26：新增正文品質、版本、原始頁面、比對快取、書源品質與書本指紋表。
 void main() {
-  test('upgrading from schema 24 creates quality tables and indexes', () async {
+  test('upgrading from schema 25 creates quality tables and indexes', () async {
     final db = AppDatabase.forTesting(
       NativeDatabase.memory(
         setup: (raw) {
-          raw.execute('PRAGMA user_version = 24');
+          raw.execute('PRAGMA user_version = 25');
         },
       ),
     );

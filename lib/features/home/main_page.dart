@@ -23,6 +23,8 @@ import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/recommendation/recommendation_page.dart';
+import 'package:night_reader/features/home/main_tab_scope.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
@@ -40,6 +42,13 @@ const List<MainDestination> _defaultDestinations = [
     icon: Icons.auto_stories_outlined,
     label: '書架',
     page: BookshelfPage(),
+  ),
+  MainDestination(
+    icon: Icons.auto_awesome_outlined,
+    label: '推薦',
+    page: RecommendationPage(),
+    background: _groupedBackground,
+    scrollsToTopWhenLeft: true,
   ),
   MainDestination(
     icon: Icons.explore_outlined,
@@ -253,6 +262,12 @@ class _MainPageState extends State<MainPage>
   /// 換頁中頁面直接到位，分頁列的膠囊照 [_currentIndex] 用彈簧滑過去（見
   /// [FloatingTabBar.direct]）。收尾時只改值、不通知：分頁列不必跟著重建。
   final ValueNotifier<bool> _tabBarDirect = ValueNotifier(false);
+
+  /// 各分頁目前是不是作用中的分頁；換頁時給分頁延後非同步更新用。
+  late final List<ValueNotifier<bool>> _tabActives = [
+    for (var i = 0; i < _destinations.length; i++) ValueNotifier(i == 0),
+  ];
+  final ValueNotifier<bool> _switching = ValueNotifier(false);
   _Follow _follow = _Follow.none;
   final PredictiveBackTracker _back = PredictiveBackTracker();
 
@@ -287,6 +302,10 @@ class _MainPageState extends State<MainPage>
     final outgoing = _scene.outgoing;
     _scene.dispose();
     _tabBarDirect.dispose();
+    for (final active in _tabActives) {
+      active.dispose();
+    }
+    _switching.dispose();
     // 返回手勢送完或彈回途中被移除：停下換頁時的收尾（[handleCommitBackGesture]、
     // [handleCancelBackGesture]）照 [_follow] 判斷，先作廢，不去動已卸下的分頁。
     _follow = _Follow.none;
@@ -383,6 +402,7 @@ class _MainPageState extends State<MainPage>
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
             setState(() => _currentIndex = idx);
+            _setActiveTab(idx);
           },
           children: List.generate(_destinations.length, (index) {
             Widget page = FloatingTabBarScope(
@@ -393,7 +413,11 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
-            return _KeepAliveWrapper(child: page);
+            return MainTabScope(
+              active: _tabActives[index],
+              switching: _switching,
+              child: _KeepAliveWrapper(child: page),
+            );
           }),
         ),
       ),
@@ -593,6 +617,8 @@ class _MainPageState extends State<MainPage>
     _holdTimer = null;
     if (_scene.held) {
       setState(() => _currentIndex = index);
+      _setActiveTab(index);
+      _switching.value = true;
       _scene.turnTo(forward: index > _scene.outgoingIndex);
     } else {
       final boundary = _switchKey.currentContext?.findRenderObject();
@@ -609,6 +635,8 @@ class _MainPageState extends State<MainPage>
       final background = _destinations[from].backgroundOf(context);
       _switch.stop();
       setState(() => _currentIndex = index);
+      _setActiveTab(index);
+      _switching.value = true;
       _scene.start(
         outgoing: image,
         outgoingIndex: from,
@@ -689,6 +717,8 @@ class _MainPageState extends State<MainPage>
       _currentIndex = index;
       _follow = follow ? _Follow.dragging : _Follow.none;
     });
+    _setActiveTab(index);
+    _switching.value = true;
     _tabBarDirect.value = true;
     _scene.start(
       outgoing: image,
@@ -705,6 +735,7 @@ class _MainPageState extends State<MainPage>
     _stopFollowingBack();
     _holdTimer?.cancel();
     _holdTimer = null;
+    _switching.value = false;
     final outgoing = _scene.outgoing;
     if (outgoing == null) {
       _scene.hold(false);
@@ -847,6 +878,13 @@ class _MainPageState extends State<MainPage>
         controller.jumpTo(0);
       }
     });
+  }
+
+  void _setActiveTab(int index) {
+    for (var i = 0; i < _tabActives.length; i++) {
+      final active = i == index;
+      if (_tabActives[i].value != active) _tabActives[i].value = active;
+    }
   }
 
   void _handleDoubleTap(int index) {
