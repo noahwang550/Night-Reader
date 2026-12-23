@@ -61,7 +61,7 @@
 | [0075](0075-one-spacing-symmetric-and-header-mask.md) | 間距上下一樣、一頁一種間距（14）；頁首遮罩是實色加 14 淡出，頁首固定不藏 |
 | [0076](0076-no-small-text-outside-cards.md) | 卡片外不放小字：標籤拿掉、資料放進卡片第一列粗字、說明收成一列開面板、動作是卡片最後一列 |
 | [0077](0077-layer-contrast-is-a-setting.md) | 層次對比做成外觀設定：一個「對比」四段，分層差距乘倍數，調高是離底色更遠 |
-| [0101](0101-horizontal-paged-reading-default.md) | 閱讀模式新增左右翻頁（預設）與上下滾動，分頁按完整視覺行、頁與字元位移互相換算 |
+| [0102](0102-horizontal-paged-reading-default.md) | 閱讀模式新增左右翻頁（預設）與上下滾動，分頁按完整視覺行、頁與字元位移互相換算 |
 
 ## 書源與下載
 
