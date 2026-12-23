@@ -112,7 +112,6 @@ class ChapterIntegrityService {
     bool allowAutoRepair = true,
     bool enableCrossSource = true,
     bool bypassVerificationCache = false,
-    bool captureMissingSnapshot = true,
   }) async {
     await _maybePurge();
     final now = _now;
@@ -212,6 +211,7 @@ class ChapterIntegrityService {
         chapterIndex: chapterIndex,
         contentHash: contentHash,
         simhash: computeSimhash(content),
+        contentLength: assessment.metrics.length,
       );
       if (duplicate != null) {
         flags.add(ContentQualityFlag.duplicateText);
@@ -457,30 +457,11 @@ class ChapterIntegrityService {
       updatedAt: now.millisecondsSinceEpoch,
     );
     await dao.upsertQualityRecord(record);
-    var snapshots = await dao.getRawSnapshots(
+    final snapshots = await dao.getRawSnapshots(
       origin: book.origin,
       bookUrl: book.bookUrl,
       chapterIndex: chapterIndex,
     );
-    if (snapshots.isEmpty &&
-        (assessmentResult.isAbnormal || repairedNow) &&
-        captureMissingSnapshot &&
-        !book.isLocal &&
-        book.origin.isNotEmpty) {
-      // 舊章節第一次被標記異常時，補抓一次原始 HTML 存證（有到期清理）。
-      snapshotSaved =
-          await captureRawSnapshot(
-            book: book,
-            chapter: chapter,
-            chapterIndex: chapterIndex,
-          ) ||
-          snapshotSaved;
-      snapshots = await dao.getRawSnapshots(
-        origin: book.origin,
-        bookUrl: book.bookUrl,
-        chapterIndex: chapterIndex,
-      );
-    }
     final versions = await dao.getContentVersions(
       origin: book.origin,
       bookUrl: book.bookUrl,
@@ -1218,7 +1199,6 @@ class ChapterIntegrityService {
         content: content,
         allowAutoRepair: false,
         enableCrossSource: false,
-        captureMissingSnapshot: false,
       );
       found[entry.chapterIndex] = outcome.summary;
     }
@@ -1323,7 +1303,24 @@ class ChapterIntegrityService {
     required int chapterIndex,
     required String contentHash,
     required String simhash,
+    required int contentLength,
   }) async {
+    bool matches(ChapterQualityRecord other) {
+      if (other.contentHash == contentHash) return true;
+      // 近似重複要夠長、長度相近才比 SimHash，避免極短正文或同模板章節誤判。
+      if (contentLength < 200 || other.metrics.length < 200) return false;
+      final longer = contentLength > other.metrics.length
+          ? contentLength
+          : other.metrics.length;
+      final shorter = contentLength < other.metrics.length
+          ? contentLength
+          : other.metrics.length;
+      if (longer / shorter > 1.4) return false;
+      return other.simhash.length == 16 &&
+          simhash.length == 16 &&
+          simhashDistance(simhash, other.simhash) <= 6;
+    }
+
     // 同書其他章。
     final sameBook = await dao.getQualityRecordsByBook(
       origin: origin,
@@ -1331,9 +1328,7 @@ class ChapterIntegrityService {
     );
     for (final other in sameBook) {
       if (other.chapterIndex == chapterIndex) continue;
-      if (other.contentHash == contentHash ||
-          (other.simhash.length == 16 &&
-              simhashDistance(simhash, other.simhash) <= 8)) {
+      if (matches(other)) {
         return (
           record: other,
           simhash: other.simhash,
@@ -1350,9 +1345,7 @@ class ChapterIntegrityService {
       contentHash: contentHash,
     );
     for (final other in candidates) {
-      if (other.contentHash == contentHash ||
-          (other.simhash.length == 16 &&
-              simhashDistance(simhash, other.simhash) <= 8)) {
+      if (matches(other)) {
         return (
           record: other,
           simhash: other.simhash,

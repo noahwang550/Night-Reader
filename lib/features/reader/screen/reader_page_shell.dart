@@ -402,200 +402,246 @@ class ReaderPageShell extends StatelessWidget {
         onSystemBack();
       },
       // 目錄蓋在整個 Scaffold 上：提示（SnackBar）在暗幕底下，和系統抽屜一樣。
-      child: ReaderSidePanel(
-        controller: chapterPanelController,
-        panel: chapterPanel,
-        onOpenChanged: onChapterPanelChanged,
-        onClosed: onChapterPanelClosed,
-        child: Scaffold(
-          body: Container(
-            color: backgroundColor,
-            child: Stack(
-              children: [
-                // 正文上下緣常露出半行（ADR 0006）。正文區本身不動：跨在邊上
-                // 的那一行畫進正文與頁首頁尾之間的空隙，在空隙裡漸隱，不蓋到
-                // 頁首頁尾，也不淡掉正文區裡的字。
-                Positioned.fill(
-                  top: layout.contentTop - fadeTop,
-                  bottom: layout.contentBottom - fadeBottom,
-                  child: ClipRect(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: fadeTop,
-                        bottom: fadeBottom,
-                      ),
-                      child: content,
-                    ),
-                  ),
-                ),
-                if (fadeTop > 0)
-                  Positioned(
+      child: _QualityBannerOverlay(
+        top: layout.contentTop + 6,
+        left: math.max(12, paddingHorizontal),
+        right: math.max(12, paddingHorizontal),
+        banner: qualityBanner,
+        child: ReaderSidePanel(
+          controller: chapterPanelController,
+          panel: chapterPanel,
+          onOpenChanged: onChapterPanelChanged,
+          onClosed: onChapterPanelClosed,
+          child: Scaffold(
+            body: Container(
+              color: backgroundColor,
+              child: Stack(
+                children: [
+                  // 正文上下緣常露出半行（ADR 0006）。正文區本身不動：跨在邊上
+                  // 的那一行畫進正文與頁首頁尾之間的空隙，在空隙裡漸隱，不蓋到
+                  // 頁首頁尾，也不淡掉正文區裡的字。
+                  Positioned.fill(
                     top: layout.contentTop - fadeTop,
-                    left: 0,
-                    right: 0,
-                    child: EdgeFade(
-                      edge: AxisDirection.up,
-                      height: fadeTop,
-                      color: backgroundColor,
-                    ),
-                  ),
-                if (fadeBottom > 0)
-                  Positioned(
                     bottom: layout.contentBottom - fadeBottom,
-                    left: 0,
-                    right: 0,
-                    child: EdgeFade(
-                      edge: AxisDirection.down,
-                      height: fadeBottom,
-                      color: backgroundColor,
+                    child: ClipRect(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: fadeTop,
+                          bottom: fadeBottom,
+                        ),
+                        child: content,
+                      ),
                     ),
                   ),
-                if (layout.headerExtent > 0)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: layout.headerExtent,
-                    child: _ShowControlsTap(
-                      controlsVisible: controlsVisible,
-                      onShowControls: onShowControls,
-                      child: ColoredBox(
+                  if (fadeTop > 0)
+                    Positioned(
+                      top: layout.contentTop - fadeTop,
+                      left: 0,
+                      right: 0,
+                      child: EdgeFade(
+                        edge: AxisDirection.up,
+                        height: fadeTop,
                         color: backgroundColor,
-                        child: layout.showHeaderInfo
-                            ? Padding(
-                                padding: EdgeInsets.only(
-                                  top: layout.headerRowTop,
-                                ),
-                                child: Center(
-                                  child:
-                                      ValueListenableBuilder<
-                                        ReaderInfoSnapshot
-                                      >(
-                                        valueListenable: info,
-                                        builder: (context, snapshot, _) =>
-                                            _InfoLayer(
-                                              state: snapshot.state,
-                                              builder: (skeleton) => _InfoRow(
-                                                shell: this,
-                                                info: snapshot,
-                                                slots: headerInfo,
-                                                showAutoPage:
-                                                    snapshot.autoPaging &&
-                                                    !autoPageInFooter,
-                                                skeleton: skeleton,
+                      ),
+                    ),
+                  if (fadeBottom > 0)
+                    Positioned(
+                      bottom: layout.contentBottom - fadeBottom,
+                      left: 0,
+                      right: 0,
+                      child: EdgeFade(
+                        edge: AxisDirection.down,
+                        height: fadeBottom,
+                        color: backgroundColor,
+                      ),
+                    ),
+                  if (layout.headerExtent > 0)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: layout.headerExtent,
+                      child: _ShowControlsTap(
+                        controlsVisible: controlsVisible,
+                        onShowControls: onShowControls,
+                        child: ColoredBox(
+                          color: backgroundColor,
+                          child: layout.showHeaderInfo
+                              ? Padding(
+                                  padding: EdgeInsets.only(
+                                    top: layout.headerRowTop,
+                                  ),
+                                  child: Center(
+                                    child:
+                                        ValueListenableBuilder<
+                                          ReaderInfoSnapshot
+                                        >(
+                                          valueListenable: info,
+                                          builder: (context, snapshot, _) =>
+                                              _InfoLayer(
+                                                state: snapshot.state,
+                                                builder: (skeleton) => _InfoRow(
+                                                  shell: this,
+                                                  info: snapshot,
+                                                  slots: headerInfo,
+                                                  showAutoPage:
+                                                      snapshot.autoPaging &&
+                                                      !autoPageInFooter,
+                                                  skeleton: skeleton,
+                                                ),
                                               ),
-                                            ),
-                                      ),
-                                ),
-                              )
-                            : null,
+                                        ),
+                                  ),
+                                )
+                              : null,
+                        ),
                       ),
                     ),
-                  ),
-                if (layout.showFooterInfo)
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: layout.footerExtent,
-                    child: _ShowControlsTap(
+                  if (layout.showFooterInfo)
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: layout.footerExtent,
+                      child: _ShowControlsTap(
+                        controlsVisible: controlsVisible,
+                        onShowControls: onShowControls,
+                        child: _PermanentInfoBar(
+                          shell: this,
+                          info: info,
+                          rowBottom: layout.footerRowBottom,
+                        ),
+                      ),
+                    ),
+                  Positioned.fill(
+                    child: _ReaderControlsDismissLayer(
                       controlsVisible: controlsVisible,
-                      onShowControls: onShowControls,
-                      child: _PermanentInfoBar(
-                        shell: this,
-                        info: info,
-                        rowBottom: layout.footerRowBottom,
-                      ),
+                      onDismiss: onDismissControls,
                     ),
                   ),
-                Positioned.fill(
-                  child: _ReaderControlsDismissLayer(
-                    controlsVisible: controlsVisible,
-                    onDismiss: onDismissControls,
-                  ),
-                ),
-                if (qualityBanner != null)
-                  Positioned(
-                    top: layout.contentTop + 6,
-                    left: math.max(12, paddingHorizontal),
-                    right: math.max(12, paddingHorizontal),
-                    child: qualityBanner!,
-                  ),
-                Positioned.fill(
-                  // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
-                  // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同
-                  // `app_page_transition.dart`，ADR 0037 策略二）。
-                  child: Focus(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                    includeSemantics: false,
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: menuInset,
-                      builder: (context, inset, _) {
-                        // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄
-                        // 收窄、選單收到畫面中間時，亮度條留在畫面左邊，不壓
-                        // 到正文。
-                        final brightnessSide = math.min(
-                          inset,
-                          AppGrouped.margin,
-                        );
-                        return ReaderMenuLayout(
-                          controlsVisible: controlsVisible,
-                          brightnessSide: brightnessSide,
-                          top: ReaderTopMenu(
-                            horizontalInset: inset,
+                  Positioned.fill(
+                    // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
+                    // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同
+                    // `app_page_transition.dart`，ADR 0037 策略二）。
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      includeSemantics: false,
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: menuInset,
+                        builder: (context, inset, _) {
+                          // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄
+                          // 收窄、選單收到畫面中間時，亮度條留在畫面左邊，不壓
+                          // 到正文。
+                          final brightnessSide = math.min(
+                            inset,
+                            AppGrouped.margin,
+                          );
+                          return ReaderMenuLayout(
                             controlsVisible: controlsVisible,
-                            bookName: context.zh(book.name),
-                            navigation: navigation,
-                            originName: originName,
-                            onOpenOrigin: onOpenOrigin,
-                            showReadTitleAddition: showReadTitleAddition,
-                            onBack: onExitIntent,
-                            onMore: onMore,
-                          ),
-                          bottom: ValueListenableBuilder<ReaderMenuStatus>(
-                            valueListenable: menuStatus,
-                            builder: (context, status, _) => ReaderBottomMenu(
+                            brightnessSide: brightnessSide,
+                            top: ReaderTopMenu(
                               horizontalInset: inset,
                               controlsVisible: controlsVisible,
+                              bookName: context.zh(book.name),
                               navigation: navigation,
-                              isAutoPaging: status.isAutoPaging,
-                              dayNightIcon: dayNightIcon,
-                              dayNightTooltip: dayNightTooltip,
-                              onOpenDrawer: onOpenDrawer,
-                              onTts: onTts,
-                              onTimedTts: onTimedTts,
-                              onInterface: onInterface,
-                              onSettings: onSettings,
-                              onAutoPage: onAutoPage,
-                              onToggleDayNight: onToggleDayNight,
-                              onReplaceRule: onReplaceRule,
-                              onAutoPageSettings: onAutoPageSettings,
-                              onReplaceRuleSettings: onReplaceRuleSettings,
-                              onStopTts: onStopTts,
-                              onDayNightSettings: onDayNightSettings,
-                              onPrevChapter: onPrevChapter,
-                              onNextChapter: onNextChapter,
-                              onScrubStart: onScrubStart,
-                              onScrubbing: onScrubbing,
-                              onScrubEnd: onScrubEnd,
-                              progressListenable: progressListenable,
-                              sleepTimer: status.sleepTimer,
-                              ttsPhase: status.ttsPhase,
-                              onHidden: onMenuHidden,
+                              originName: originName,
+                              onOpenOrigin: onOpenOrigin,
+                              showReadTitleAddition: showReadTitleAddition,
+                              onBack: onExitIntent,
+                              onMore: onMore,
                             ),
-                          ),
-                          brightness: brightnessControl,
-                        );
-                      },
+                            bottom: ValueListenableBuilder<ReaderMenuStatus>(
+                              valueListenable: menuStatus,
+                              builder: (context, status, _) => ReaderBottomMenu(
+                                horizontalInset: inset,
+                                controlsVisible: controlsVisible,
+                                navigation: navigation,
+                                isAutoPaging: status.isAutoPaging,
+                                dayNightIcon: dayNightIcon,
+                                dayNightTooltip: dayNightTooltip,
+                                onOpenDrawer: onOpenDrawer,
+                                onTts: onTts,
+                                onTimedTts: onTimedTts,
+                                onInterface: onInterface,
+                                onSettings: onSettings,
+                                onAutoPage: onAutoPage,
+                                onToggleDayNight: onToggleDayNight,
+                                onReplaceRule: onReplaceRule,
+                                onAutoPageSettings: onAutoPageSettings,
+                                onReplaceRuleSettings: onReplaceRuleSettings,
+                                onStopTts: onStopTts,
+                                onDayNightSettings: onDayNightSettings,
+                                onPrevChapter: onPrevChapter,
+                                onNextChapter: onNextChapter,
+                                onScrubStart: onScrubStart,
+                                onScrubbing: onScrubbing,
+                                onScrubEnd: onScrubEnd,
+                                progressListenable: progressListenable,
+                                sleepTimer: status.sleepTimer,
+                                ttsPhase: status.ttsPhase,
+                                onHidden: onMenuHidden,
+                              ),
+                            ),
+                            brightness: brightnessControl,
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _QualityBannerOverlay extends StatefulWidget {
+  const _QualityBannerOverlay({
+    required this.child,
+    required this.banner,
+    required this.top,
+    required this.left,
+    required this.right,
+  });
+
+  final Widget child;
+  final Widget? banner;
+  final double top;
+  final double left;
+  final double right;
+
+  @override
+  State<_QualityBannerOverlay> createState() => _QualityBannerOverlayState();
+}
+
+class _QualityBannerOverlayState extends State<_QualityBannerOverlay> {
+  final OverlayPortalController _controller = OverlayPortalController();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.show();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OverlayPortal(
+      controller: _controller,
+      overlayChildBuilder: (context) {
+        final banner = widget.banner;
+        if (banner == null) return const SizedBox.shrink();
+        return Positioned(
+          top: widget.top,
+          left: widget.left,
+          right: widget.right,
+          child: banner,
+        );
+      },
+      child: widget.child,
     );
   }
 }
