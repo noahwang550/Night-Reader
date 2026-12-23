@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/recommendation/recommendation_settings.dart';
-import 'package:night_reader/features/recommendation/widgets/recommendation_ai_tile.dart';
+import 'package:night_reader/features/recommendation/widgets/recommendation_ai_rerank_tile.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +9,7 @@ import 'package:night_reader/core/models/recommendation/recommendation_models.da
 import 'package:night_reader/core/models/recommendation/taste_profile.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
+import 'package:night_reader/features/home/main_tab_scope.dart';
 import 'package:night_reader/features/recommendation/recommendation_provider.dart';
 import 'package:night_reader/features/recommendation/widgets/recommendation_card.dart';
 import 'package:night_reader/features/recommendation/widgets/recommendation_cold_start.dart';
@@ -34,19 +37,55 @@ class _RecommendationPageState extends State<RecommendationPage>
     with WidgetsBindingObserver {
   late final RecommendationProvider _provider;
   late final bool _ownsProvider;
+  final ValueNotifier<bool> _fallbackActive = ValueNotifier(true);
+  final ValueNotifier<bool> _fallbackSwitching = ValueNotifier(false);
+  late ValueListenable<bool> _active;
+  late ValueListenable<bool> _switching;
+  bool _initStarted = false;
 
   @override
   void initState() {
     super.initState();
     _ownsProvider = widget.provider == null;
     _provider = widget.provider ?? RecommendationProvider();
+    _active = _fallbackActive;
+    _switching = _fallbackSwitching;
+    _fallbackActive.addListener(_maybeStartInit);
+    _fallbackSwitching.addListener(_maybeStartInit);
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = MainTabScope.maybeOf(context);
+    if (scope != null &&
+        (!identical(scope.active, _active) ||
+            !identical(scope.switching, _switching))) {
+      _active.removeListener(_maybeStartInit);
+      _switching.removeListener(_maybeStartInit);
+      _active = scope.active;
+      _switching = scope.switching;
+      _active.addListener(_maybeStartInit);
+      _switching.addListener(_maybeStartInit);
+    }
+    _maybeStartInit();
+  }
+
+  void _maybeStartInit() {
+    if (_initStarted) return;
+    if (!_active.value || _switching.value) return;
+    _initStarted = true;
     unawaited(_provider.init());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _active.removeListener(_maybeStartInit);
+    _switching.removeListener(_maybeStartInit);
+    _fallbackActive.dispose();
+    _fallbackSwitching.dispose();
     if (_ownsProvider) _provider.dispose();
     super.dispose();
   }
@@ -62,17 +101,85 @@ class _RecommendationPageState extends State<RecommendationPage>
   Widget build(BuildContext context) {
     return ChangeNotifierProvider<RecommendationProvider>.value(
       value: _provider,
-      child: const _RecommendationView(),
+      child: _RecommendationView(
+        provider: _provider,
+        active: _active,
+        switching: _switching,
+      ),
     );
   }
 }
 
-class _RecommendationView extends StatelessWidget {
-  const _RecommendationView();
+class _RecommendationView extends StatefulWidget {
+  const _RecommendationView({
+    required this.provider,
+    required this.active,
+    required this.switching,
+  });
+
+  final RecommendationProvider provider;
+  final ValueListenable<bool> active;
+  final ValueListenable<bool> switching;
+
+  @override
+  State<_RecommendationView> createState() => _RecommendationViewState();
+}
+
+class _RecommendationViewState extends State<_RecommendationView> {
+  bool _dirty = false;
+
+  bool get _open => widget.active.value && !widget.switching.value;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.provider.addListener(_onProvider);
+    widget.active.addListener(_onVisibility);
+    widget.switching.addListener(_onVisibility);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RecommendationView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.provider, widget.provider)) {
+      oldWidget.provider.removeListener(_onProvider);
+      widget.provider.addListener(_onProvider);
+    }
+    if (!identical(oldWidget.active, widget.active)) {
+      oldWidget.active.removeListener(_onVisibility);
+      widget.active.addListener(_onVisibility);
+    }
+    if (!identical(oldWidget.switching, widget.switching)) {
+      oldWidget.switching.removeListener(_onVisibility);
+      widget.switching.addListener(_onVisibility);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.provider.removeListener(_onProvider);
+    widget.active.removeListener(_onVisibility);
+    widget.switching.removeListener(_onVisibility);
+    super.dispose();
+  }
+
+  void _onProvider() {
+    if (!_open) {
+      _dirty = true;
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onVisibility() {
+    if (!_open || !_dirty) return;
+    _dirty = false;
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<RecommendationProvider>();
+    final provider = widget.provider;
     final chrome = AppChrome.of(context);
     return Scaffold(
       extendBodyBehindAppBar: true,

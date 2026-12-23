@@ -313,17 +313,21 @@
     "第二輪 書源管理返回": {"rebuilt": 46, "painted": 84, "laidOut": 18}
   },
   "switching tabs": {
-    "第一輪 書架→發現": {"rebuilt": 34, "painted": 140, "laidOut": 17},
-    "第一輪 發現→書架": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "第一輪 書架→我的": {"rebuilt": 40, "painted": 140, "laidOut": 17},
-    "第一輪 我的→發現": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "第一輪 發現→書架（第 2 次）": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "第二輪 書架→發現": {"rebuilt": 39, "painted": 140, "laidOut": 17},
-    "第二輪 發現→書架": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "第二輪 書架→我的": {"rebuilt": 39, "painted": 140, "laidOut": 17},
-    "第二輪 我的→發現": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "第二輪 發現→書架（第 2 次）": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "我的→發現後立刻→書架": {"rebuilt": 39, "painted": 140, "laidOut": 19},
-    "拖著膠囊 書架→發現→我的": {"rebuilt": 23, "painted": 140, "laidOut": 15}
+    "第一輪 書架→推薦": {"rebuilt": 158, "painted": 243, "laidOut": 77},
+    "第一輪 推薦→書架": {"rebuilt": 41, "painted": 153, "laidOut": 17},
+    "第一輪 書架→發現": {"rebuilt": 43, "painted": 153, "laidOut": 18},
+    "第一輪 發現→書架": {"rebuilt": 41, "painted": 153, "laidOut": 17},
+    "第一輪 書架→我的": {"rebuilt": 41, "painted": 153, "laidOut": 18},
+    "第一輪 我的→發現": {"rebuilt": 41, "painted": 153, "laidOut": 17},
+    "第一輪 發現→書架（第 2 次）": {"rebuilt": 41, "painted": 153, "laidOut": 17},
+    "第二輪 書架→推薦": {"rebuilt": 40, "painted": 153, "laidOut": 16},
+    "第二輪 推薦→書架": {"rebuilt": 40, "painted": 153, "laidOut": 15},
+    "第二輪 書架→發現": {"rebuilt": 40, "painted": 153, "laidOut": 16},
+    "第二輪 發現→書架": {"rebuilt": 40, "painted": 153, "laidOut": 15},
+    "第二輪 書架→我的": {"rebuilt": 40, "painted": 153, "laidOut": 16},
+    "第二輪 我的→發現": {"rebuilt": 40, "painted": 153, "laidOut": 15},
+    "第二輪 發現→書架（第 2 次）": {"rebuilt": 40, "painted": 153, "laidOut": 15},
+    "我的→發現後立刻→書架": {"rebuilt": 40, "painted": 153, "laidOut": 15},
+    "拖著膠囊 書架→推薦→發現→我的": {"rebuilt": 23, "painted": 153, "laidOut": 14}
   }
 }

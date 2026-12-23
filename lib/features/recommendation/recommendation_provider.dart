@@ -57,6 +57,17 @@ class RecommendationProvider extends ChangeNotifier {
   bool _coldStart = false;
   bool _started = false;
   String? _error;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
   TasteProfile? get profile => _profile;
   List<RecommendationItem> get items => _items;
@@ -89,20 +100,20 @@ class RecommendationProvider extends ChangeNotifier {
   Future<void> _reload() async {
     _loading = true;
     _error = null;
-    notifyListeners();
+    _notify();
     try {
       await _loadFeedbackFlags();
       final snapshot = await _service.load();
       _apply(snapshot);
       _loading = false;
-      notifyListeners();
+      _notify();
       if (!_coldStart && snapshot.needsRefresh && !_offline) {
         unawaited(refresh());
       }
     } catch (error) {
       _loading = false;
       _error = '讀取推薦失敗';
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -144,7 +155,7 @@ class RecommendationProvider extends ChangeNotifier {
     _refreshing = true;
     _error = null;
     _pendingRefresh = false;
-    notifyListeners();
+    _notify();
     try {
       final snapshot = await _service.refresh(force: userRequested);
       _offline = false;
@@ -164,7 +175,7 @@ class RecommendationProvider extends ChangeNotifier {
       _error = '推薦整理失敗，請稍後再試';
     } finally {
       _refreshing = false;
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -174,7 +185,7 @@ class RecommendationProvider extends ChangeNotifier {
     final hadItems = _items.isNotEmpty;
     _offline = false;
     await refresh(userRequested: true);
-    if (!hadItems && _items.isNotEmpty) notifyListeners();
+    if (!hadItems && _items.isNotEmpty) _notify();
   }
 
   /// 從設定頁回來後重讀 AI 重排設定與快取；設定變了就在背景重新整理。
@@ -182,7 +193,7 @@ class RecommendationProvider extends ChangeNotifier {
     try {
       final snapshot = await _service.load();
       _apply(snapshot);
-      notifyListeners();
+      _notify();
       if (!_coldStart && snapshot.needsRefresh && !_offline) {
         unawaited(refresh());
       }
@@ -199,7 +210,7 @@ class RecommendationProvider extends ChangeNotifier {
     final snapshot = await _service.load();
     _apply(snapshot);
     _coldStart = false;
-    notifyListeners();
+    _notify();
     await refresh(userRequested: true);
   }
 
@@ -229,7 +240,7 @@ class RecommendationProvider extends ChangeNotifier {
       _liked.add(recordName);
     }
     await _rebuildProfileAfterFeedback();
-    notifyListeners();
+    _notify();
   }
 
   Future<void> markNotInterested(RecommendationItem item) async {
@@ -250,7 +261,7 @@ class RecommendationProvider extends ChangeNotifier {
         if (value != item) value,
     ];
     await _rebuildProfileAfterFeedback();
-    notifyListeners();
+    _notify();
   }
 
   Future<void> addToShelf(RecommendationItem item) async {
@@ -269,6 +280,6 @@ class RecommendationProvider extends ChangeNotifier {
     _addedToShelf.add(item.recordName);
     AppEventBus().fire(AppEventBus.upBookshelf);
     await _rebuildProfileAfterFeedback();
-    notifyListeners();
+    _notify();
   }
 }
