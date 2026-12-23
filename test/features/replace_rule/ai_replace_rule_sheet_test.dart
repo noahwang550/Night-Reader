@@ -104,6 +104,7 @@ Future<void> openAiRuleFixture(
         PreferKey.themeMode: brightness.name,
         PreferKey.pureBlack: false,
         PreferKey.readerChineseConvert: 0,
+        PreferKey.readerReadingMode: 'vertical',
       },
     );
     await seedLibrary(withContent: false);

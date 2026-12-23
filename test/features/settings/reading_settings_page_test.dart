@@ -243,6 +243,8 @@ void main() {
     );
 
     await findRow();
+    await tester.ensureVisible(find.text('新書預設套用替換規則'));
+    await tester.pumpAndSettle();
     expect(
       tester
           .widget<GroupedSwitchRow>(

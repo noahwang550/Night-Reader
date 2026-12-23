@@ -11,6 +11,7 @@ import 'package:night_reader/features/reader/features/settings/reader_info_item.
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_constants.dart';
@@ -485,10 +486,27 @@ class ReaderSettingsGroups {
 
   // ---------- 翻頁 ----------
 
-  /// 點擊、音量鍵與選單翻頁：翻頁效果、動畫快慢，以及舊捲動路徑的保留行數。
+  /// 閱讀模式與翻頁：左右翻頁分頁，或上下連續捲動；翻頁效果、動畫快慢，
+  /// 以及上下滾動路徑的保留行數（分頁模式停用）。
   GroupedSection pageTurn() => GroupedSection(
     margin: margin,
     children: [
+      _Watch<ReaderReadingMode>(
+        listenable: settings,
+        select: () => settings.readingMode,
+        builder: (context, mode) => GroupedLabeledRow(
+          label: '閱讀模式',
+          child: GlassSegmented<ReaderReadingMode>(
+            expand: false,
+            segments: [
+              for (final option in ReaderReadingMode.values)
+                GlassSegment(option, option.label),
+            ],
+            selected: mode,
+            onChanged: settings.setReadingMode,
+          ),
+        ),
+      ),
       _Watch<ReaderPageTurnEffect>(
         listenable: settings,
         select: () => settings.pageTurnEffect,
@@ -522,18 +540,29 @@ class ReaderSettingsGroups {
         ),
       ),
       _StepperRow(
-        _Watch<int>(
+        _Watch<({int overlap, ReaderReadingMode mode})>(
           listenable: settings,
-          select: () => settings.pageTurnOverlap,
-          builder: (context, overlap) => NumberStepperRow(
-            label: '保留行數',
-            value: overlap.toDouble(),
-            min: ReaderPrefsRepository.minPageTurnOverlap.toDouble(),
-            max: ReaderPrefsRepository.maxPageTurnOverlap.toDouble(),
-            step: 1,
-            unit: '行',
-            onChanged: (value) => settings.setPageTurnOverlap(value.round()),
-          ),
+          select: () =>
+              (overlap: settings.pageTurnOverlap, mode: settings.readingMode),
+          builder: (context, state) {
+            final horizontal = state.mode == ReaderReadingMode.horizontal;
+            return Opacity(
+              opacity: horizontal ? 0.4 : 1,
+              child: IgnorePointer(
+                ignoring: horizontal,
+                child: NumberStepperRow(
+                  label: '保留行數',
+                  value: state.overlap.toDouble(),
+                  min: ReaderPrefsRepository.minPageTurnOverlap.toDouble(),
+                  max: ReaderPrefsRepository.maxPageTurnOverlap.toDouble(),
+                  step: 1,
+                  unit: '行',
+                  onChanged: (value) =>
+                      settings.setPageTurnOverlap(value.round()),
+                ),
+              ),
+            );
+          },
         ),
       ),
     ],

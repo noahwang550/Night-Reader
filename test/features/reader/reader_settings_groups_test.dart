@@ -6,6 +6,7 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
@@ -266,6 +267,39 @@ void main() {
     await tester.pump();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(PreferKey.readerPageTurnEffect), 'cover');
+  });
+
+  testWidgets('閱讀模式預設左右翻頁，切到上下滾動後存下來，分頁時停用保留行數', (tester) async {
+    final settings = ReaderSettingsController();
+    final groups = ReaderSettingsGroups(settings);
+    addTearDown(() {
+      groups.dispose();
+      settings.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: groups.pageTurn())),
+      ),
+    );
+
+    expect(find.text('閱讀模式'), findsOneWidget);
+    expect(find.text('左右翻頁'), findsOneWidget);
+    expect(find.text('上下滾動'), findsOneWidget);
+    expect(settings.readingMode, ReaderReadingMode.horizontal);
+    Opacity overlapOpacity() => tester.widget<Opacity>(
+      find
+          .ancestor(of: find.text('保留行數'), matching: find.byType(Opacity))
+          .first,
+    );
+    expect(overlapOpacity().opacity, lessThan(1));
+
+    await tester.tap(find.text('上下滾動'));
+    await tester.pump();
+    expect(settings.readingMode, ReaderReadingMode.vertical);
+    expect(overlapOpacity().opacity, 1);
+    await tester.pump();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(PreferKey.readerReadingMode), 'vertical');
   });
 
   testWidgets('外觀與排版面板只放常調的幾項，更多排版設定進閱讀偏好，關掉後閱讀器才重讀', (tester) async {
