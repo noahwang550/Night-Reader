@@ -74,6 +74,36 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
         .toList();
   }
 
+  /// 一本書已存好的正文（跨書源指紋、附近章節字數與整本檢查用）。
+  Future<List<ReaderChapterContentEntry>> getReadyEntriesByBook({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final rows =
+        await (select(readerChapterContents)..where(
+              (t) =>
+                  t.origin.equals(origin) &
+                  t.bookUrl.equals(bookUrl) &
+                  t.status.equals(ReaderChapterContentStatus.ready.code),
+            ))
+            .get();
+    return rows
+        .map(
+          (row) => ReaderChapterContentEntry(
+            contentKey: row.contentKey,
+            origin: row.origin,
+            bookUrl: row.bookUrl,
+            chapterUrl: row.chapterUrl,
+            chapterIndex: row.chapterIndex,
+            status: ReaderChapterContentStatus.fromCode(row.status),
+            content: row.content,
+            failureMessage: row.failureMessage,
+            updatedAt: row.updatedAt,
+          ),
+        )
+        .toList(growable: false);
+  }
+
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {
     return saveContent(
       contentKey: entry.contentKey,

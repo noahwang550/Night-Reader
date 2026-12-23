@@ -11261,6 +11261,4165 @@ class RecommendationItemsCompanion
   }
 }
 
+class $ChapterQualityEntriesTable extends ChapterQualityEntries
+    with TableInfo<$ChapterQualityEntriesTable, ChapterQualityRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChapterQualityEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterUrlMeta = const VerificationMeta(
+    'chapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> chapterUrl = GeneratedColumn<String>(
+    'chapterUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentHashMeta = const VerificationMeta(
+    'contentHash',
+  );
+  @override
+  late final GeneratedColumn<String> contentHash = GeneratedColumn<String>(
+    'contentHash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _confidenceMeta = const VerificationMeta(
+    'confidence',
+  );
+  @override
+  late final GeneratedColumn<String> confidence = GeneratedColumn<String>(
+    'confidence',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _flagsJsonMeta = const VerificationMeta(
+    'flagsJson',
+  );
+  @override
+  late final GeneratedColumn<String> flagsJson = GeneratedColumn<String>(
+    'flags',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _reasonsJsonMeta = const VerificationMeta(
+    'reasonsJson',
+  );
+  @override
+  late final GeneratedColumn<String> reasonsJson = GeneratedColumn<String>(
+    'reasons',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _metricsJsonMeta = const VerificationMeta(
+    'metricsJson',
+  );
+  @override
+  late final GeneratedColumn<String> metricsJson = GeneratedColumn<String>(
+    'metrics',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _simhashMeta = const VerificationMeta(
+    'simhash',
+  );
+  @override
+  late final GeneratedColumn<String> simhash = GeneratedColumn<String>(
+    'simhash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _repairedMeta = const VerificationMeta(
+    'repaired',
+  );
+  @override
+  late final GeneratedColumn<bool> repaired = GeneratedColumn<bool>(
+    'repaired',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("repaired" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _displayedSourceOriginMeta =
+      const VerificationMeta('displayedSourceOrigin');
+  @override
+  late final GeneratedColumn<String> displayedSourceOrigin =
+      GeneratedColumn<String>(
+        'displayedSourceOrigin',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _displayedSourceNameMeta =
+      const VerificationMeta('displayedSourceName');
+  @override
+  late final GeneratedColumn<String> displayedSourceName =
+      GeneratedColumn<String>(
+        'displayedSourceName',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _displayedChapterUrlMeta =
+      const VerificationMeta('displayedChapterUrl');
+  @override
+  late final GeneratedColumn<String> displayedChapterUrl =
+      GeneratedColumn<String>(
+        'displayedChapterUrl',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _displayedChapterIndexMeta =
+      const VerificationMeta('displayedChapterIndex');
+  @override
+  late final GeneratedColumn<int> displayedChapterIndex = GeneratedColumn<int>(
+    'displayedChapterIndex',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _originalContentHashMeta =
+      const VerificationMeta('originalContentHash');
+  @override
+  late final GeneratedColumn<String> originalContentHash =
+      GeneratedColumn<String>(
+        'originalContentHash',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _originalSourceOriginMeta =
+      const VerificationMeta('originalSourceOrigin');
+  @override
+  late final GeneratedColumn<String> originalSourceOrigin =
+      GeneratedColumn<String>(
+        'originalSourceOrigin',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _originalSourceNameMeta =
+      const VerificationMeta('originalSourceName');
+  @override
+  late final GeneratedColumn<String> originalSourceName =
+      GeneratedColumn<String>(
+        'originalSourceName',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _detectedAtMeta = const VerificationMeta(
+    'detectedAt',
+  );
+  @override
+  late final GeneratedColumn<int> detectedAt = GeneratedColumn<int>(
+    'detectedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    contentHash,
+    kind,
+    confidence,
+    flagsJson,
+    reasonsJson,
+    metricsJson,
+    simhash,
+    repaired,
+    displayedSourceOrigin,
+    displayedSourceName,
+    displayedChapterUrl,
+    displayedChapterIndex,
+    originalContentHash,
+    originalSourceOrigin,
+    originalSourceName,
+    detectedAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chapter_quality_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChapterQualityRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterIndexMeta);
+    }
+    if (data.containsKey('chapterUrl')) {
+      context.handle(
+        _chapterUrlMeta,
+        chapterUrl.isAcceptableOrUnknown(data['chapterUrl']!, _chapterUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterUrlMeta);
+    }
+    if (data.containsKey('contentHash')) {
+      context.handle(
+        _contentHashMeta,
+        contentHash.isAcceptableOrUnknown(
+          data['contentHash']!,
+          _contentHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentHashMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('confidence')) {
+      context.handle(
+        _confidenceMeta,
+        confidence.isAcceptableOrUnknown(data['confidence']!, _confidenceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_confidenceMeta);
+    }
+    if (data.containsKey('flags')) {
+      context.handle(
+        _flagsJsonMeta,
+        flagsJson.isAcceptableOrUnknown(data['flags']!, _flagsJsonMeta),
+      );
+    }
+    if (data.containsKey('reasons')) {
+      context.handle(
+        _reasonsJsonMeta,
+        reasonsJson.isAcceptableOrUnknown(data['reasons']!, _reasonsJsonMeta),
+      );
+    }
+    if (data.containsKey('metrics')) {
+      context.handle(
+        _metricsJsonMeta,
+        metricsJson.isAcceptableOrUnknown(data['metrics']!, _metricsJsonMeta),
+      );
+    }
+    if (data.containsKey('simhash')) {
+      context.handle(
+        _simhashMeta,
+        simhash.isAcceptableOrUnknown(data['simhash']!, _simhashMeta),
+      );
+    }
+    if (data.containsKey('repaired')) {
+      context.handle(
+        _repairedMeta,
+        repaired.isAcceptableOrUnknown(data['repaired']!, _repairedMeta),
+      );
+    }
+    if (data.containsKey('displayedSourceOrigin')) {
+      context.handle(
+        _displayedSourceOriginMeta,
+        displayedSourceOrigin.isAcceptableOrUnknown(
+          data['displayedSourceOrigin']!,
+          _displayedSourceOriginMeta,
+        ),
+      );
+    }
+    if (data.containsKey('displayedSourceName')) {
+      context.handle(
+        _displayedSourceNameMeta,
+        displayedSourceName.isAcceptableOrUnknown(
+          data['displayedSourceName']!,
+          _displayedSourceNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('displayedChapterUrl')) {
+      context.handle(
+        _displayedChapterUrlMeta,
+        displayedChapterUrl.isAcceptableOrUnknown(
+          data['displayedChapterUrl']!,
+          _displayedChapterUrlMeta,
+        ),
+      );
+    }
+    if (data.containsKey('displayedChapterIndex')) {
+      context.handle(
+        _displayedChapterIndexMeta,
+        displayedChapterIndex.isAcceptableOrUnknown(
+          data['displayedChapterIndex']!,
+          _displayedChapterIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('originalContentHash')) {
+      context.handle(
+        _originalContentHashMeta,
+        originalContentHash.isAcceptableOrUnknown(
+          data['originalContentHash']!,
+          _originalContentHashMeta,
+        ),
+      );
+    }
+    if (data.containsKey('originalSourceOrigin')) {
+      context.handle(
+        _originalSourceOriginMeta,
+        originalSourceOrigin.isAcceptableOrUnknown(
+          data['originalSourceOrigin']!,
+          _originalSourceOriginMeta,
+        ),
+      );
+    }
+    if (data.containsKey('originalSourceName')) {
+      context.handle(
+        _originalSourceNameMeta,
+        originalSourceName.isAcceptableOrUnknown(
+          data['originalSourceName']!,
+          _originalSourceNameMeta,
+        ),
+      );
+    }
+    if (data.containsKey('detectedAt')) {
+      context.handle(
+        _detectedAtMeta,
+        detectedAt.isAcceptableOrUnknown(data['detectedAt']!, _detectedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_detectedAtMeta);
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {origin, bookUrl, chapterIndex};
+  @override
+  ChapterQualityRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChapterQualityRow(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      chapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterUrl'],
+      )!,
+      contentHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}contentHash'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      confidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}confidence'],
+      )!,
+      flagsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}flags'],
+      )!,
+      reasonsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reasons'],
+      )!,
+      metricsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metrics'],
+      )!,
+      simhash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}simhash'],
+      )!,
+      repaired: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}repaired'],
+      )!,
+      displayedSourceOrigin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}displayedSourceOrigin'],
+      ),
+      displayedSourceName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}displayedSourceName'],
+      ),
+      displayedChapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}displayedChapterUrl'],
+      ),
+      displayedChapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}displayedChapterIndex'],
+      ),
+      originalContentHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}originalContentHash'],
+      ),
+      originalSourceOrigin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}originalSourceOrigin'],
+      ),
+      originalSourceName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}originalSourceName'],
+      ),
+      detectedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}detectedAt'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+    );
+  }
+
+  @override
+  $ChapterQualityEntriesTable createAlias(String alias) {
+    return $ChapterQualityEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class ChapterQualityRow extends DataClass
+    implements Insertable<ChapterQualityRow> {
+  final String origin;
+  final String bookUrl;
+  final int chapterIndex;
+  final String chapterUrl;
+  final String contentHash;
+  final String kind;
+  final String confidence;
+  final String flagsJson;
+  final String reasonsJson;
+  final String metricsJson;
+  final String simhash;
+  final bool repaired;
+  final String? displayedSourceOrigin;
+  final String? displayedSourceName;
+  final String? displayedChapterUrl;
+  final int? displayedChapterIndex;
+  final String? originalContentHash;
+  final String? originalSourceOrigin;
+  final String? originalSourceName;
+  final int detectedAt;
+  final int updatedAt;
+  const ChapterQualityRow({
+    required this.origin,
+    required this.bookUrl,
+    required this.chapterIndex,
+    required this.chapterUrl,
+    required this.contentHash,
+    required this.kind,
+    required this.confidence,
+    required this.flagsJson,
+    required this.reasonsJson,
+    required this.metricsJson,
+    required this.simhash,
+    required this.repaired,
+    this.displayedSourceOrigin,
+    this.displayedSourceName,
+    this.displayedChapterUrl,
+    this.displayedChapterIndex,
+    this.originalContentHash,
+    this.originalSourceOrigin,
+    this.originalSourceName,
+    required this.detectedAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['chapterIndex'] = Variable<int>(chapterIndex);
+    map['chapterUrl'] = Variable<String>(chapterUrl);
+    map['contentHash'] = Variable<String>(contentHash);
+    map['kind'] = Variable<String>(kind);
+    map['confidence'] = Variable<String>(confidence);
+    map['flags'] = Variable<String>(flagsJson);
+    map['reasons'] = Variable<String>(reasonsJson);
+    map['metrics'] = Variable<String>(metricsJson);
+    map['simhash'] = Variable<String>(simhash);
+    map['repaired'] = Variable<bool>(repaired);
+    if (!nullToAbsent || displayedSourceOrigin != null) {
+      map['displayedSourceOrigin'] = Variable<String>(displayedSourceOrigin);
+    }
+    if (!nullToAbsent || displayedSourceName != null) {
+      map['displayedSourceName'] = Variable<String>(displayedSourceName);
+    }
+    if (!nullToAbsent || displayedChapterUrl != null) {
+      map['displayedChapterUrl'] = Variable<String>(displayedChapterUrl);
+    }
+    if (!nullToAbsent || displayedChapterIndex != null) {
+      map['displayedChapterIndex'] = Variable<int>(displayedChapterIndex);
+    }
+    if (!nullToAbsent || originalContentHash != null) {
+      map['originalContentHash'] = Variable<String>(originalContentHash);
+    }
+    if (!nullToAbsent || originalSourceOrigin != null) {
+      map['originalSourceOrigin'] = Variable<String>(originalSourceOrigin);
+    }
+    if (!nullToAbsent || originalSourceName != null) {
+      map['originalSourceName'] = Variable<String>(originalSourceName);
+    }
+    map['detectedAt'] = Variable<int>(detectedAt);
+    map['updatedAt'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ChapterQualityEntriesCompanion toCompanion(bool nullToAbsent) {
+    return ChapterQualityEntriesCompanion(
+      origin: Value(origin),
+      bookUrl: Value(bookUrl),
+      chapterIndex: Value(chapterIndex),
+      chapterUrl: Value(chapterUrl),
+      contentHash: Value(contentHash),
+      kind: Value(kind),
+      confidence: Value(confidence),
+      flagsJson: Value(flagsJson),
+      reasonsJson: Value(reasonsJson),
+      metricsJson: Value(metricsJson),
+      simhash: Value(simhash),
+      repaired: Value(repaired),
+      displayedSourceOrigin: displayedSourceOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(displayedSourceOrigin),
+      displayedSourceName: displayedSourceName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(displayedSourceName),
+      displayedChapterUrl: displayedChapterUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(displayedChapterUrl),
+      displayedChapterIndex: displayedChapterIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(displayedChapterIndex),
+      originalContentHash: originalContentHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(originalContentHash),
+      originalSourceOrigin: originalSourceOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(originalSourceOrigin),
+      originalSourceName: originalSourceName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(originalSourceName),
+      detectedAt: Value(detectedAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ChapterQualityRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChapterQualityRow(
+      origin: serializer.fromJson<String>(json['origin']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      chapterIndex: serializer.fromJson<int>(json['chapterIndex']),
+      chapterUrl: serializer.fromJson<String>(json['chapterUrl']),
+      contentHash: serializer.fromJson<String>(json['contentHash']),
+      kind: serializer.fromJson<String>(json['kind']),
+      confidence: serializer.fromJson<String>(json['confidence']),
+      flagsJson: serializer.fromJson<String>(json['flagsJson']),
+      reasonsJson: serializer.fromJson<String>(json['reasonsJson']),
+      metricsJson: serializer.fromJson<String>(json['metricsJson']),
+      simhash: serializer.fromJson<String>(json['simhash']),
+      repaired: serializer.fromJson<bool>(json['repaired']),
+      displayedSourceOrigin: serializer.fromJson<String?>(
+        json['displayedSourceOrigin'],
+      ),
+      displayedSourceName: serializer.fromJson<String?>(
+        json['displayedSourceName'],
+      ),
+      displayedChapterUrl: serializer.fromJson<String?>(
+        json['displayedChapterUrl'],
+      ),
+      displayedChapterIndex: serializer.fromJson<int?>(
+        json['displayedChapterIndex'],
+      ),
+      originalContentHash: serializer.fromJson<String?>(
+        json['originalContentHash'],
+      ),
+      originalSourceOrigin: serializer.fromJson<String?>(
+        json['originalSourceOrigin'],
+      ),
+      originalSourceName: serializer.fromJson<String?>(
+        json['originalSourceName'],
+      ),
+      detectedAt: serializer.fromJson<int>(json['detectedAt']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'chapterIndex': serializer.toJson<int>(chapterIndex),
+      'chapterUrl': serializer.toJson<String>(chapterUrl),
+      'contentHash': serializer.toJson<String>(contentHash),
+      'kind': serializer.toJson<String>(kind),
+      'confidence': serializer.toJson<String>(confidence),
+      'flagsJson': serializer.toJson<String>(flagsJson),
+      'reasonsJson': serializer.toJson<String>(reasonsJson),
+      'metricsJson': serializer.toJson<String>(metricsJson),
+      'simhash': serializer.toJson<String>(simhash),
+      'repaired': serializer.toJson<bool>(repaired),
+      'displayedSourceOrigin': serializer.toJson<String?>(
+        displayedSourceOrigin,
+      ),
+      'displayedSourceName': serializer.toJson<String?>(displayedSourceName),
+      'displayedChapterUrl': serializer.toJson<String?>(displayedChapterUrl),
+      'displayedChapterIndex': serializer.toJson<int?>(displayedChapterIndex),
+      'originalContentHash': serializer.toJson<String?>(originalContentHash),
+      'originalSourceOrigin': serializer.toJson<String?>(originalSourceOrigin),
+      'originalSourceName': serializer.toJson<String?>(originalSourceName),
+      'detectedAt': serializer.toJson<int>(detectedAt),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ChapterQualityRow copyWith({
+    String? origin,
+    String? bookUrl,
+    int? chapterIndex,
+    String? chapterUrl,
+    String? contentHash,
+    String? kind,
+    String? confidence,
+    String? flagsJson,
+    String? reasonsJson,
+    String? metricsJson,
+    String? simhash,
+    bool? repaired,
+    Value<String?> displayedSourceOrigin = const Value.absent(),
+    Value<String?> displayedSourceName = const Value.absent(),
+    Value<String?> displayedChapterUrl = const Value.absent(),
+    Value<int?> displayedChapterIndex = const Value.absent(),
+    Value<String?> originalContentHash = const Value.absent(),
+    Value<String?> originalSourceOrigin = const Value.absent(),
+    Value<String?> originalSourceName = const Value.absent(),
+    int? detectedAt,
+    int? updatedAt,
+  }) => ChapterQualityRow(
+    origin: origin ?? this.origin,
+    bookUrl: bookUrl ?? this.bookUrl,
+    chapterIndex: chapterIndex ?? this.chapterIndex,
+    chapterUrl: chapterUrl ?? this.chapterUrl,
+    contentHash: contentHash ?? this.contentHash,
+    kind: kind ?? this.kind,
+    confidence: confidence ?? this.confidence,
+    flagsJson: flagsJson ?? this.flagsJson,
+    reasonsJson: reasonsJson ?? this.reasonsJson,
+    metricsJson: metricsJson ?? this.metricsJson,
+    simhash: simhash ?? this.simhash,
+    repaired: repaired ?? this.repaired,
+    displayedSourceOrigin: displayedSourceOrigin.present
+        ? displayedSourceOrigin.value
+        : this.displayedSourceOrigin,
+    displayedSourceName: displayedSourceName.present
+        ? displayedSourceName.value
+        : this.displayedSourceName,
+    displayedChapterUrl: displayedChapterUrl.present
+        ? displayedChapterUrl.value
+        : this.displayedChapterUrl,
+    displayedChapterIndex: displayedChapterIndex.present
+        ? displayedChapterIndex.value
+        : this.displayedChapterIndex,
+    originalContentHash: originalContentHash.present
+        ? originalContentHash.value
+        : this.originalContentHash,
+    originalSourceOrigin: originalSourceOrigin.present
+        ? originalSourceOrigin.value
+        : this.originalSourceOrigin,
+    originalSourceName: originalSourceName.present
+        ? originalSourceName.value
+        : this.originalSourceName,
+    detectedAt: detectedAt ?? this.detectedAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ChapterQualityRow copyWithCompanion(ChapterQualityEntriesCompanion data) {
+    return ChapterQualityRow(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      chapterIndex: data.chapterIndex.present
+          ? data.chapterIndex.value
+          : this.chapterIndex,
+      chapterUrl: data.chapterUrl.present
+          ? data.chapterUrl.value
+          : this.chapterUrl,
+      contentHash: data.contentHash.present
+          ? data.contentHash.value
+          : this.contentHash,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      confidence: data.confidence.present
+          ? data.confidence.value
+          : this.confidence,
+      flagsJson: data.flagsJson.present ? data.flagsJson.value : this.flagsJson,
+      reasonsJson: data.reasonsJson.present
+          ? data.reasonsJson.value
+          : this.reasonsJson,
+      metricsJson: data.metricsJson.present
+          ? data.metricsJson.value
+          : this.metricsJson,
+      simhash: data.simhash.present ? data.simhash.value : this.simhash,
+      repaired: data.repaired.present ? data.repaired.value : this.repaired,
+      displayedSourceOrigin: data.displayedSourceOrigin.present
+          ? data.displayedSourceOrigin.value
+          : this.displayedSourceOrigin,
+      displayedSourceName: data.displayedSourceName.present
+          ? data.displayedSourceName.value
+          : this.displayedSourceName,
+      displayedChapterUrl: data.displayedChapterUrl.present
+          ? data.displayedChapterUrl.value
+          : this.displayedChapterUrl,
+      displayedChapterIndex: data.displayedChapterIndex.present
+          ? data.displayedChapterIndex.value
+          : this.displayedChapterIndex,
+      originalContentHash: data.originalContentHash.present
+          ? data.originalContentHash.value
+          : this.originalContentHash,
+      originalSourceOrigin: data.originalSourceOrigin.present
+          ? data.originalSourceOrigin.value
+          : this.originalSourceOrigin,
+      originalSourceName: data.originalSourceName.present
+          ? data.originalSourceName.value
+          : this.originalSourceName,
+      detectedAt: data.detectedAt.present
+          ? data.detectedAt.value
+          : this.detectedAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterQualityRow(')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('kind: $kind, ')
+          ..write('confidence: $confidence, ')
+          ..write('flagsJson: $flagsJson, ')
+          ..write('reasonsJson: $reasonsJson, ')
+          ..write('metricsJson: $metricsJson, ')
+          ..write('simhash: $simhash, ')
+          ..write('repaired: $repaired, ')
+          ..write('displayedSourceOrigin: $displayedSourceOrigin, ')
+          ..write('displayedSourceName: $displayedSourceName, ')
+          ..write('displayedChapterUrl: $displayedChapterUrl, ')
+          ..write('displayedChapterIndex: $displayedChapterIndex, ')
+          ..write('originalContentHash: $originalContentHash, ')
+          ..write('originalSourceOrigin: $originalSourceOrigin, ')
+          ..write('originalSourceName: $originalSourceName, ')
+          ..write('detectedAt: $detectedAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    contentHash,
+    kind,
+    confidence,
+    flagsJson,
+    reasonsJson,
+    metricsJson,
+    simhash,
+    repaired,
+    displayedSourceOrigin,
+    displayedSourceName,
+    displayedChapterUrl,
+    displayedChapterIndex,
+    originalContentHash,
+    originalSourceOrigin,
+    originalSourceName,
+    detectedAt,
+    updatedAt,
+  ]);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChapterQualityRow &&
+          other.origin == this.origin &&
+          other.bookUrl == this.bookUrl &&
+          other.chapterIndex == this.chapterIndex &&
+          other.chapterUrl == this.chapterUrl &&
+          other.contentHash == this.contentHash &&
+          other.kind == this.kind &&
+          other.confidence == this.confidence &&
+          other.flagsJson == this.flagsJson &&
+          other.reasonsJson == this.reasonsJson &&
+          other.metricsJson == this.metricsJson &&
+          other.simhash == this.simhash &&
+          other.repaired == this.repaired &&
+          other.displayedSourceOrigin == this.displayedSourceOrigin &&
+          other.displayedSourceName == this.displayedSourceName &&
+          other.displayedChapterUrl == this.displayedChapterUrl &&
+          other.displayedChapterIndex == this.displayedChapterIndex &&
+          other.originalContentHash == this.originalContentHash &&
+          other.originalSourceOrigin == this.originalSourceOrigin &&
+          other.originalSourceName == this.originalSourceName &&
+          other.detectedAt == this.detectedAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ChapterQualityEntriesCompanion
+    extends UpdateCompanion<ChapterQualityRow> {
+  final Value<String> origin;
+  final Value<String> bookUrl;
+  final Value<int> chapterIndex;
+  final Value<String> chapterUrl;
+  final Value<String> contentHash;
+  final Value<String> kind;
+  final Value<String> confidence;
+  final Value<String> flagsJson;
+  final Value<String> reasonsJson;
+  final Value<String> metricsJson;
+  final Value<String> simhash;
+  final Value<bool> repaired;
+  final Value<String?> displayedSourceOrigin;
+  final Value<String?> displayedSourceName;
+  final Value<String?> displayedChapterUrl;
+  final Value<int?> displayedChapterIndex;
+  final Value<String?> originalContentHash;
+  final Value<String?> originalSourceOrigin;
+  final Value<String?> originalSourceName;
+  final Value<int> detectedAt;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ChapterQualityEntriesCompanion({
+    this.origin = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.chapterUrl = const Value.absent(),
+    this.contentHash = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.confidence = const Value.absent(),
+    this.flagsJson = const Value.absent(),
+    this.reasonsJson = const Value.absent(),
+    this.metricsJson = const Value.absent(),
+    this.simhash = const Value.absent(),
+    this.repaired = const Value.absent(),
+    this.displayedSourceOrigin = const Value.absent(),
+    this.displayedSourceName = const Value.absent(),
+    this.displayedChapterUrl = const Value.absent(),
+    this.displayedChapterIndex = const Value.absent(),
+    this.originalContentHash = const Value.absent(),
+    this.originalSourceOrigin = const Value.absent(),
+    this.originalSourceName = const Value.absent(),
+    this.detectedAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChapterQualityEntriesCompanion.insert({
+    required String origin,
+    required String bookUrl,
+    required int chapterIndex,
+    required String chapterUrl,
+    required String contentHash,
+    required String kind,
+    required String confidence,
+    this.flagsJson = const Value.absent(),
+    this.reasonsJson = const Value.absent(),
+    this.metricsJson = const Value.absent(),
+    this.simhash = const Value.absent(),
+    this.repaired = const Value.absent(),
+    this.displayedSourceOrigin = const Value.absent(),
+    this.displayedSourceName = const Value.absent(),
+    this.displayedChapterUrl = const Value.absent(),
+    this.displayedChapterIndex = const Value.absent(),
+    this.originalContentHash = const Value.absent(),
+    this.originalSourceOrigin = const Value.absent(),
+    this.originalSourceName = const Value.absent(),
+    required int detectedAt,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : origin = Value(origin),
+       bookUrl = Value(bookUrl),
+       chapterIndex = Value(chapterIndex),
+       chapterUrl = Value(chapterUrl),
+       contentHash = Value(contentHash),
+       kind = Value(kind),
+       confidence = Value(confidence),
+       detectedAt = Value(detectedAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<ChapterQualityRow> custom({
+    Expression<String>? origin,
+    Expression<String>? bookUrl,
+    Expression<int>? chapterIndex,
+    Expression<String>? chapterUrl,
+    Expression<String>? contentHash,
+    Expression<String>? kind,
+    Expression<String>? confidence,
+    Expression<String>? flagsJson,
+    Expression<String>? reasonsJson,
+    Expression<String>? metricsJson,
+    Expression<String>? simhash,
+    Expression<bool>? repaired,
+    Expression<String>? displayedSourceOrigin,
+    Expression<String>? displayedSourceName,
+    Expression<String>? displayedChapterUrl,
+    Expression<int>? displayedChapterIndex,
+    Expression<String>? originalContentHash,
+    Expression<String>? originalSourceOrigin,
+    Expression<String>? originalSourceName,
+    Expression<int>? detectedAt,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (chapterUrl != null) 'chapterUrl': chapterUrl,
+      if (contentHash != null) 'contentHash': contentHash,
+      if (kind != null) 'kind': kind,
+      if (confidence != null) 'confidence': confidence,
+      if (flagsJson != null) 'flags': flagsJson,
+      if (reasonsJson != null) 'reasons': reasonsJson,
+      if (metricsJson != null) 'metrics': metricsJson,
+      if (simhash != null) 'simhash': simhash,
+      if (repaired != null) 'repaired': repaired,
+      if (displayedSourceOrigin != null)
+        'displayedSourceOrigin': displayedSourceOrigin,
+      if (displayedSourceName != null)
+        'displayedSourceName': displayedSourceName,
+      if (displayedChapterUrl != null)
+        'displayedChapterUrl': displayedChapterUrl,
+      if (displayedChapterIndex != null)
+        'displayedChapterIndex': displayedChapterIndex,
+      if (originalContentHash != null)
+        'originalContentHash': originalContentHash,
+      if (originalSourceOrigin != null)
+        'originalSourceOrigin': originalSourceOrigin,
+      if (originalSourceName != null) 'originalSourceName': originalSourceName,
+      if (detectedAt != null) 'detectedAt': detectedAt,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChapterQualityEntriesCompanion copyWith({
+    Value<String>? origin,
+    Value<String>? bookUrl,
+    Value<int>? chapterIndex,
+    Value<String>? chapterUrl,
+    Value<String>? contentHash,
+    Value<String>? kind,
+    Value<String>? confidence,
+    Value<String>? flagsJson,
+    Value<String>? reasonsJson,
+    Value<String>? metricsJson,
+    Value<String>? simhash,
+    Value<bool>? repaired,
+    Value<String?>? displayedSourceOrigin,
+    Value<String?>? displayedSourceName,
+    Value<String?>? displayedChapterUrl,
+    Value<int?>? displayedChapterIndex,
+    Value<String?>? originalContentHash,
+    Value<String?>? originalSourceOrigin,
+    Value<String?>? originalSourceName,
+    Value<int>? detectedAt,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ChapterQualityEntriesCompanion(
+      origin: origin ?? this.origin,
+      bookUrl: bookUrl ?? this.bookUrl,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      chapterUrl: chapterUrl ?? this.chapterUrl,
+      contentHash: contentHash ?? this.contentHash,
+      kind: kind ?? this.kind,
+      confidence: confidence ?? this.confidence,
+      flagsJson: flagsJson ?? this.flagsJson,
+      reasonsJson: reasonsJson ?? this.reasonsJson,
+      metricsJson: metricsJson ?? this.metricsJson,
+      simhash: simhash ?? this.simhash,
+      repaired: repaired ?? this.repaired,
+      displayedSourceOrigin:
+          displayedSourceOrigin ?? this.displayedSourceOrigin,
+      displayedSourceName: displayedSourceName ?? this.displayedSourceName,
+      displayedChapterUrl: displayedChapterUrl ?? this.displayedChapterUrl,
+      displayedChapterIndex:
+          displayedChapterIndex ?? this.displayedChapterIndex,
+      originalContentHash: originalContentHash ?? this.originalContentHash,
+      originalSourceOrigin: originalSourceOrigin ?? this.originalSourceOrigin,
+      originalSourceName: originalSourceName ?? this.originalSourceName,
+      detectedAt: detectedAt ?? this.detectedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (chapterUrl.present) {
+      map['chapterUrl'] = Variable<String>(chapterUrl.value);
+    }
+    if (contentHash.present) {
+      map['contentHash'] = Variable<String>(contentHash.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (confidence.present) {
+      map['confidence'] = Variable<String>(confidence.value);
+    }
+    if (flagsJson.present) {
+      map['flags'] = Variable<String>(flagsJson.value);
+    }
+    if (reasonsJson.present) {
+      map['reasons'] = Variable<String>(reasonsJson.value);
+    }
+    if (metricsJson.present) {
+      map['metrics'] = Variable<String>(metricsJson.value);
+    }
+    if (simhash.present) {
+      map['simhash'] = Variable<String>(simhash.value);
+    }
+    if (repaired.present) {
+      map['repaired'] = Variable<bool>(repaired.value);
+    }
+    if (displayedSourceOrigin.present) {
+      map['displayedSourceOrigin'] = Variable<String>(
+        displayedSourceOrigin.value,
+      );
+    }
+    if (displayedSourceName.present) {
+      map['displayedSourceName'] = Variable<String>(displayedSourceName.value);
+    }
+    if (displayedChapterUrl.present) {
+      map['displayedChapterUrl'] = Variable<String>(displayedChapterUrl.value);
+    }
+    if (displayedChapterIndex.present) {
+      map['displayedChapterIndex'] = Variable<int>(displayedChapterIndex.value);
+    }
+    if (originalContentHash.present) {
+      map['originalContentHash'] = Variable<String>(originalContentHash.value);
+    }
+    if (originalSourceOrigin.present) {
+      map['originalSourceOrigin'] = Variable<String>(
+        originalSourceOrigin.value,
+      );
+    }
+    if (originalSourceName.present) {
+      map['originalSourceName'] = Variable<String>(originalSourceName.value);
+    }
+    if (detectedAt.present) {
+      map['detectedAt'] = Variable<int>(detectedAt.value);
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterQualityEntriesCompanion(')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('kind: $kind, ')
+          ..write('confidence: $confidence, ')
+          ..write('flagsJson: $flagsJson, ')
+          ..write('reasonsJson: $reasonsJson, ')
+          ..write('metricsJson: $metricsJson, ')
+          ..write('simhash: $simhash, ')
+          ..write('repaired: $repaired, ')
+          ..write('displayedSourceOrigin: $displayedSourceOrigin, ')
+          ..write('displayedSourceName: $displayedSourceName, ')
+          ..write('displayedChapterUrl: $displayedChapterUrl, ')
+          ..write('displayedChapterIndex: $displayedChapterIndex, ')
+          ..write('originalContentHash: $originalContentHash, ')
+          ..write('originalSourceOrigin: $originalSourceOrigin, ')
+          ..write('originalSourceName: $originalSourceName, ')
+          ..write('detectedAt: $detectedAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ChapterContentVersionsTable extends ChapterContentVersions
+    with TableInfo<$ChapterContentVersionsTable, ChapterContentVersionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChapterContentVersionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterUrlMeta = const VerificationMeta(
+    'chapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> chapterUrl = GeneratedColumn<String>(
+    'chapterUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _roleMeta = const VerificationMeta('role');
+  @override
+  late final GeneratedColumn<String> role = GeneratedColumn<String>(
+    'role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentHashMeta = const VerificationMeta(
+    'contentHash',
+  );
+  @override
+  late final GeneratedColumn<String> contentHash = GeneratedColumn<String>(
+    'contentHash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceOriginMeta = const VerificationMeta(
+    'sourceOrigin',
+  );
+  @override
+  late final GeneratedColumn<String> sourceOrigin = GeneratedColumn<String>(
+    'sourceOrigin',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sourceNameMeta = const VerificationMeta(
+    'sourceName',
+  );
+  @override
+  late final GeneratedColumn<String> sourceName = GeneratedColumn<String>(
+    'sourceName',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sourceChapterUrlMeta = const VerificationMeta(
+    'sourceChapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> sourceChapterUrl = GeneratedColumn<String>(
+    'sourceChapterUrl',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _metadataJsonMeta = const VerificationMeta(
+    'metadataJson',
+  );
+  @override
+  late final GeneratedColumn<String> metadataJson = GeneratedColumn<String>(
+    'metadata',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'createdAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    role,
+    content,
+    contentHash,
+    sourceOrigin,
+    sourceName,
+    sourceChapterUrl,
+    metadataJson,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chapter_content_versions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChapterContentVersionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterIndexMeta);
+    }
+    if (data.containsKey('chapterUrl')) {
+      context.handle(
+        _chapterUrlMeta,
+        chapterUrl.isAcceptableOrUnknown(data['chapterUrl']!, _chapterUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterUrlMeta);
+    }
+    if (data.containsKey('role')) {
+      context.handle(
+        _roleMeta,
+        role.isAcceptableOrUnknown(data['role']!, _roleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_roleMeta);
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('contentHash')) {
+      context.handle(
+        _contentHashMeta,
+        contentHash.isAcceptableOrUnknown(
+          data['contentHash']!,
+          _contentHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentHashMeta);
+    }
+    if (data.containsKey('sourceOrigin')) {
+      context.handle(
+        _sourceOriginMeta,
+        sourceOrigin.isAcceptableOrUnknown(
+          data['sourceOrigin']!,
+          _sourceOriginMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sourceName')) {
+      context.handle(
+        _sourceNameMeta,
+        sourceName.isAcceptableOrUnknown(data['sourceName']!, _sourceNameMeta),
+      );
+    }
+    if (data.containsKey('sourceChapterUrl')) {
+      context.handle(
+        _sourceChapterUrlMeta,
+        sourceChapterUrl.isAcceptableOrUnknown(
+          data['sourceChapterUrl']!,
+          _sourceChapterUrlMeta,
+        ),
+      );
+    }
+    if (data.containsKey('metadata')) {
+      context.handle(
+        _metadataJsonMeta,
+        metadataJson.isAcceptableOrUnknown(
+          data['metadata']!,
+          _metadataJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('createdAt')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['createdAt']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ChapterContentVersionRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChapterContentVersionRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      chapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterUrl'],
+      )!,
+      role: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}role'],
+      )!,
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      contentHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}contentHash'],
+      )!,
+      sourceOrigin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sourceOrigin'],
+      ),
+      sourceName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sourceName'],
+      ),
+      sourceChapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sourceChapterUrl'],
+      ),
+      metadataJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}createdAt'],
+      )!,
+    );
+  }
+
+  @override
+  $ChapterContentVersionsTable createAlias(String alias) {
+    return $ChapterContentVersionsTable(attachedDatabase, alias);
+  }
+}
+
+class ChapterContentVersionRow extends DataClass
+    implements Insertable<ChapterContentVersionRow> {
+  final String id;
+  final String origin;
+  final String bookUrl;
+  final int chapterIndex;
+  final String chapterUrl;
+  final String role;
+  final String content;
+  final String contentHash;
+  final String? sourceOrigin;
+  final String? sourceName;
+  final String? sourceChapterUrl;
+  final String metadataJson;
+  final int createdAt;
+  const ChapterContentVersionRow({
+    required this.id,
+    required this.origin,
+    required this.bookUrl,
+    required this.chapterIndex,
+    required this.chapterUrl,
+    required this.role,
+    required this.content,
+    required this.contentHash,
+    this.sourceOrigin,
+    this.sourceName,
+    this.sourceChapterUrl,
+    required this.metadataJson,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['origin'] = Variable<String>(origin);
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['chapterIndex'] = Variable<int>(chapterIndex);
+    map['chapterUrl'] = Variable<String>(chapterUrl);
+    map['role'] = Variable<String>(role);
+    map['content'] = Variable<String>(content);
+    map['contentHash'] = Variable<String>(contentHash);
+    if (!nullToAbsent || sourceOrigin != null) {
+      map['sourceOrigin'] = Variable<String>(sourceOrigin);
+    }
+    if (!nullToAbsent || sourceName != null) {
+      map['sourceName'] = Variable<String>(sourceName);
+    }
+    if (!nullToAbsent || sourceChapterUrl != null) {
+      map['sourceChapterUrl'] = Variable<String>(sourceChapterUrl);
+    }
+    map['metadata'] = Variable<String>(metadataJson);
+    map['createdAt'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ChapterContentVersionsCompanion toCompanion(bool nullToAbsent) {
+    return ChapterContentVersionsCompanion(
+      id: Value(id),
+      origin: Value(origin),
+      bookUrl: Value(bookUrl),
+      chapterIndex: Value(chapterIndex),
+      chapterUrl: Value(chapterUrl),
+      role: Value(role),
+      content: Value(content),
+      contentHash: Value(contentHash),
+      sourceOrigin: sourceOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceOrigin),
+      sourceName: sourceName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceName),
+      sourceChapterUrl: sourceChapterUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceChapterUrl),
+      metadataJson: Value(metadataJson),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ChapterContentVersionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChapterContentVersionRow(
+      id: serializer.fromJson<String>(json['id']),
+      origin: serializer.fromJson<String>(json['origin']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      chapterIndex: serializer.fromJson<int>(json['chapterIndex']),
+      chapterUrl: serializer.fromJson<String>(json['chapterUrl']),
+      role: serializer.fromJson<String>(json['role']),
+      content: serializer.fromJson<String>(json['content']),
+      contentHash: serializer.fromJson<String>(json['contentHash']),
+      sourceOrigin: serializer.fromJson<String?>(json['sourceOrigin']),
+      sourceName: serializer.fromJson<String?>(json['sourceName']),
+      sourceChapterUrl: serializer.fromJson<String?>(json['sourceChapterUrl']),
+      metadataJson: serializer.fromJson<String>(json['metadataJson']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'origin': serializer.toJson<String>(origin),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'chapterIndex': serializer.toJson<int>(chapterIndex),
+      'chapterUrl': serializer.toJson<String>(chapterUrl),
+      'role': serializer.toJson<String>(role),
+      'content': serializer.toJson<String>(content),
+      'contentHash': serializer.toJson<String>(contentHash),
+      'sourceOrigin': serializer.toJson<String?>(sourceOrigin),
+      'sourceName': serializer.toJson<String?>(sourceName),
+      'sourceChapterUrl': serializer.toJson<String?>(sourceChapterUrl),
+      'metadataJson': serializer.toJson<String>(metadataJson),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ChapterContentVersionRow copyWith({
+    String? id,
+    String? origin,
+    String? bookUrl,
+    int? chapterIndex,
+    String? chapterUrl,
+    String? role,
+    String? content,
+    String? contentHash,
+    Value<String?> sourceOrigin = const Value.absent(),
+    Value<String?> sourceName = const Value.absent(),
+    Value<String?> sourceChapterUrl = const Value.absent(),
+    String? metadataJson,
+    int? createdAt,
+  }) => ChapterContentVersionRow(
+    id: id ?? this.id,
+    origin: origin ?? this.origin,
+    bookUrl: bookUrl ?? this.bookUrl,
+    chapterIndex: chapterIndex ?? this.chapterIndex,
+    chapterUrl: chapterUrl ?? this.chapterUrl,
+    role: role ?? this.role,
+    content: content ?? this.content,
+    contentHash: contentHash ?? this.contentHash,
+    sourceOrigin: sourceOrigin.present ? sourceOrigin.value : this.sourceOrigin,
+    sourceName: sourceName.present ? sourceName.value : this.sourceName,
+    sourceChapterUrl: sourceChapterUrl.present
+        ? sourceChapterUrl.value
+        : this.sourceChapterUrl,
+    metadataJson: metadataJson ?? this.metadataJson,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ChapterContentVersionRow copyWithCompanion(
+    ChapterContentVersionsCompanion data,
+  ) {
+    return ChapterContentVersionRow(
+      id: data.id.present ? data.id.value : this.id,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      chapterIndex: data.chapterIndex.present
+          ? data.chapterIndex.value
+          : this.chapterIndex,
+      chapterUrl: data.chapterUrl.present
+          ? data.chapterUrl.value
+          : this.chapterUrl,
+      role: data.role.present ? data.role.value : this.role,
+      content: data.content.present ? data.content.value : this.content,
+      contentHash: data.contentHash.present
+          ? data.contentHash.value
+          : this.contentHash,
+      sourceOrigin: data.sourceOrigin.present
+          ? data.sourceOrigin.value
+          : this.sourceOrigin,
+      sourceName: data.sourceName.present
+          ? data.sourceName.value
+          : this.sourceName,
+      sourceChapterUrl: data.sourceChapterUrl.present
+          ? data.sourceChapterUrl.value
+          : this.sourceChapterUrl,
+      metadataJson: data.metadataJson.present
+          ? data.metadataJson.value
+          : this.metadataJson,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterContentVersionRow(')
+          ..write('id: $id, ')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('sourceName: $sourceName, ')
+          ..write('sourceChapterUrl: $sourceChapterUrl, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    role,
+    content,
+    contentHash,
+    sourceOrigin,
+    sourceName,
+    sourceChapterUrl,
+    metadataJson,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChapterContentVersionRow &&
+          other.id == this.id &&
+          other.origin == this.origin &&
+          other.bookUrl == this.bookUrl &&
+          other.chapterIndex == this.chapterIndex &&
+          other.chapterUrl == this.chapterUrl &&
+          other.role == this.role &&
+          other.content == this.content &&
+          other.contentHash == this.contentHash &&
+          other.sourceOrigin == this.sourceOrigin &&
+          other.sourceName == this.sourceName &&
+          other.sourceChapterUrl == this.sourceChapterUrl &&
+          other.metadataJson == this.metadataJson &&
+          other.createdAt == this.createdAt);
+}
+
+class ChapterContentVersionsCompanion
+    extends UpdateCompanion<ChapterContentVersionRow> {
+  final Value<String> id;
+  final Value<String> origin;
+  final Value<String> bookUrl;
+  final Value<int> chapterIndex;
+  final Value<String> chapterUrl;
+  final Value<String> role;
+  final Value<String> content;
+  final Value<String> contentHash;
+  final Value<String?> sourceOrigin;
+  final Value<String?> sourceName;
+  final Value<String?> sourceChapterUrl;
+  final Value<String> metadataJson;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ChapterContentVersionsCompanion({
+    this.id = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.chapterUrl = const Value.absent(),
+    this.role = const Value.absent(),
+    this.content = const Value.absent(),
+    this.contentHash = const Value.absent(),
+    this.sourceOrigin = const Value.absent(),
+    this.sourceName = const Value.absent(),
+    this.sourceChapterUrl = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChapterContentVersionsCompanion.insert({
+    required String id,
+    required String origin,
+    required String bookUrl,
+    required int chapterIndex,
+    required String chapterUrl,
+    required String role,
+    required String content,
+    required String contentHash,
+    this.sourceOrigin = const Value.absent(),
+    this.sourceName = const Value.absent(),
+    this.sourceChapterUrl = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       origin = Value(origin),
+       bookUrl = Value(bookUrl),
+       chapterIndex = Value(chapterIndex),
+       chapterUrl = Value(chapterUrl),
+       role = Value(role),
+       content = Value(content),
+       contentHash = Value(contentHash),
+       createdAt = Value(createdAt);
+  static Insertable<ChapterContentVersionRow> custom({
+    Expression<String>? id,
+    Expression<String>? origin,
+    Expression<String>? bookUrl,
+    Expression<int>? chapterIndex,
+    Expression<String>? chapterUrl,
+    Expression<String>? role,
+    Expression<String>? content,
+    Expression<String>? contentHash,
+    Expression<String>? sourceOrigin,
+    Expression<String>? sourceName,
+    Expression<String>? sourceChapterUrl,
+    Expression<String>? metadataJson,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (origin != null) 'origin': origin,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (chapterUrl != null) 'chapterUrl': chapterUrl,
+      if (role != null) 'role': role,
+      if (content != null) 'content': content,
+      if (contentHash != null) 'contentHash': contentHash,
+      if (sourceOrigin != null) 'sourceOrigin': sourceOrigin,
+      if (sourceName != null) 'sourceName': sourceName,
+      if (sourceChapterUrl != null) 'sourceChapterUrl': sourceChapterUrl,
+      if (metadataJson != null) 'metadata': metadataJson,
+      if (createdAt != null) 'createdAt': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChapterContentVersionsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? origin,
+    Value<String>? bookUrl,
+    Value<int>? chapterIndex,
+    Value<String>? chapterUrl,
+    Value<String>? role,
+    Value<String>? content,
+    Value<String>? contentHash,
+    Value<String?>? sourceOrigin,
+    Value<String?>? sourceName,
+    Value<String?>? sourceChapterUrl,
+    Value<String>? metadataJson,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ChapterContentVersionsCompanion(
+      id: id ?? this.id,
+      origin: origin ?? this.origin,
+      bookUrl: bookUrl ?? this.bookUrl,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      chapterUrl: chapterUrl ?? this.chapterUrl,
+      role: role ?? this.role,
+      content: content ?? this.content,
+      contentHash: contentHash ?? this.contentHash,
+      sourceOrigin: sourceOrigin ?? this.sourceOrigin,
+      sourceName: sourceName ?? this.sourceName,
+      sourceChapterUrl: sourceChapterUrl ?? this.sourceChapterUrl,
+      metadataJson: metadataJson ?? this.metadataJson,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (chapterUrl.present) {
+      map['chapterUrl'] = Variable<String>(chapterUrl.value);
+    }
+    if (role.present) {
+      map['role'] = Variable<String>(role.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (contentHash.present) {
+      map['contentHash'] = Variable<String>(contentHash.value);
+    }
+    if (sourceOrigin.present) {
+      map['sourceOrigin'] = Variable<String>(sourceOrigin.value);
+    }
+    if (sourceName.present) {
+      map['sourceName'] = Variable<String>(sourceName.value);
+    }
+    if (sourceChapterUrl.present) {
+      map['sourceChapterUrl'] = Variable<String>(sourceChapterUrl.value);
+    }
+    if (metadataJson.present) {
+      map['metadata'] = Variable<String>(metadataJson.value);
+    }
+    if (createdAt.present) {
+      map['createdAt'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterContentVersionsCompanion(')
+          ..write('id: $id, ')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('role: $role, ')
+          ..write('content: $content, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('sourceName: $sourceName, ')
+          ..write('sourceChapterUrl: $sourceChapterUrl, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ChapterRawSnapshotsTable extends ChapterRawSnapshots
+    with TableInfo<$ChapterRawSnapshotsTable, ChapterRawSnapshotRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChapterRawSnapshotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterUrlMeta = const VerificationMeta(
+    'chapterUrl',
+  );
+  @override
+  late final GeneratedColumn<String> chapterUrl = GeneratedColumn<String>(
+    'chapterUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceOriginMeta = const VerificationMeta(
+    'sourceOrigin',
+  );
+  @override
+  late final GeneratedColumn<String> sourceOrigin = GeneratedColumn<String>(
+    'sourceOrigin',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pageUrlMeta = const VerificationMeta(
+    'pageUrl',
+  );
+  @override
+  late final GeneratedColumn<String> pageUrl = GeneratedColumn<String>(
+    'pageUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bodyMeta = const VerificationMeta('body');
+  @override
+  late final GeneratedColumn<String> body = GeneratedColumn<String>(
+    'body',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _contentTypeMeta = const VerificationMeta(
+    'contentType',
+  );
+  @override
+  late final GeneratedColumn<String> contentType = GeneratedColumn<String>(
+    'contentType',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('text/html'),
+  );
+  static const VerificationMeta _metadataJsonMeta = const VerificationMeta(
+    'metadataJson',
+  );
+  @override
+  late final GeneratedColumn<String> metadataJson = GeneratedColumn<String>(
+    'metadata',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('{}'),
+  );
+  static const VerificationMeta _capturedAtMeta = const VerificationMeta(
+    'capturedAt',
+  );
+  @override
+  late final GeneratedColumn<int> capturedAt = GeneratedColumn<int>(
+    'capturedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<int> expiresAt = GeneratedColumn<int>(
+    'expiresAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    sourceOrigin,
+    pageUrl,
+    body,
+    contentType,
+    metadataJson,
+    capturedAt,
+    expiresAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chapter_raw_snapshots';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChapterRawSnapshotRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterIndexMeta);
+    }
+    if (data.containsKey('chapterUrl')) {
+      context.handle(
+        _chapterUrlMeta,
+        chapterUrl.isAcceptableOrUnknown(data['chapterUrl']!, _chapterUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterUrlMeta);
+    }
+    if (data.containsKey('sourceOrigin')) {
+      context.handle(
+        _sourceOriginMeta,
+        sourceOrigin.isAcceptableOrUnknown(
+          data['sourceOrigin']!,
+          _sourceOriginMeta,
+        ),
+      );
+    }
+    if (data.containsKey('pageUrl')) {
+      context.handle(
+        _pageUrlMeta,
+        pageUrl.isAcceptableOrUnknown(data['pageUrl']!, _pageUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pageUrlMeta);
+    }
+    if (data.containsKey('body')) {
+      context.handle(
+        _bodyMeta,
+        body.isAcceptableOrUnknown(data['body']!, _bodyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bodyMeta);
+    }
+    if (data.containsKey('contentType')) {
+      context.handle(
+        _contentTypeMeta,
+        contentType.isAcceptableOrUnknown(
+          data['contentType']!,
+          _contentTypeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('metadata')) {
+      context.handle(
+        _metadataJsonMeta,
+        metadataJson.isAcceptableOrUnknown(
+          data['metadata']!,
+          _metadataJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('capturedAt')) {
+      context.handle(
+        _capturedAtMeta,
+        capturedAt.isAcceptableOrUnknown(data['capturedAt']!, _capturedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_capturedAtMeta);
+    }
+    if (data.containsKey('expiresAt')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expiresAt']!, _expiresAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ChapterRawSnapshotRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChapterRawSnapshotRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      chapterUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chapterUrl'],
+      )!,
+      sourceOrigin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sourceOrigin'],
+      ),
+      pageUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pageUrl'],
+      )!,
+      body: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}body'],
+      )!,
+      contentType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}contentType'],
+      )!,
+      metadataJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata'],
+      )!,
+      capturedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}capturedAt'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expiresAt'],
+      )!,
+    );
+  }
+
+  @override
+  $ChapterRawSnapshotsTable createAlias(String alias) {
+    return $ChapterRawSnapshotsTable(attachedDatabase, alias);
+  }
+}
+
+class ChapterRawSnapshotRow extends DataClass
+    implements Insertable<ChapterRawSnapshotRow> {
+  final String id;
+  final String origin;
+  final String bookUrl;
+  final int chapterIndex;
+  final String chapterUrl;
+  final String? sourceOrigin;
+  final String pageUrl;
+  final String body;
+  final String contentType;
+  final String metadataJson;
+  final int capturedAt;
+  final int expiresAt;
+  const ChapterRawSnapshotRow({
+    required this.id,
+    required this.origin,
+    required this.bookUrl,
+    required this.chapterIndex,
+    required this.chapterUrl,
+    this.sourceOrigin,
+    required this.pageUrl,
+    required this.body,
+    required this.contentType,
+    required this.metadataJson,
+    required this.capturedAt,
+    required this.expiresAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['origin'] = Variable<String>(origin);
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['chapterIndex'] = Variable<int>(chapterIndex);
+    map['chapterUrl'] = Variable<String>(chapterUrl);
+    if (!nullToAbsent || sourceOrigin != null) {
+      map['sourceOrigin'] = Variable<String>(sourceOrigin);
+    }
+    map['pageUrl'] = Variable<String>(pageUrl);
+    map['body'] = Variable<String>(body);
+    map['contentType'] = Variable<String>(contentType);
+    map['metadata'] = Variable<String>(metadataJson);
+    map['capturedAt'] = Variable<int>(capturedAt);
+    map['expiresAt'] = Variable<int>(expiresAt);
+    return map;
+  }
+
+  ChapterRawSnapshotsCompanion toCompanion(bool nullToAbsent) {
+    return ChapterRawSnapshotsCompanion(
+      id: Value(id),
+      origin: Value(origin),
+      bookUrl: Value(bookUrl),
+      chapterIndex: Value(chapterIndex),
+      chapterUrl: Value(chapterUrl),
+      sourceOrigin: sourceOrigin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sourceOrigin),
+      pageUrl: Value(pageUrl),
+      body: Value(body),
+      contentType: Value(contentType),
+      metadataJson: Value(metadataJson),
+      capturedAt: Value(capturedAt),
+      expiresAt: Value(expiresAt),
+    );
+  }
+
+  factory ChapterRawSnapshotRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChapterRawSnapshotRow(
+      id: serializer.fromJson<String>(json['id']),
+      origin: serializer.fromJson<String>(json['origin']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      chapterIndex: serializer.fromJson<int>(json['chapterIndex']),
+      chapterUrl: serializer.fromJson<String>(json['chapterUrl']),
+      sourceOrigin: serializer.fromJson<String?>(json['sourceOrigin']),
+      pageUrl: serializer.fromJson<String>(json['pageUrl']),
+      body: serializer.fromJson<String>(json['body']),
+      contentType: serializer.fromJson<String>(json['contentType']),
+      metadataJson: serializer.fromJson<String>(json['metadataJson']),
+      capturedAt: serializer.fromJson<int>(json['capturedAt']),
+      expiresAt: serializer.fromJson<int>(json['expiresAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'origin': serializer.toJson<String>(origin),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'chapterIndex': serializer.toJson<int>(chapterIndex),
+      'chapterUrl': serializer.toJson<String>(chapterUrl),
+      'sourceOrigin': serializer.toJson<String?>(sourceOrigin),
+      'pageUrl': serializer.toJson<String>(pageUrl),
+      'body': serializer.toJson<String>(body),
+      'contentType': serializer.toJson<String>(contentType),
+      'metadataJson': serializer.toJson<String>(metadataJson),
+      'capturedAt': serializer.toJson<int>(capturedAt),
+      'expiresAt': serializer.toJson<int>(expiresAt),
+    };
+  }
+
+  ChapterRawSnapshotRow copyWith({
+    String? id,
+    String? origin,
+    String? bookUrl,
+    int? chapterIndex,
+    String? chapterUrl,
+    Value<String?> sourceOrigin = const Value.absent(),
+    String? pageUrl,
+    String? body,
+    String? contentType,
+    String? metadataJson,
+    int? capturedAt,
+    int? expiresAt,
+  }) => ChapterRawSnapshotRow(
+    id: id ?? this.id,
+    origin: origin ?? this.origin,
+    bookUrl: bookUrl ?? this.bookUrl,
+    chapterIndex: chapterIndex ?? this.chapterIndex,
+    chapterUrl: chapterUrl ?? this.chapterUrl,
+    sourceOrigin: sourceOrigin.present ? sourceOrigin.value : this.sourceOrigin,
+    pageUrl: pageUrl ?? this.pageUrl,
+    body: body ?? this.body,
+    contentType: contentType ?? this.contentType,
+    metadataJson: metadataJson ?? this.metadataJson,
+    capturedAt: capturedAt ?? this.capturedAt,
+    expiresAt: expiresAt ?? this.expiresAt,
+  );
+  ChapterRawSnapshotRow copyWithCompanion(ChapterRawSnapshotsCompanion data) {
+    return ChapterRawSnapshotRow(
+      id: data.id.present ? data.id.value : this.id,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      chapterIndex: data.chapterIndex.present
+          ? data.chapterIndex.value
+          : this.chapterIndex,
+      chapterUrl: data.chapterUrl.present
+          ? data.chapterUrl.value
+          : this.chapterUrl,
+      sourceOrigin: data.sourceOrigin.present
+          ? data.sourceOrigin.value
+          : this.sourceOrigin,
+      pageUrl: data.pageUrl.present ? data.pageUrl.value : this.pageUrl,
+      body: data.body.present ? data.body.value : this.body,
+      contentType: data.contentType.present
+          ? data.contentType.value
+          : this.contentType,
+      metadataJson: data.metadataJson.present
+          ? data.metadataJson.value
+          : this.metadataJson,
+      capturedAt: data.capturedAt.present
+          ? data.capturedAt.value
+          : this.capturedAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterRawSnapshotRow(')
+          ..write('id: $id, ')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('pageUrl: $pageUrl, ')
+          ..write('body: $body, ')
+          ..write('contentType: $contentType, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('capturedAt: $capturedAt, ')
+          ..write('expiresAt: $expiresAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    origin,
+    bookUrl,
+    chapterIndex,
+    chapterUrl,
+    sourceOrigin,
+    pageUrl,
+    body,
+    contentType,
+    metadataJson,
+    capturedAt,
+    expiresAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChapterRawSnapshotRow &&
+          other.id == this.id &&
+          other.origin == this.origin &&
+          other.bookUrl == this.bookUrl &&
+          other.chapterIndex == this.chapterIndex &&
+          other.chapterUrl == this.chapterUrl &&
+          other.sourceOrigin == this.sourceOrigin &&
+          other.pageUrl == this.pageUrl &&
+          other.body == this.body &&
+          other.contentType == this.contentType &&
+          other.metadataJson == this.metadataJson &&
+          other.capturedAt == this.capturedAt &&
+          other.expiresAt == this.expiresAt);
+}
+
+class ChapterRawSnapshotsCompanion
+    extends UpdateCompanion<ChapterRawSnapshotRow> {
+  final Value<String> id;
+  final Value<String> origin;
+  final Value<String> bookUrl;
+  final Value<int> chapterIndex;
+  final Value<String> chapterUrl;
+  final Value<String?> sourceOrigin;
+  final Value<String> pageUrl;
+  final Value<String> body;
+  final Value<String> contentType;
+  final Value<String> metadataJson;
+  final Value<int> capturedAt;
+  final Value<int> expiresAt;
+  final Value<int> rowid;
+  const ChapterRawSnapshotsCompanion({
+    this.id = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.chapterUrl = const Value.absent(),
+    this.sourceOrigin = const Value.absent(),
+    this.pageUrl = const Value.absent(),
+    this.body = const Value.absent(),
+    this.contentType = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    this.capturedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChapterRawSnapshotsCompanion.insert({
+    required String id,
+    required String origin,
+    required String bookUrl,
+    required int chapterIndex,
+    required String chapterUrl,
+    this.sourceOrigin = const Value.absent(),
+    required String pageUrl,
+    required String body,
+    this.contentType = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    required int capturedAt,
+    required int expiresAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       origin = Value(origin),
+       bookUrl = Value(bookUrl),
+       chapterIndex = Value(chapterIndex),
+       chapterUrl = Value(chapterUrl),
+       pageUrl = Value(pageUrl),
+       body = Value(body),
+       capturedAt = Value(capturedAt),
+       expiresAt = Value(expiresAt);
+  static Insertable<ChapterRawSnapshotRow> custom({
+    Expression<String>? id,
+    Expression<String>? origin,
+    Expression<String>? bookUrl,
+    Expression<int>? chapterIndex,
+    Expression<String>? chapterUrl,
+    Expression<String>? sourceOrigin,
+    Expression<String>? pageUrl,
+    Expression<String>? body,
+    Expression<String>? contentType,
+    Expression<String>? metadataJson,
+    Expression<int>? capturedAt,
+    Expression<int>? expiresAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (origin != null) 'origin': origin,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (chapterUrl != null) 'chapterUrl': chapterUrl,
+      if (sourceOrigin != null) 'sourceOrigin': sourceOrigin,
+      if (pageUrl != null) 'pageUrl': pageUrl,
+      if (body != null) 'body': body,
+      if (contentType != null) 'contentType': contentType,
+      if (metadataJson != null) 'metadata': metadataJson,
+      if (capturedAt != null) 'capturedAt': capturedAt,
+      if (expiresAt != null) 'expiresAt': expiresAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChapterRawSnapshotsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? origin,
+    Value<String>? bookUrl,
+    Value<int>? chapterIndex,
+    Value<String>? chapterUrl,
+    Value<String?>? sourceOrigin,
+    Value<String>? pageUrl,
+    Value<String>? body,
+    Value<String>? contentType,
+    Value<String>? metadataJson,
+    Value<int>? capturedAt,
+    Value<int>? expiresAt,
+    Value<int>? rowid,
+  }) {
+    return ChapterRawSnapshotsCompanion(
+      id: id ?? this.id,
+      origin: origin ?? this.origin,
+      bookUrl: bookUrl ?? this.bookUrl,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      chapterUrl: chapterUrl ?? this.chapterUrl,
+      sourceOrigin: sourceOrigin ?? this.sourceOrigin,
+      pageUrl: pageUrl ?? this.pageUrl,
+      body: body ?? this.body,
+      contentType: contentType ?? this.contentType,
+      metadataJson: metadataJson ?? this.metadataJson,
+      capturedAt: capturedAt ?? this.capturedAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (chapterUrl.present) {
+      map['chapterUrl'] = Variable<String>(chapterUrl.value);
+    }
+    if (sourceOrigin.present) {
+      map['sourceOrigin'] = Variable<String>(sourceOrigin.value);
+    }
+    if (pageUrl.present) {
+      map['pageUrl'] = Variable<String>(pageUrl.value);
+    }
+    if (body.present) {
+      map['body'] = Variable<String>(body.value);
+    }
+    if (contentType.present) {
+      map['contentType'] = Variable<String>(contentType.value);
+    }
+    if (metadataJson.present) {
+      map['metadata'] = Variable<String>(metadataJson.value);
+    }
+    if (capturedAt.present) {
+      map['capturedAt'] = Variable<int>(capturedAt.value);
+    }
+    if (expiresAt.present) {
+      map['expiresAt'] = Variable<int>(expiresAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterRawSnapshotsCompanion(')
+          ..write('id: $id, ')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('chapterUrl: $chapterUrl, ')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('pageUrl: $pageUrl, ')
+          ..write('body: $body, ')
+          ..write('contentType: $contentType, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('capturedAt: $capturedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ChapterVerificationCachesTable extends ChapterVerificationCaches
+    with
+        TableInfo<
+          $ChapterVerificationCachesTable,
+          ChapterVerificationCacheRow
+        > {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChapterVerificationCachesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _cacheKeyMeta = const VerificationMeta(
+    'cacheKey',
+  );
+  @override
+  late final GeneratedColumn<String> cacheKey = GeneratedColumn<String>(
+    'cacheKey',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chapterIndexMeta = const VerificationMeta(
+    'chapterIndex',
+  );
+  @override
+  late final GeneratedColumn<int> chapterIndex = GeneratedColumn<int>(
+    'chapterIndex',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _resultJsonMeta = const VerificationMeta(
+    'resultJson',
+  );
+  @override
+  late final GeneratedColumn<String> resultJson = GeneratedColumn<String>(
+    'resultJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _checkedAtMeta = const VerificationMeta(
+    'checkedAt',
+  );
+  @override
+  late final GeneratedColumn<int> checkedAt = GeneratedColumn<int>(
+    'checkedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<int> expiresAt = GeneratedColumn<int>(
+    'expiresAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    cacheKey,
+    bookUrl,
+    chapterIndex,
+    resultJson,
+    checkedAt,
+    expiresAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chapter_verification_caches';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChapterVerificationCacheRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('cacheKey')) {
+      context.handle(
+        _cacheKeyMeta,
+        cacheKey.isAcceptableOrUnknown(data['cacheKey']!, _cacheKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_cacheKeyMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('chapterIndex')) {
+      context.handle(
+        _chapterIndexMeta,
+        chapterIndex.isAcceptableOrUnknown(
+          data['chapterIndex']!,
+          _chapterIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_chapterIndexMeta);
+    }
+    if (data.containsKey('resultJson')) {
+      context.handle(
+        _resultJsonMeta,
+        resultJson.isAcceptableOrUnknown(data['resultJson']!, _resultJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_resultJsonMeta);
+    }
+    if (data.containsKey('checkedAt')) {
+      context.handle(
+        _checkedAtMeta,
+        checkedAt.isAcceptableOrUnknown(data['checkedAt']!, _checkedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_checkedAtMeta);
+    }
+    if (data.containsKey('expiresAt')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expiresAt']!, _expiresAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {cacheKey};
+  @override
+  ChapterVerificationCacheRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChapterVerificationCacheRow(
+      cacheKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cacheKey'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      chapterIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}chapterIndex'],
+      )!,
+      resultJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}resultJson'],
+      )!,
+      checkedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}checkedAt'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expiresAt'],
+      )!,
+    );
+  }
+
+  @override
+  $ChapterVerificationCachesTable createAlias(String alias) {
+    return $ChapterVerificationCachesTable(attachedDatabase, alias);
+  }
+}
+
+class ChapterVerificationCacheRow extends DataClass
+    implements Insertable<ChapterVerificationCacheRow> {
+  final String cacheKey;
+  final String bookUrl;
+  final int chapterIndex;
+  final String resultJson;
+  final int checkedAt;
+  final int expiresAt;
+  const ChapterVerificationCacheRow({
+    required this.cacheKey,
+    required this.bookUrl,
+    required this.chapterIndex,
+    required this.resultJson,
+    required this.checkedAt,
+    required this.expiresAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['cacheKey'] = Variable<String>(cacheKey);
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['chapterIndex'] = Variable<int>(chapterIndex);
+    map['resultJson'] = Variable<String>(resultJson);
+    map['checkedAt'] = Variable<int>(checkedAt);
+    map['expiresAt'] = Variable<int>(expiresAt);
+    return map;
+  }
+
+  ChapterVerificationCachesCompanion toCompanion(bool nullToAbsent) {
+    return ChapterVerificationCachesCompanion(
+      cacheKey: Value(cacheKey),
+      bookUrl: Value(bookUrl),
+      chapterIndex: Value(chapterIndex),
+      resultJson: Value(resultJson),
+      checkedAt: Value(checkedAt),
+      expiresAt: Value(expiresAt),
+    );
+  }
+
+  factory ChapterVerificationCacheRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChapterVerificationCacheRow(
+      cacheKey: serializer.fromJson<String>(json['cacheKey']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      chapterIndex: serializer.fromJson<int>(json['chapterIndex']),
+      resultJson: serializer.fromJson<String>(json['resultJson']),
+      checkedAt: serializer.fromJson<int>(json['checkedAt']),
+      expiresAt: serializer.fromJson<int>(json['expiresAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'cacheKey': serializer.toJson<String>(cacheKey),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'chapterIndex': serializer.toJson<int>(chapterIndex),
+      'resultJson': serializer.toJson<String>(resultJson),
+      'checkedAt': serializer.toJson<int>(checkedAt),
+      'expiresAt': serializer.toJson<int>(expiresAt),
+    };
+  }
+
+  ChapterVerificationCacheRow copyWith({
+    String? cacheKey,
+    String? bookUrl,
+    int? chapterIndex,
+    String? resultJson,
+    int? checkedAt,
+    int? expiresAt,
+  }) => ChapterVerificationCacheRow(
+    cacheKey: cacheKey ?? this.cacheKey,
+    bookUrl: bookUrl ?? this.bookUrl,
+    chapterIndex: chapterIndex ?? this.chapterIndex,
+    resultJson: resultJson ?? this.resultJson,
+    checkedAt: checkedAt ?? this.checkedAt,
+    expiresAt: expiresAt ?? this.expiresAt,
+  );
+  ChapterVerificationCacheRow copyWithCompanion(
+    ChapterVerificationCachesCompanion data,
+  ) {
+    return ChapterVerificationCacheRow(
+      cacheKey: data.cacheKey.present ? data.cacheKey.value : this.cacheKey,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      chapterIndex: data.chapterIndex.present
+          ? data.chapterIndex.value
+          : this.chapterIndex,
+      resultJson: data.resultJson.present
+          ? data.resultJson.value
+          : this.resultJson,
+      checkedAt: data.checkedAt.present ? data.checkedAt.value : this.checkedAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterVerificationCacheRow(')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('checkedAt: $checkedAt, ')
+          ..write('expiresAt: $expiresAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    cacheKey,
+    bookUrl,
+    chapterIndex,
+    resultJson,
+    checkedAt,
+    expiresAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChapterVerificationCacheRow &&
+          other.cacheKey == this.cacheKey &&
+          other.bookUrl == this.bookUrl &&
+          other.chapterIndex == this.chapterIndex &&
+          other.resultJson == this.resultJson &&
+          other.checkedAt == this.checkedAt &&
+          other.expiresAt == this.expiresAt);
+}
+
+class ChapterVerificationCachesCompanion
+    extends UpdateCompanion<ChapterVerificationCacheRow> {
+  final Value<String> cacheKey;
+  final Value<String> bookUrl;
+  final Value<int> chapterIndex;
+  final Value<String> resultJson;
+  final Value<int> checkedAt;
+  final Value<int> expiresAt;
+  final Value<int> rowid;
+  const ChapterVerificationCachesCompanion({
+    this.cacheKey = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.chapterIndex = const Value.absent(),
+    this.resultJson = const Value.absent(),
+    this.checkedAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChapterVerificationCachesCompanion.insert({
+    required String cacheKey,
+    required String bookUrl,
+    required int chapterIndex,
+    required String resultJson,
+    required int checkedAt,
+    required int expiresAt,
+    this.rowid = const Value.absent(),
+  }) : cacheKey = Value(cacheKey),
+       bookUrl = Value(bookUrl),
+       chapterIndex = Value(chapterIndex),
+       resultJson = Value(resultJson),
+       checkedAt = Value(checkedAt),
+       expiresAt = Value(expiresAt);
+  static Insertable<ChapterVerificationCacheRow> custom({
+    Expression<String>? cacheKey,
+    Expression<String>? bookUrl,
+    Expression<int>? chapterIndex,
+    Expression<String>? resultJson,
+    Expression<int>? checkedAt,
+    Expression<int>? expiresAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (cacheKey != null) 'cacheKey': cacheKey,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (chapterIndex != null) 'chapterIndex': chapterIndex,
+      if (resultJson != null) 'resultJson': resultJson,
+      if (checkedAt != null) 'checkedAt': checkedAt,
+      if (expiresAt != null) 'expiresAt': expiresAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChapterVerificationCachesCompanion copyWith({
+    Value<String>? cacheKey,
+    Value<String>? bookUrl,
+    Value<int>? chapterIndex,
+    Value<String>? resultJson,
+    Value<int>? checkedAt,
+    Value<int>? expiresAt,
+    Value<int>? rowid,
+  }) {
+    return ChapterVerificationCachesCompanion(
+      cacheKey: cacheKey ?? this.cacheKey,
+      bookUrl: bookUrl ?? this.bookUrl,
+      chapterIndex: chapterIndex ?? this.chapterIndex,
+      resultJson: resultJson ?? this.resultJson,
+      checkedAt: checkedAt ?? this.checkedAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (cacheKey.present) {
+      map['cacheKey'] = Variable<String>(cacheKey.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (chapterIndex.present) {
+      map['chapterIndex'] = Variable<int>(chapterIndex.value);
+    }
+    if (resultJson.present) {
+      map['resultJson'] = Variable<String>(resultJson.value);
+    }
+    if (checkedAt.present) {
+      map['checkedAt'] = Variable<int>(checkedAt.value);
+    }
+    if (expiresAt.present) {
+      map['expiresAt'] = Variable<int>(expiresAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChapterVerificationCachesCompanion(')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('chapterIndex: $chapterIndex, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('checkedAt: $checkedAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SourceQualityStatsTable extends SourceQualityStats
+    with TableInfo<$SourceQualityStatsTable, SourceQualityStatRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SourceQualityStatsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _sourceOriginMeta = const VerificationMeta(
+    'sourceOrigin',
+  );
+  @override
+  late final GeneratedColumn<String> sourceOrigin = GeneratedColumn<String>(
+    'sourceOrigin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scopeBookUrlMeta = const VerificationMeta(
+    'scopeBookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> scopeBookUrl = GeneratedColumn<String>(
+    'scopeBookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _mismatchCountMeta = const VerificationMeta(
+    'mismatchCount',
+  );
+  @override
+  late final GeneratedColumn<int> mismatchCount = GeneratedColumn<int>(
+    'mismatchCount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _verifiedCountMeta = const VerificationMeta(
+    'verifiedCount',
+  );
+  @override
+  late final GeneratedColumn<int> verifiedCount = GeneratedColumn<int>(
+    'verifiedCount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastMismatchAtMeta = const VerificationMeta(
+    'lastMismatchAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastMismatchAt = GeneratedColumn<int>(
+    'lastMismatchAt',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _quarantinedUntilMeta = const VerificationMeta(
+    'quarantinedUntil',
+  );
+  @override
+  late final GeneratedColumn<int> quarantinedUntil = GeneratedColumn<int>(
+    'quarantinedUntil',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('healthy'),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    sourceOrigin,
+    scopeBookUrl,
+    mismatchCount,
+    verifiedCount,
+    lastMismatchAt,
+    quarantinedUntil,
+    status,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'source_quality_stats';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SourceQualityStatRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('sourceOrigin')) {
+      context.handle(
+        _sourceOriginMeta,
+        sourceOrigin.isAcceptableOrUnknown(
+          data['sourceOrigin']!,
+          _sourceOriginMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceOriginMeta);
+    }
+    if (data.containsKey('scopeBookUrl')) {
+      context.handle(
+        _scopeBookUrlMeta,
+        scopeBookUrl.isAcceptableOrUnknown(
+          data['scopeBookUrl']!,
+          _scopeBookUrlMeta,
+        ),
+      );
+    }
+    if (data.containsKey('mismatchCount')) {
+      context.handle(
+        _mismatchCountMeta,
+        mismatchCount.isAcceptableOrUnknown(
+          data['mismatchCount']!,
+          _mismatchCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('verifiedCount')) {
+      context.handle(
+        _verifiedCountMeta,
+        verifiedCount.isAcceptableOrUnknown(
+          data['verifiedCount']!,
+          _verifiedCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('lastMismatchAt')) {
+      context.handle(
+        _lastMismatchAtMeta,
+        lastMismatchAt.isAcceptableOrUnknown(
+          data['lastMismatchAt']!,
+          _lastMismatchAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('quarantinedUntil')) {
+      context.handle(
+        _quarantinedUntilMeta,
+        quarantinedUntil.isAcceptableOrUnknown(
+          data['quarantinedUntil']!,
+          _quarantinedUntilMeta,
+        ),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {sourceOrigin, scopeBookUrl};
+  @override
+  SourceQualityStatRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SourceQualityStatRow(
+      sourceOrigin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sourceOrigin'],
+      )!,
+      scopeBookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}scopeBookUrl'],
+      )!,
+      mismatchCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}mismatchCount'],
+      )!,
+      verifiedCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}verifiedCount'],
+      )!,
+      lastMismatchAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lastMismatchAt'],
+      ),
+      quarantinedUntil: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}quarantinedUntil'],
+      ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+    );
+  }
+
+  @override
+  $SourceQualityStatsTable createAlias(String alias) {
+    return $SourceQualityStatsTable(attachedDatabase, alias);
+  }
+}
+
+class SourceQualityStatRow extends DataClass
+    implements Insertable<SourceQualityStatRow> {
+  final String sourceOrigin;
+  final String scopeBookUrl;
+  final int mismatchCount;
+  final int verifiedCount;
+  final int? lastMismatchAt;
+  final int? quarantinedUntil;
+  final String status;
+  final int updatedAt;
+  const SourceQualityStatRow({
+    required this.sourceOrigin,
+    required this.scopeBookUrl,
+    required this.mismatchCount,
+    required this.verifiedCount,
+    this.lastMismatchAt,
+    this.quarantinedUntil,
+    required this.status,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['sourceOrigin'] = Variable<String>(sourceOrigin);
+    map['scopeBookUrl'] = Variable<String>(scopeBookUrl);
+    map['mismatchCount'] = Variable<int>(mismatchCount);
+    map['verifiedCount'] = Variable<int>(verifiedCount);
+    if (!nullToAbsent || lastMismatchAt != null) {
+      map['lastMismatchAt'] = Variable<int>(lastMismatchAt);
+    }
+    if (!nullToAbsent || quarantinedUntil != null) {
+      map['quarantinedUntil'] = Variable<int>(quarantinedUntil);
+    }
+    map['status'] = Variable<String>(status);
+    map['updatedAt'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  SourceQualityStatsCompanion toCompanion(bool nullToAbsent) {
+    return SourceQualityStatsCompanion(
+      sourceOrigin: Value(sourceOrigin),
+      scopeBookUrl: Value(scopeBookUrl),
+      mismatchCount: Value(mismatchCount),
+      verifiedCount: Value(verifiedCount),
+      lastMismatchAt: lastMismatchAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastMismatchAt),
+      quarantinedUntil: quarantinedUntil == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quarantinedUntil),
+      status: Value(status),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory SourceQualityStatRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SourceQualityStatRow(
+      sourceOrigin: serializer.fromJson<String>(json['sourceOrigin']),
+      scopeBookUrl: serializer.fromJson<String>(json['scopeBookUrl']),
+      mismatchCount: serializer.fromJson<int>(json['mismatchCount']),
+      verifiedCount: serializer.fromJson<int>(json['verifiedCount']),
+      lastMismatchAt: serializer.fromJson<int?>(json['lastMismatchAt']),
+      quarantinedUntil: serializer.fromJson<int?>(json['quarantinedUntil']),
+      status: serializer.fromJson<String>(json['status']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'sourceOrigin': serializer.toJson<String>(sourceOrigin),
+      'scopeBookUrl': serializer.toJson<String>(scopeBookUrl),
+      'mismatchCount': serializer.toJson<int>(mismatchCount),
+      'verifiedCount': serializer.toJson<int>(verifiedCount),
+      'lastMismatchAt': serializer.toJson<int?>(lastMismatchAt),
+      'quarantinedUntil': serializer.toJson<int?>(quarantinedUntil),
+      'status': serializer.toJson<String>(status),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  SourceQualityStatRow copyWith({
+    String? sourceOrigin,
+    String? scopeBookUrl,
+    int? mismatchCount,
+    int? verifiedCount,
+    Value<int?> lastMismatchAt = const Value.absent(),
+    Value<int?> quarantinedUntil = const Value.absent(),
+    String? status,
+    int? updatedAt,
+  }) => SourceQualityStatRow(
+    sourceOrigin: sourceOrigin ?? this.sourceOrigin,
+    scopeBookUrl: scopeBookUrl ?? this.scopeBookUrl,
+    mismatchCount: mismatchCount ?? this.mismatchCount,
+    verifiedCount: verifiedCount ?? this.verifiedCount,
+    lastMismatchAt: lastMismatchAt.present
+        ? lastMismatchAt.value
+        : this.lastMismatchAt,
+    quarantinedUntil: quarantinedUntil.present
+        ? quarantinedUntil.value
+        : this.quarantinedUntil,
+    status: status ?? this.status,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  SourceQualityStatRow copyWithCompanion(SourceQualityStatsCompanion data) {
+    return SourceQualityStatRow(
+      sourceOrigin: data.sourceOrigin.present
+          ? data.sourceOrigin.value
+          : this.sourceOrigin,
+      scopeBookUrl: data.scopeBookUrl.present
+          ? data.scopeBookUrl.value
+          : this.scopeBookUrl,
+      mismatchCount: data.mismatchCount.present
+          ? data.mismatchCount.value
+          : this.mismatchCount,
+      verifiedCount: data.verifiedCount.present
+          ? data.verifiedCount.value
+          : this.verifiedCount,
+      lastMismatchAt: data.lastMismatchAt.present
+          ? data.lastMismatchAt.value
+          : this.lastMismatchAt,
+      quarantinedUntil: data.quarantinedUntil.present
+          ? data.quarantinedUntil.value
+          : this.quarantinedUntil,
+      status: data.status.present ? data.status.value : this.status,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SourceQualityStatRow(')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('scopeBookUrl: $scopeBookUrl, ')
+          ..write('mismatchCount: $mismatchCount, ')
+          ..write('verifiedCount: $verifiedCount, ')
+          ..write('lastMismatchAt: $lastMismatchAt, ')
+          ..write('quarantinedUntil: $quarantinedUntil, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    sourceOrigin,
+    scopeBookUrl,
+    mismatchCount,
+    verifiedCount,
+    lastMismatchAt,
+    quarantinedUntil,
+    status,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SourceQualityStatRow &&
+          other.sourceOrigin == this.sourceOrigin &&
+          other.scopeBookUrl == this.scopeBookUrl &&
+          other.mismatchCount == this.mismatchCount &&
+          other.verifiedCount == this.verifiedCount &&
+          other.lastMismatchAt == this.lastMismatchAt &&
+          other.quarantinedUntil == this.quarantinedUntil &&
+          other.status == this.status &&
+          other.updatedAt == this.updatedAt);
+}
+
+class SourceQualityStatsCompanion
+    extends UpdateCompanion<SourceQualityStatRow> {
+  final Value<String> sourceOrigin;
+  final Value<String> scopeBookUrl;
+  final Value<int> mismatchCount;
+  final Value<int> verifiedCount;
+  final Value<int?> lastMismatchAt;
+  final Value<int?> quarantinedUntil;
+  final Value<String> status;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const SourceQualityStatsCompanion({
+    this.sourceOrigin = const Value.absent(),
+    this.scopeBookUrl = const Value.absent(),
+    this.mismatchCount = const Value.absent(),
+    this.verifiedCount = const Value.absent(),
+    this.lastMismatchAt = const Value.absent(),
+    this.quarantinedUntil = const Value.absent(),
+    this.status = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SourceQualityStatsCompanion.insert({
+    required String sourceOrigin,
+    this.scopeBookUrl = const Value.absent(),
+    this.mismatchCount = const Value.absent(),
+    this.verifiedCount = const Value.absent(),
+    this.lastMismatchAt = const Value.absent(),
+    this.quarantinedUntil = const Value.absent(),
+    this.status = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : sourceOrigin = Value(sourceOrigin),
+       updatedAt = Value(updatedAt);
+  static Insertable<SourceQualityStatRow> custom({
+    Expression<String>? sourceOrigin,
+    Expression<String>? scopeBookUrl,
+    Expression<int>? mismatchCount,
+    Expression<int>? verifiedCount,
+    Expression<int>? lastMismatchAt,
+    Expression<int>? quarantinedUntil,
+    Expression<String>? status,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (sourceOrigin != null) 'sourceOrigin': sourceOrigin,
+      if (scopeBookUrl != null) 'scopeBookUrl': scopeBookUrl,
+      if (mismatchCount != null) 'mismatchCount': mismatchCount,
+      if (verifiedCount != null) 'verifiedCount': verifiedCount,
+      if (lastMismatchAt != null) 'lastMismatchAt': lastMismatchAt,
+      if (quarantinedUntil != null) 'quarantinedUntil': quarantinedUntil,
+      if (status != null) 'status': status,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SourceQualityStatsCompanion copyWith({
+    Value<String>? sourceOrigin,
+    Value<String>? scopeBookUrl,
+    Value<int>? mismatchCount,
+    Value<int>? verifiedCount,
+    Value<int?>? lastMismatchAt,
+    Value<int?>? quarantinedUntil,
+    Value<String>? status,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return SourceQualityStatsCompanion(
+      sourceOrigin: sourceOrigin ?? this.sourceOrigin,
+      scopeBookUrl: scopeBookUrl ?? this.scopeBookUrl,
+      mismatchCount: mismatchCount ?? this.mismatchCount,
+      verifiedCount: verifiedCount ?? this.verifiedCount,
+      lastMismatchAt: lastMismatchAt ?? this.lastMismatchAt,
+      quarantinedUntil: quarantinedUntil ?? this.quarantinedUntil,
+      status: status ?? this.status,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (sourceOrigin.present) {
+      map['sourceOrigin'] = Variable<String>(sourceOrigin.value);
+    }
+    if (scopeBookUrl.present) {
+      map['scopeBookUrl'] = Variable<String>(scopeBookUrl.value);
+    }
+    if (mismatchCount.present) {
+      map['mismatchCount'] = Variable<int>(mismatchCount.value);
+    }
+    if (verifiedCount.present) {
+      map['verifiedCount'] = Variable<int>(verifiedCount.value);
+    }
+    if (lastMismatchAt.present) {
+      map['lastMismatchAt'] = Variable<int>(lastMismatchAt.value);
+    }
+    if (quarantinedUntil.present) {
+      map['quarantinedUntil'] = Variable<int>(quarantinedUntil.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SourceQualityStatsCompanion(')
+          ..write('sourceOrigin: $sourceOrigin, ')
+          ..write('scopeBookUrl: $scopeBookUrl, ')
+          ..write('mismatchCount: $mismatchCount, ')
+          ..write('verifiedCount: $verifiedCount, ')
+          ..write('lastMismatchAt: $lastMismatchAt, ')
+          ..write('quarantinedUntil: $quarantinedUntil, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $BookFingerprintsTable extends BookFingerprints
+    with TableInfo<$BookFingerprintsTable, BookFingerprintRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BookFingerprintsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fingerprintJsonMeta = const VerificationMeta(
+    'fingerprintJson',
+  );
+  @override
+  late final GeneratedColumn<String> fingerprintJson = GeneratedColumn<String>(
+    'fingerprintJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sampleChapterCountMeta =
+      const VerificationMeta('sampleChapterCount');
+  @override
+  late final GeneratedColumn<int> sampleChapterCount = GeneratedColumn<int>(
+    'sampleChapterCount',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _sampleHashMeta = const VerificationMeta(
+    'sampleHash',
+  );
+  @override
+  late final GeneratedColumn<String> sampleHash = GeneratedColumn<String>(
+    'sampleHash',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    origin,
+    bookUrl,
+    fingerprintJson,
+    sampleChapterCount,
+    sampleHash,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'book_fingerprints';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BookFingerprintRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('fingerprintJson')) {
+      context.handle(
+        _fingerprintJsonMeta,
+        fingerprintJson.isAcceptableOrUnknown(
+          data['fingerprintJson']!,
+          _fingerprintJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fingerprintJsonMeta);
+    }
+    if (data.containsKey('sampleChapterCount')) {
+      context.handle(
+        _sampleChapterCountMeta,
+        sampleChapterCount.isAcceptableOrUnknown(
+          data['sampleChapterCount']!,
+          _sampleChapterCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('sampleHash')) {
+      context.handle(
+        _sampleHashMeta,
+        sampleHash.isAcceptableOrUnknown(data['sampleHash']!, _sampleHashMeta),
+      );
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {origin, bookUrl};
+  @override
+  BookFingerprintRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BookFingerprintRow(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      fingerprintJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}fingerprintJson'],
+      )!,
+      sampleChapterCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sampleChapterCount'],
+      )!,
+      sampleHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sampleHash'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+    );
+  }
+
+  @override
+  $BookFingerprintsTable createAlias(String alias) {
+    return $BookFingerprintsTable(attachedDatabase, alias);
+  }
+}
+
+class BookFingerprintRow extends DataClass
+    implements Insertable<BookFingerprintRow> {
+  final String origin;
+  final String bookUrl;
+  final String fingerprintJson;
+  final int sampleChapterCount;
+  final String? sampleHash;
+  final int updatedAt;
+  const BookFingerprintRow({
+    required this.origin,
+    required this.bookUrl,
+    required this.fingerprintJson,
+    required this.sampleChapterCount,
+    this.sampleHash,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['fingerprintJson'] = Variable<String>(fingerprintJson);
+    map['sampleChapterCount'] = Variable<int>(sampleChapterCount);
+    if (!nullToAbsent || sampleHash != null) {
+      map['sampleHash'] = Variable<String>(sampleHash);
+    }
+    map['updatedAt'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  BookFingerprintsCompanion toCompanion(bool nullToAbsent) {
+    return BookFingerprintsCompanion(
+      origin: Value(origin),
+      bookUrl: Value(bookUrl),
+      fingerprintJson: Value(fingerprintJson),
+      sampleChapterCount: Value(sampleChapterCount),
+      sampleHash: sampleHash == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sampleHash),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory BookFingerprintRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BookFingerprintRow(
+      origin: serializer.fromJson<String>(json['origin']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      fingerprintJson: serializer.fromJson<String>(json['fingerprintJson']),
+      sampleChapterCount: serializer.fromJson<int>(json['sampleChapterCount']),
+      sampleHash: serializer.fromJson<String?>(json['sampleHash']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'fingerprintJson': serializer.toJson<String>(fingerprintJson),
+      'sampleChapterCount': serializer.toJson<int>(sampleChapterCount),
+      'sampleHash': serializer.toJson<String?>(sampleHash),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  BookFingerprintRow copyWith({
+    String? origin,
+    String? bookUrl,
+    String? fingerprintJson,
+    int? sampleChapterCount,
+    Value<String?> sampleHash = const Value.absent(),
+    int? updatedAt,
+  }) => BookFingerprintRow(
+    origin: origin ?? this.origin,
+    bookUrl: bookUrl ?? this.bookUrl,
+    fingerprintJson: fingerprintJson ?? this.fingerprintJson,
+    sampleChapterCount: sampleChapterCount ?? this.sampleChapterCount,
+    sampleHash: sampleHash.present ? sampleHash.value : this.sampleHash,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  BookFingerprintRow copyWithCompanion(BookFingerprintsCompanion data) {
+    return BookFingerprintRow(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      fingerprintJson: data.fingerprintJson.present
+          ? data.fingerprintJson.value
+          : this.fingerprintJson,
+      sampleChapterCount: data.sampleChapterCount.present
+          ? data.sampleChapterCount.value
+          : this.sampleChapterCount,
+      sampleHash: data.sampleHash.present
+          ? data.sampleHash.value
+          : this.sampleHash,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BookFingerprintRow(')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('fingerprintJson: $fingerprintJson, ')
+          ..write('sampleChapterCount: $sampleChapterCount, ')
+          ..write('sampleHash: $sampleHash, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    origin,
+    bookUrl,
+    fingerprintJson,
+    sampleChapterCount,
+    sampleHash,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BookFingerprintRow &&
+          other.origin == this.origin &&
+          other.bookUrl == this.bookUrl &&
+          other.fingerprintJson == this.fingerprintJson &&
+          other.sampleChapterCount == this.sampleChapterCount &&
+          other.sampleHash == this.sampleHash &&
+          other.updatedAt == this.updatedAt);
+}
+
+class BookFingerprintsCompanion extends UpdateCompanion<BookFingerprintRow> {
+  final Value<String> origin;
+  final Value<String> bookUrl;
+  final Value<String> fingerprintJson;
+  final Value<int> sampleChapterCount;
+  final Value<String?> sampleHash;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const BookFingerprintsCompanion({
+    this.origin = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.fingerprintJson = const Value.absent(),
+    this.sampleChapterCount = const Value.absent(),
+    this.sampleHash = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  BookFingerprintsCompanion.insert({
+    required String origin,
+    required String bookUrl,
+    required String fingerprintJson,
+    this.sampleChapterCount = const Value.absent(),
+    this.sampleHash = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : origin = Value(origin),
+       bookUrl = Value(bookUrl),
+       fingerprintJson = Value(fingerprintJson),
+       updatedAt = Value(updatedAt);
+  static Insertable<BookFingerprintRow> custom({
+    Expression<String>? origin,
+    Expression<String>? bookUrl,
+    Expression<String>? fingerprintJson,
+    Expression<int>? sampleChapterCount,
+    Expression<String>? sampleHash,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (fingerprintJson != null) 'fingerprintJson': fingerprintJson,
+      if (sampleChapterCount != null) 'sampleChapterCount': sampleChapterCount,
+      if (sampleHash != null) 'sampleHash': sampleHash,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  BookFingerprintsCompanion copyWith({
+    Value<String>? origin,
+    Value<String>? bookUrl,
+    Value<String>? fingerprintJson,
+    Value<int>? sampleChapterCount,
+    Value<String?>? sampleHash,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return BookFingerprintsCompanion(
+      origin: origin ?? this.origin,
+      bookUrl: bookUrl ?? this.bookUrl,
+      fingerprintJson: fingerprintJson ?? this.fingerprintJson,
+      sampleChapterCount: sampleChapterCount ?? this.sampleChapterCount,
+      sampleHash: sampleHash ?? this.sampleHash,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (fingerprintJson.present) {
+      map['fingerprintJson'] = Variable<String>(fingerprintJson.value);
+    }
+    if (sampleChapterCount.present) {
+      map['sampleChapterCount'] = Variable<int>(sampleChapterCount.value);
+    }
+    if (sampleHash.present) {
+      map['sampleHash'] = Variable<String>(sampleHash.value);
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BookFingerprintsCompanion(')
+          ..write('origin: $origin, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('fingerprintJson: $fingerprintJson, ')
+          ..write('sampleChapterCount: $sampleChapterCount, ')
+          ..write('sampleHash: $sampleHash, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -11292,6 +15451,19 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       $RecommendationRunsTable(this);
   late final $RecommendationItemsTable recommendationItems =
       $RecommendationItemsTable(this);
+  late final $ChapterQualityEntriesTable chapterQualityEntries =
+      $ChapterQualityEntriesTable(this);
+  late final $ChapterContentVersionsTable chapterContentVersions =
+      $ChapterContentVersionsTable(this);
+  late final $ChapterRawSnapshotsTable chapterRawSnapshots =
+      $ChapterRawSnapshotsTable(this);
+  late final $ChapterVerificationCachesTable chapterVerificationCaches =
+      $ChapterVerificationCachesTable(this);
+  late final $SourceQualityStatsTable sourceQualityStats =
+      $SourceQualityStatsTable(this);
+  late final $BookFingerprintsTable bookFingerprints = $BookFingerprintsTable(
+    this,
+  );
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ChapterDao chapterDao = ChapterDao(this as AppDatabase);
   late final BookSourceDao bookSourceDao = BookSourceDao(this as AppDatabase);
@@ -11316,6 +15488,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final HighlightDao highlightDao = HighlightDao(this as AppDatabase);
   late final AiFindDao aiFindDao = AiFindDao(this as AppDatabase);
   late final RecommendationDao recommendationDao = RecommendationDao(
+    this as AppDatabase,
+  );
+  late final ContentQualityDao contentQualityDao = ContentQualityDao(
     this as AppDatabase,
   );
   @override
@@ -11344,6 +15519,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     recommendationFeedback,
     recommendationRuns,
     recommendationItems,
+    chapterQualityEntries,
+    chapterContentVersions,
+    chapterRawSnapshots,
+    chapterVerificationCaches,
+    sourceQualityStats,
+    bookFingerprints,
   ];
 }
 
@@ -18425,6 +22606,2130 @@ typedef $$RecommendationItemsTableProcessedTableManager =
       RecommendationItemRow,
       PrefetchHooks Function()
     >;
+typedef $$ChapterQualityEntriesTableCreateCompanionBuilder =
+    ChapterQualityEntriesCompanion Function({
+      required String origin,
+      required String bookUrl,
+      required int chapterIndex,
+      required String chapterUrl,
+      required String contentHash,
+      required String kind,
+      required String confidence,
+      Value<String> flagsJson,
+      Value<String> reasonsJson,
+      Value<String> metricsJson,
+      Value<String> simhash,
+      Value<bool> repaired,
+      Value<String?> displayedSourceOrigin,
+      Value<String?> displayedSourceName,
+      Value<String?> displayedChapterUrl,
+      Value<int?> displayedChapterIndex,
+      Value<String?> originalContentHash,
+      Value<String?> originalSourceOrigin,
+      Value<String?> originalSourceName,
+      required int detectedAt,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ChapterQualityEntriesTableUpdateCompanionBuilder =
+    ChapterQualityEntriesCompanion Function({
+      Value<String> origin,
+      Value<String> bookUrl,
+      Value<int> chapterIndex,
+      Value<String> chapterUrl,
+      Value<String> contentHash,
+      Value<String> kind,
+      Value<String> confidence,
+      Value<String> flagsJson,
+      Value<String> reasonsJson,
+      Value<String> metricsJson,
+      Value<String> simhash,
+      Value<bool> repaired,
+      Value<String?> displayedSourceOrigin,
+      Value<String?> displayedSourceName,
+      Value<String?> displayedChapterUrl,
+      Value<int?> displayedChapterIndex,
+      Value<String?> originalContentHash,
+      Value<String?> originalSourceOrigin,
+      Value<String?> originalSourceName,
+      Value<int> detectedAt,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ChapterQualityEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $ChapterQualityEntriesTable> {
+  $$ChapterQualityEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get flagsJson => $composableBuilder(
+    column: $table.flagsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reasonsJson => $composableBuilder(
+    column: $table.reasonsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metricsJson => $composableBuilder(
+    column: $table.metricsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get simhash => $composableBuilder(
+    column: $table.simhash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get repaired => $composableBuilder(
+    column: $table.repaired,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayedSourceOrigin => $composableBuilder(
+    column: $table.displayedSourceOrigin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayedSourceName => $composableBuilder(
+    column: $table.displayedSourceName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get displayedChapterUrl => $composableBuilder(
+    column: $table.displayedChapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get displayedChapterIndex => $composableBuilder(
+    column: $table.displayedChapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originalContentHash => $composableBuilder(
+    column: $table.originalContentHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originalSourceOrigin => $composableBuilder(
+    column: $table.originalSourceOrigin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originalSourceName => $composableBuilder(
+    column: $table.originalSourceName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get detectedAt => $composableBuilder(
+    column: $table.detectedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChapterQualityEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChapterQualityEntriesTable> {
+  $$ChapterQualityEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get flagsJson => $composableBuilder(
+    column: $table.flagsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reasonsJson => $composableBuilder(
+    column: $table.reasonsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metricsJson => $composableBuilder(
+    column: $table.metricsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get simhash => $composableBuilder(
+    column: $table.simhash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get repaired => $composableBuilder(
+    column: $table.repaired,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayedSourceOrigin => $composableBuilder(
+    column: $table.displayedSourceOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayedSourceName => $composableBuilder(
+    column: $table.displayedSourceName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get displayedChapterUrl => $composableBuilder(
+    column: $table.displayedChapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get displayedChapterIndex => $composableBuilder(
+    column: $table.displayedChapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originalContentHash => $composableBuilder(
+    column: $table.originalContentHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originalSourceOrigin => $composableBuilder(
+    column: $table.originalSourceOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originalSourceName => $composableBuilder(
+    column: $table.originalSourceName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get detectedAt => $composableBuilder(
+    column: $table.detectedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChapterQualityEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChapterQualityEntriesTable> {
+  $$ChapterQualityEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get flagsJson =>
+      $composableBuilder(column: $table.flagsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get reasonsJson => $composableBuilder(
+    column: $table.reasonsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get metricsJson => $composableBuilder(
+    column: $table.metricsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get simhash =>
+      $composableBuilder(column: $table.simhash, builder: (column) => column);
+
+  GeneratedColumn<bool> get repaired =>
+      $composableBuilder(column: $table.repaired, builder: (column) => column);
+
+  GeneratedColumn<String> get displayedSourceOrigin => $composableBuilder(
+    column: $table.displayedSourceOrigin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get displayedSourceName => $composableBuilder(
+    column: $table.displayedSourceName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get displayedChapterUrl => $composableBuilder(
+    column: $table.displayedChapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get displayedChapterIndex => $composableBuilder(
+    column: $table.displayedChapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originalContentHash => $composableBuilder(
+    column: $table.originalContentHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originalSourceOrigin => $composableBuilder(
+    column: $table.originalSourceOrigin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originalSourceName => $composableBuilder(
+    column: $table.originalSourceName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get detectedAt => $composableBuilder(
+    column: $table.detectedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ChapterQualityEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChapterQualityEntriesTable,
+          ChapterQualityRow,
+          $$ChapterQualityEntriesTableFilterComposer,
+          $$ChapterQualityEntriesTableOrderingComposer,
+          $$ChapterQualityEntriesTableAnnotationComposer,
+          $$ChapterQualityEntriesTableCreateCompanionBuilder,
+          $$ChapterQualityEntriesTableUpdateCompanionBuilder,
+          (
+            ChapterQualityRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ChapterQualityEntriesTable,
+              ChapterQualityRow
+            >,
+          ),
+          ChapterQualityRow,
+          PrefetchHooks Function()
+        > {
+  $$ChapterQualityEntriesTableTableManager(
+    _$AppDatabase db,
+    $ChapterQualityEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChapterQualityEntriesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ChapterQualityEntriesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ChapterQualityEntriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> origin = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<String> chapterUrl = const Value.absent(),
+                Value<String> contentHash = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> confidence = const Value.absent(),
+                Value<String> flagsJson = const Value.absent(),
+                Value<String> reasonsJson = const Value.absent(),
+                Value<String> metricsJson = const Value.absent(),
+                Value<String> simhash = const Value.absent(),
+                Value<bool> repaired = const Value.absent(),
+                Value<String?> displayedSourceOrigin = const Value.absent(),
+                Value<String?> displayedSourceName = const Value.absent(),
+                Value<String?> displayedChapterUrl = const Value.absent(),
+                Value<int?> displayedChapterIndex = const Value.absent(),
+                Value<String?> originalContentHash = const Value.absent(),
+                Value<String?> originalSourceOrigin = const Value.absent(),
+                Value<String?> originalSourceName = const Value.absent(),
+                Value<int> detectedAt = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterQualityEntriesCompanion(
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                contentHash: contentHash,
+                kind: kind,
+                confidence: confidence,
+                flagsJson: flagsJson,
+                reasonsJson: reasonsJson,
+                metricsJson: metricsJson,
+                simhash: simhash,
+                repaired: repaired,
+                displayedSourceOrigin: displayedSourceOrigin,
+                displayedSourceName: displayedSourceName,
+                displayedChapterUrl: displayedChapterUrl,
+                displayedChapterIndex: displayedChapterIndex,
+                originalContentHash: originalContentHash,
+                originalSourceOrigin: originalSourceOrigin,
+                originalSourceName: originalSourceName,
+                detectedAt: detectedAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String origin,
+                required String bookUrl,
+                required int chapterIndex,
+                required String chapterUrl,
+                required String contentHash,
+                required String kind,
+                required String confidence,
+                Value<String> flagsJson = const Value.absent(),
+                Value<String> reasonsJson = const Value.absent(),
+                Value<String> metricsJson = const Value.absent(),
+                Value<String> simhash = const Value.absent(),
+                Value<bool> repaired = const Value.absent(),
+                Value<String?> displayedSourceOrigin = const Value.absent(),
+                Value<String?> displayedSourceName = const Value.absent(),
+                Value<String?> displayedChapterUrl = const Value.absent(),
+                Value<int?> displayedChapterIndex = const Value.absent(),
+                Value<String?> originalContentHash = const Value.absent(),
+                Value<String?> originalSourceOrigin = const Value.absent(),
+                Value<String?> originalSourceName = const Value.absent(),
+                required int detectedAt,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterQualityEntriesCompanion.insert(
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                contentHash: contentHash,
+                kind: kind,
+                confidence: confidence,
+                flagsJson: flagsJson,
+                reasonsJson: reasonsJson,
+                metricsJson: metricsJson,
+                simhash: simhash,
+                repaired: repaired,
+                displayedSourceOrigin: displayedSourceOrigin,
+                displayedSourceName: displayedSourceName,
+                displayedChapterUrl: displayedChapterUrl,
+                displayedChapterIndex: displayedChapterIndex,
+                originalContentHash: originalContentHash,
+                originalSourceOrigin: originalSourceOrigin,
+                originalSourceName: originalSourceName,
+                detectedAt: detectedAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChapterQualityEntriesTable, ChapterQualityRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChapterQualityEntriesTable,
+                    ChapterQualityRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChapterQualityEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChapterQualityEntriesTable,
+      ChapterQualityRow,
+      $$ChapterQualityEntriesTableFilterComposer,
+      $$ChapterQualityEntriesTableOrderingComposer,
+      $$ChapterQualityEntriesTableAnnotationComposer,
+      $$ChapterQualityEntriesTableCreateCompanionBuilder,
+      $$ChapterQualityEntriesTableUpdateCompanionBuilder,
+      (
+        ChapterQualityRow,
+        BaseReferences<
+          _$AppDatabase,
+          $ChapterQualityEntriesTable,
+          ChapterQualityRow
+        >,
+      ),
+      ChapterQualityRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ChapterContentVersionsTableCreateCompanionBuilder =
+    ChapterContentVersionsCompanion Function({
+      required String id,
+      required String origin,
+      required String bookUrl,
+      required int chapterIndex,
+      required String chapterUrl,
+      required String role,
+      required String content,
+      required String contentHash,
+      Value<String?> sourceOrigin,
+      Value<String?> sourceName,
+      Value<String?> sourceChapterUrl,
+      Value<String> metadataJson,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ChapterContentVersionsTableUpdateCompanionBuilder =
+    ChapterContentVersionsCompanion Function({
+      Value<String> id,
+      Value<String> origin,
+      Value<String> bookUrl,
+      Value<int> chapterIndex,
+      Value<String> chapterUrl,
+      Value<String> role,
+      Value<String> content,
+      Value<String> contentHash,
+      Value<String?> sourceOrigin,
+      Value<String?> sourceName,
+      Value<String?> sourceChapterUrl,
+      Value<String> metadataJson,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ChapterContentVersionsTableFilterComposer
+    extends Composer<_$AppDatabase, $ChapterContentVersionsTable> {
+  $$ChapterContentVersionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceChapterUrl => $composableBuilder(
+    column: $table.sourceChapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChapterContentVersionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChapterContentVersionsTable> {
+  $$ChapterContentVersionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get role => $composableBuilder(
+    column: $table.role,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceChapterUrl => $composableBuilder(
+    column: $table.sourceChapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChapterContentVersionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChapterContentVersionsTable> {
+  $$ChapterContentVersionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get role =>
+      $composableBuilder(column: $table.role, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceName => $composableBuilder(
+    column: $table.sourceName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceChapterUrl => $composableBuilder(
+    column: $table.sourceChapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ChapterContentVersionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChapterContentVersionsTable,
+          ChapterContentVersionRow,
+          $$ChapterContentVersionsTableFilterComposer,
+          $$ChapterContentVersionsTableOrderingComposer,
+          $$ChapterContentVersionsTableAnnotationComposer,
+          $$ChapterContentVersionsTableCreateCompanionBuilder,
+          $$ChapterContentVersionsTableUpdateCompanionBuilder,
+          (
+            ChapterContentVersionRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ChapterContentVersionsTable,
+              ChapterContentVersionRow
+            >,
+          ),
+          ChapterContentVersionRow,
+          PrefetchHooks Function()
+        > {
+  $$ChapterContentVersionsTableTableManager(
+    _$AppDatabase db,
+    $ChapterContentVersionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChapterContentVersionsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ChapterContentVersionsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ChapterContentVersionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<String> chapterUrl = const Value.absent(),
+                Value<String> role = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<String> contentHash = const Value.absent(),
+                Value<String?> sourceOrigin = const Value.absent(),
+                Value<String?> sourceName = const Value.absent(),
+                Value<String?> sourceChapterUrl = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterContentVersionsCompanion(
+                id: id,
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                role: role,
+                content: content,
+                contentHash: contentHash,
+                sourceOrigin: sourceOrigin,
+                sourceName: sourceName,
+                sourceChapterUrl: sourceChapterUrl,
+                metadataJson: metadataJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String origin,
+                required String bookUrl,
+                required int chapterIndex,
+                required String chapterUrl,
+                required String role,
+                required String content,
+                required String contentHash,
+                Value<String?> sourceOrigin = const Value.absent(),
+                Value<String?> sourceName = const Value.absent(),
+                Value<String?> sourceChapterUrl = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterContentVersionsCompanion.insert(
+                id: id,
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                role: role,
+                content: content,
+                contentHash: contentHash,
+                sourceOrigin: sourceOrigin,
+                sourceName: sourceName,
+                sourceChapterUrl: sourceChapterUrl,
+                metadataJson: metadataJson,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ChapterContentVersionsTable,
+                    ChapterContentVersionRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChapterContentVersionsTable,
+                    ChapterContentVersionRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChapterContentVersionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChapterContentVersionsTable,
+      ChapterContentVersionRow,
+      $$ChapterContentVersionsTableFilterComposer,
+      $$ChapterContentVersionsTableOrderingComposer,
+      $$ChapterContentVersionsTableAnnotationComposer,
+      $$ChapterContentVersionsTableCreateCompanionBuilder,
+      $$ChapterContentVersionsTableUpdateCompanionBuilder,
+      (
+        ChapterContentVersionRow,
+        BaseReferences<
+          _$AppDatabase,
+          $ChapterContentVersionsTable,
+          ChapterContentVersionRow
+        >,
+      ),
+      ChapterContentVersionRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ChapterRawSnapshotsTableCreateCompanionBuilder =
+    ChapterRawSnapshotsCompanion Function({
+      required String id,
+      required String origin,
+      required String bookUrl,
+      required int chapterIndex,
+      required String chapterUrl,
+      Value<String?> sourceOrigin,
+      required String pageUrl,
+      required String body,
+      Value<String> contentType,
+      Value<String> metadataJson,
+      required int capturedAt,
+      required int expiresAt,
+      Value<int> rowid,
+    });
+typedef $$ChapterRawSnapshotsTableUpdateCompanionBuilder =
+    ChapterRawSnapshotsCompanion Function({
+      Value<String> id,
+      Value<String> origin,
+      Value<String> bookUrl,
+      Value<int> chapterIndex,
+      Value<String> chapterUrl,
+      Value<String?> sourceOrigin,
+      Value<String> pageUrl,
+      Value<String> body,
+      Value<String> contentType,
+      Value<String> metadataJson,
+      Value<int> capturedAt,
+      Value<int> expiresAt,
+      Value<int> rowid,
+    });
+
+class $$ChapterRawSnapshotsTableFilterComposer
+    extends Composer<_$AppDatabase, $ChapterRawSnapshotsTable> {
+  $$ChapterRawSnapshotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pageUrl => $composableBuilder(
+    column: $table.pageUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get capturedAt => $composableBuilder(
+    column: $table.capturedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChapterRawSnapshotsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChapterRawSnapshotsTable> {
+  $$ChapterRawSnapshotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get pageUrl => $composableBuilder(
+    column: $table.pageUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get body => $composableBuilder(
+    column: $table.body,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get capturedAt => $composableBuilder(
+    column: $table.capturedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChapterRawSnapshotsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChapterRawSnapshotsTable> {
+  $$ChapterRawSnapshotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get chapterUrl => $composableBuilder(
+    column: $table.chapterUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get pageUrl =>
+      $composableBuilder(column: $table.pageUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get body =>
+      $composableBuilder(column: $table.body, builder: (column) => column);
+
+  GeneratedColumn<String> get contentType => $composableBuilder(
+    column: $table.contentType,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get capturedAt => $composableBuilder(
+    column: $table.capturedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+}
+
+class $$ChapterRawSnapshotsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChapterRawSnapshotsTable,
+          ChapterRawSnapshotRow,
+          $$ChapterRawSnapshotsTableFilterComposer,
+          $$ChapterRawSnapshotsTableOrderingComposer,
+          $$ChapterRawSnapshotsTableAnnotationComposer,
+          $$ChapterRawSnapshotsTableCreateCompanionBuilder,
+          $$ChapterRawSnapshotsTableUpdateCompanionBuilder,
+          (
+            ChapterRawSnapshotRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ChapterRawSnapshotsTable,
+              ChapterRawSnapshotRow
+            >,
+          ),
+          ChapterRawSnapshotRow,
+          PrefetchHooks Function()
+        > {
+  $$ChapterRawSnapshotsTableTableManager(
+    _$AppDatabase db,
+    $ChapterRawSnapshotsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChapterRawSnapshotsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChapterRawSnapshotsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ChapterRawSnapshotsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<String> chapterUrl = const Value.absent(),
+                Value<String?> sourceOrigin = const Value.absent(),
+                Value<String> pageUrl = const Value.absent(),
+                Value<String> body = const Value.absent(),
+                Value<String> contentType = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                Value<int> capturedAt = const Value.absent(),
+                Value<int> expiresAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterRawSnapshotsCompanion(
+                id: id,
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                sourceOrigin: sourceOrigin,
+                pageUrl: pageUrl,
+                body: body,
+                contentType: contentType,
+                metadataJson: metadataJson,
+                capturedAt: capturedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String origin,
+                required String bookUrl,
+                required int chapterIndex,
+                required String chapterUrl,
+                Value<String?> sourceOrigin = const Value.absent(),
+                required String pageUrl,
+                required String body,
+                Value<String> contentType = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                required int capturedAt,
+                required int expiresAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterRawSnapshotsCompanion.insert(
+                id: id,
+                origin: origin,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                chapterUrl: chapterUrl,
+                sourceOrigin: sourceOrigin,
+                pageUrl: pageUrl,
+                body: body,
+                contentType: contentType,
+                metadataJson: metadataJson,
+                capturedAt: capturedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChapterRawSnapshotsTable, ChapterRawSnapshotRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChapterRawSnapshotsTable,
+                    ChapterRawSnapshotRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChapterRawSnapshotsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChapterRawSnapshotsTable,
+      ChapterRawSnapshotRow,
+      $$ChapterRawSnapshotsTableFilterComposer,
+      $$ChapterRawSnapshotsTableOrderingComposer,
+      $$ChapterRawSnapshotsTableAnnotationComposer,
+      $$ChapterRawSnapshotsTableCreateCompanionBuilder,
+      $$ChapterRawSnapshotsTableUpdateCompanionBuilder,
+      (
+        ChapterRawSnapshotRow,
+        BaseReferences<
+          _$AppDatabase,
+          $ChapterRawSnapshotsTable,
+          ChapterRawSnapshotRow
+        >,
+      ),
+      ChapterRawSnapshotRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ChapterVerificationCachesTableCreateCompanionBuilder =
+    ChapterVerificationCachesCompanion Function({
+      required String cacheKey,
+      required String bookUrl,
+      required int chapterIndex,
+      required String resultJson,
+      required int checkedAt,
+      required int expiresAt,
+      Value<int> rowid,
+    });
+typedef $$ChapterVerificationCachesTableUpdateCompanionBuilder =
+    ChapterVerificationCachesCompanion Function({
+      Value<String> cacheKey,
+      Value<String> bookUrl,
+      Value<int> chapterIndex,
+      Value<String> resultJson,
+      Value<int> checkedAt,
+      Value<int> expiresAt,
+      Value<int> rowid,
+    });
+
+class $$ChapterVerificationCachesTableFilterComposer
+    extends Composer<_$AppDatabase, $ChapterVerificationCachesTable> {
+  $$ChapterVerificationCachesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get checkedAt => $composableBuilder(
+    column: $table.checkedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChapterVerificationCachesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChapterVerificationCachesTable> {
+  $$ChapterVerificationCachesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get checkedAt => $composableBuilder(
+    column: $table.checkedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChapterVerificationCachesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChapterVerificationCachesTable> {
+  $$ChapterVerificationCachesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get cacheKey =>
+      $composableBuilder(column: $table.cacheKey, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<int> get chapterIndex => $composableBuilder(
+    column: $table.chapterIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get checkedAt =>
+      $composableBuilder(column: $table.checkedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+}
+
+class $$ChapterVerificationCachesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChapterVerificationCachesTable,
+          ChapterVerificationCacheRow,
+          $$ChapterVerificationCachesTableFilterComposer,
+          $$ChapterVerificationCachesTableOrderingComposer,
+          $$ChapterVerificationCachesTableAnnotationComposer,
+          $$ChapterVerificationCachesTableCreateCompanionBuilder,
+          $$ChapterVerificationCachesTableUpdateCompanionBuilder,
+          (
+            ChapterVerificationCacheRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ChapterVerificationCachesTable,
+              ChapterVerificationCacheRow
+            >,
+          ),
+          ChapterVerificationCacheRow,
+          PrefetchHooks Function()
+        > {
+  $$ChapterVerificationCachesTableTableManager(
+    _$AppDatabase db,
+    $ChapterVerificationCachesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChapterVerificationCachesTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ChapterVerificationCachesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ChapterVerificationCachesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> cacheKey = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<int> chapterIndex = const Value.absent(),
+                Value<String> resultJson = const Value.absent(),
+                Value<int> checkedAt = const Value.absent(),
+                Value<int> expiresAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterVerificationCachesCompanion(
+                cacheKey: cacheKey,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                resultJson: resultJson,
+                checkedAt: checkedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String cacheKey,
+                required String bookUrl,
+                required int chapterIndex,
+                required String resultJson,
+                required int checkedAt,
+                required int expiresAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ChapterVerificationCachesCompanion.insert(
+                cacheKey: cacheKey,
+                bookUrl: bookUrl,
+                chapterIndex: chapterIndex,
+                resultJson: resultJson,
+                checkedAt: checkedAt,
+                expiresAt: expiresAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $ChapterVerificationCachesTable,
+                    ChapterVerificationCacheRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ChapterVerificationCachesTable,
+                    ChapterVerificationCacheRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChapterVerificationCachesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChapterVerificationCachesTable,
+      ChapterVerificationCacheRow,
+      $$ChapterVerificationCachesTableFilterComposer,
+      $$ChapterVerificationCachesTableOrderingComposer,
+      $$ChapterVerificationCachesTableAnnotationComposer,
+      $$ChapterVerificationCachesTableCreateCompanionBuilder,
+      $$ChapterVerificationCachesTableUpdateCompanionBuilder,
+      (
+        ChapterVerificationCacheRow,
+        BaseReferences<
+          _$AppDatabase,
+          $ChapterVerificationCachesTable,
+          ChapterVerificationCacheRow
+        >,
+      ),
+      ChapterVerificationCacheRow,
+      PrefetchHooks Function()
+    >;
+typedef $$SourceQualityStatsTableCreateCompanionBuilder =
+    SourceQualityStatsCompanion Function({
+      required String sourceOrigin,
+      Value<String> scopeBookUrl,
+      Value<int> mismatchCount,
+      Value<int> verifiedCount,
+      Value<int?> lastMismatchAt,
+      Value<int?> quarantinedUntil,
+      Value<String> status,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$SourceQualityStatsTableUpdateCompanionBuilder =
+    SourceQualityStatsCompanion Function({
+      Value<String> sourceOrigin,
+      Value<String> scopeBookUrl,
+      Value<int> mismatchCount,
+      Value<int> verifiedCount,
+      Value<int?> lastMismatchAt,
+      Value<int?> quarantinedUntil,
+      Value<String> status,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$SourceQualityStatsTableFilterComposer
+    extends Composer<_$AppDatabase, $SourceQualityStatsTable> {
+  $$SourceQualityStatsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scopeBookUrl => $composableBuilder(
+    column: $table.scopeBookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get mismatchCount => $composableBuilder(
+    column: $table.mismatchCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get verifiedCount => $composableBuilder(
+    column: $table.verifiedCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastMismatchAt => $composableBuilder(
+    column: $table.lastMismatchAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get quarantinedUntil => $composableBuilder(
+    column: $table.quarantinedUntil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SourceQualityStatsTableOrderingComposer
+    extends Composer<_$AppDatabase, $SourceQualityStatsTable> {
+  $$SourceQualityStatsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scopeBookUrl => $composableBuilder(
+    column: $table.scopeBookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get mismatchCount => $composableBuilder(
+    column: $table.mismatchCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get verifiedCount => $composableBuilder(
+    column: $table.verifiedCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastMismatchAt => $composableBuilder(
+    column: $table.lastMismatchAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get quarantinedUntil => $composableBuilder(
+    column: $table.quarantinedUntil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SourceQualityStatsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $SourceQualityStatsTable> {
+  $$SourceQualityStatsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get sourceOrigin => $composableBuilder(
+    column: $table.sourceOrigin,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get scopeBookUrl => $composableBuilder(
+    column: $table.scopeBookUrl,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get mismatchCount => $composableBuilder(
+    column: $table.mismatchCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get verifiedCount => $composableBuilder(
+    column: $table.verifiedCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastMismatchAt => $composableBuilder(
+    column: $table.lastMismatchAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get quarantinedUntil => $composableBuilder(
+    column: $table.quarantinedUntil,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$SourceQualityStatsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $SourceQualityStatsTable,
+          SourceQualityStatRow,
+          $$SourceQualityStatsTableFilterComposer,
+          $$SourceQualityStatsTableOrderingComposer,
+          $$SourceQualityStatsTableAnnotationComposer,
+          $$SourceQualityStatsTableCreateCompanionBuilder,
+          $$SourceQualityStatsTableUpdateCompanionBuilder,
+          (
+            SourceQualityStatRow,
+            BaseReferences<
+              _$AppDatabase,
+              $SourceQualityStatsTable,
+              SourceQualityStatRow
+            >,
+          ),
+          SourceQualityStatRow,
+          PrefetchHooks Function()
+        > {
+  $$SourceQualityStatsTableTableManager(
+    _$AppDatabase db,
+    $SourceQualityStatsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SourceQualityStatsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SourceQualityStatsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SourceQualityStatsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> sourceOrigin = const Value.absent(),
+                Value<String> scopeBookUrl = const Value.absent(),
+                Value<int> mismatchCount = const Value.absent(),
+                Value<int> verifiedCount = const Value.absent(),
+                Value<int?> lastMismatchAt = const Value.absent(),
+                Value<int?> quarantinedUntil = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SourceQualityStatsCompanion(
+                sourceOrigin: sourceOrigin,
+                scopeBookUrl: scopeBookUrl,
+                mismatchCount: mismatchCount,
+                verifiedCount: verifiedCount,
+                lastMismatchAt: lastMismatchAt,
+                quarantinedUntil: quarantinedUntil,
+                status: status,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String sourceOrigin,
+                Value<String> scopeBookUrl = const Value.absent(),
+                Value<int> mismatchCount = const Value.absent(),
+                Value<int> verifiedCount = const Value.absent(),
+                Value<int?> lastMismatchAt = const Value.absent(),
+                Value<int?> quarantinedUntil = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => SourceQualityStatsCompanion.insert(
+                sourceOrigin: sourceOrigin,
+                scopeBookUrl: scopeBookUrl,
+                mismatchCount: mismatchCount,
+                verifiedCount: verifiedCount,
+                lastMismatchAt: lastMismatchAt,
+                quarantinedUntil: quarantinedUntil,
+                status: status,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SourceQualityStatsTable, SourceQualityStatRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $SourceQualityStatsTable,
+                    SourceQualityStatRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SourceQualityStatsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $SourceQualityStatsTable,
+      SourceQualityStatRow,
+      $$SourceQualityStatsTableFilterComposer,
+      $$SourceQualityStatsTableOrderingComposer,
+      $$SourceQualityStatsTableAnnotationComposer,
+      $$SourceQualityStatsTableCreateCompanionBuilder,
+      $$SourceQualityStatsTableUpdateCompanionBuilder,
+      (
+        SourceQualityStatRow,
+        BaseReferences<
+          _$AppDatabase,
+          $SourceQualityStatsTable,
+          SourceQualityStatRow
+        >,
+      ),
+      SourceQualityStatRow,
+      PrefetchHooks Function()
+    >;
+typedef $$BookFingerprintsTableCreateCompanionBuilder =
+    BookFingerprintsCompanion Function({
+      required String origin,
+      required String bookUrl,
+      required String fingerprintJson,
+      Value<int> sampleChapterCount,
+      Value<String?> sampleHash,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$BookFingerprintsTableUpdateCompanionBuilder =
+    BookFingerprintsCompanion Function({
+      Value<String> origin,
+      Value<String> bookUrl,
+      Value<String> fingerprintJson,
+      Value<int> sampleChapterCount,
+      Value<String?> sampleHash,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$BookFingerprintsTableFilterComposer
+    extends Composer<_$AppDatabase, $BookFingerprintsTable> {
+  $$BookFingerprintsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fingerprintJson => $composableBuilder(
+    column: $table.fingerprintJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sampleChapterCount => $composableBuilder(
+    column: $table.sampleChapterCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sampleHash => $composableBuilder(
+    column: $table.sampleHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BookFingerprintsTableOrderingComposer
+    extends Composer<_$AppDatabase, $BookFingerprintsTable> {
+  $$BookFingerprintsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fingerprintJson => $composableBuilder(
+    column: $table.fingerprintJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sampleChapterCount => $composableBuilder(
+    column: $table.sampleChapterCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sampleHash => $composableBuilder(
+    column: $table.sampleHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BookFingerprintsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $BookFingerprintsTable> {
+  $$BookFingerprintsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get fingerprintJson => $composableBuilder(
+    column: $table.fingerprintJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get sampleChapterCount => $composableBuilder(
+    column: $table.sampleChapterCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sampleHash => $composableBuilder(
+    column: $table.sampleHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$BookFingerprintsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $BookFingerprintsTable,
+          BookFingerprintRow,
+          $$BookFingerprintsTableFilterComposer,
+          $$BookFingerprintsTableOrderingComposer,
+          $$BookFingerprintsTableAnnotationComposer,
+          $$BookFingerprintsTableCreateCompanionBuilder,
+          $$BookFingerprintsTableUpdateCompanionBuilder,
+          (
+            BookFingerprintRow,
+            BaseReferences<
+              _$AppDatabase,
+              $BookFingerprintsTable,
+              BookFingerprintRow
+            >,
+          ),
+          BookFingerprintRow,
+          PrefetchHooks Function()
+        > {
+  $$BookFingerprintsTableTableManager(
+    _$AppDatabase db,
+    $BookFingerprintsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BookFingerprintsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BookFingerprintsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BookFingerprintsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> origin = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<String> fingerprintJson = const Value.absent(),
+                Value<int> sampleChapterCount = const Value.absent(),
+                Value<String?> sampleHash = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => BookFingerprintsCompanion(
+                origin: origin,
+                bookUrl: bookUrl,
+                fingerprintJson: fingerprintJson,
+                sampleChapterCount: sampleChapterCount,
+                sampleHash: sampleHash,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String origin,
+                required String bookUrl,
+                required String fingerprintJson,
+                Value<int> sampleChapterCount = const Value.absent(),
+                Value<String?> sampleHash = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => BookFingerprintsCompanion.insert(
+                origin: origin,
+                bookUrl: bookUrl,
+                fingerprintJson: fingerprintJson,
+                sampleChapterCount: sampleChapterCount,
+                sampleHash: sampleHash,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BookFingerprintsTable, BookFingerprintRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $BookFingerprintsTable,
+                    BookFingerprintRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BookFingerprintsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $BookFingerprintsTable,
+      BookFingerprintRow,
+      $$BookFingerprintsTableFilterComposer,
+      $$BookFingerprintsTableOrderingComposer,
+      $$BookFingerprintsTableAnnotationComposer,
+      $$BookFingerprintsTableCreateCompanionBuilder,
+      $$BookFingerprintsTableUpdateCompanionBuilder,
+      (
+        BookFingerprintRow,
+        BaseReferences<
+          _$AppDatabase,
+          $BookFingerprintsTable,
+          BookFingerprintRow
+        >,
+      ),
+      BookFingerprintRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -18474,4 +24779,22 @@ class $AppDatabaseManager {
       $$RecommendationRunsTableTableManager(_db, _db.recommendationRuns);
   $$RecommendationItemsTableTableManager get recommendationItems =>
       $$RecommendationItemsTableTableManager(_db, _db.recommendationItems);
+  $$ChapterQualityEntriesTableTableManager get chapterQualityEntries =>
+      $$ChapterQualityEntriesTableTableManager(_db, _db.chapterQualityEntries);
+  $$ChapterContentVersionsTableTableManager get chapterContentVersions =>
+      $$ChapterContentVersionsTableTableManager(
+        _db,
+        _db.chapterContentVersions,
+      );
+  $$ChapterRawSnapshotsTableTableManager get chapterRawSnapshots =>
+      $$ChapterRawSnapshotsTableTableManager(_db, _db.chapterRawSnapshots);
+  $$ChapterVerificationCachesTableTableManager get chapterVerificationCaches =>
+      $$ChapterVerificationCachesTableTableManager(
+        _db,
+        _db.chapterVerificationCaches,
+      );
+  $$SourceQualityStatsTableTableManager get sourceQualityStats =>
+      $$SourceQualityStatsTableTableManager(_db, _db.sourceQualityStats);
+  $$BookFingerprintsTableTableManager get bookFingerprints =>
+      $$BookFingerprintsTableTableManager(_db, _db.bookFingerprints);
 }

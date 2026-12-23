@@ -185,6 +185,20 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 含依 [bookUrl] 限定這本書的規則（AI 規則修復產生的規則）。
+  Future<List<ReplaceRule>> getEnabledForBookUrl(
+    String name,
+    String origin,
+    String bookUrl,
+  ) {
+    return _getEnabledScoped(
+      name: name,
+      origin: origin,
+      bookUrl: bookUrl,
+      scopePredicateSql: '(scopeContent = 1 OR scopeTitle = 1)',
+    );
+  }
+
   Future<List<ReplaceRule>> getEnabledContentForBook(
     String name,
     String origin,
@@ -192,6 +206,19 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     return _getEnabledScoped(
       name: name,
       origin: origin,
+      scopePredicateSql: 'scopeContent = 1',
+    );
+  }
+
+  Future<List<ReplaceRule>> getEnabledContentForBookUrl(
+    String name,
+    String origin,
+    String bookUrl,
+  ) {
+    return _getEnabledScoped(
+      name: name,
+      origin: origin,
+      bookUrl: bookUrl,
       scopePredicateSql: 'scopeContent = 1',
     );
   }
@@ -246,7 +273,9 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     required String name,
     required String origin,
     required String scopePredicateSql,
+    String? bookUrl,
   }) async {
+    final safeBookUrl = bookUrl ?? '';
     final rows = await customSelect(
       '''
       SELECT * FROM replace_rules
@@ -257,11 +286,13 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
           OR scope = ''
           OR (? <> '' AND instr(scope, ?) > 0)
           OR (? <> '' AND instr(scope, ?) > 0)
+          OR (? <> '' AND instr(scope, ?) > 0)
         )
         AND (
           excludeScope IS NULL
           OR (
             (? = '' OR instr(excludeScope, ?) = 0)
+            AND (? = '' OR instr(excludeScope, ?) = 0)
             AND (? = '' OR instr(excludeScope, ?) = 0)
           )
         )
@@ -272,10 +303,14 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
         Variable.withString(name),
         Variable.withString(origin),
         Variable.withString(origin),
+        Variable.withString(safeBookUrl),
+        Variable.withString(safeBookUrl),
         Variable.withString(name),
         Variable.withString(name),
         Variable.withString(origin),
         Variable.withString(origin),
+        Variable.withString(safeBookUrl),
+        Variable.withString(safeBookUrl),
       ],
       readsFrom: {replaceRules},
     ).get();

@@ -4,6 +4,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -49,6 +50,11 @@ class BookStorageService {
   Future<void> discardBook(Book book) async {
     await _retireDownload(book.bookUrl);
     await _contentDao?.deleteByBook(book.origin, book.bookUrl);
+    final contentDao = _contentDao;
+    if (contentDao != null) {
+      await ContentQualityDao(contentDao.attachedDatabase)
+          .deleteQualityByBook(book.origin, book.bookUrl);
+    }
     await _chapterDao.deleteByBook(book.bookUrl);
     await _bookDao.deleteByUrl(book.bookUrl);
     await _discardFiles(book);
@@ -80,6 +86,11 @@ class BookStorageService {
         await _bookDao.deleteByUrl(book.bookUrl);
       }
       await _contentDao?.deleteNotOnShelf(except: inUse);
+      final contentDao = _contentDao;
+      if (contentDao != null) {
+        await ContentQualityDao(contentDao.attachedDatabase)
+            .deleteNotOnShelf(except: inUse);
+      }
       await _chapterDao.deleteNotOnShelf(except: inUse);
       return books;
     });

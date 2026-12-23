@@ -143,7 +143,17 @@ class ReaderChapterContentStorage {
         : await ReadingFetches.instance.track(materialize);
     // 重抓失敗時存著的舊正文還在（失敗不蓋掉正文），但這次確實沒抓到。
     if (materialized.isFailed) return materialized;
-    return await _readStored(chapter) ?? materialized;
+    final stored = await _readStored(chapter);
+    if (stored == null) return materialized;
+    if (materialized.rawSnapshot != null &&
+        stored.content == materialized.content) {
+      // 同一份內容：把這次抓取的原始頁面一起交出去，異常章節才有 HTML 可存。
+      return ChapterContentPreparationResult.ready(
+        stored.content,
+        rawSnapshot: materialized.rawSnapshot,
+      );
+    }
+    return stored;
   }
 
   Future<ChapterContentPreparationResult?> _readStored(

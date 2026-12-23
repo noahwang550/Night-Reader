@@ -352,4 +352,14 @@ class _FlakyReplaceRuleDao extends ReplaceRuleDao {
     if (failing) throw StateError('資料庫讀不到');
     return super.getEnabledForBook(name, origin);
   }
+
+  @override
+  Future<List<ReplaceRule>> getEnabledForBookUrl(
+    String name,
+    String origin,
+    String bookUrl,
+  ) async {
+    if (failing) throw StateError('資料庫讀不到');
+    return super.getEnabledForBookUrl(name, origin, bookUrl);
+  }
 }

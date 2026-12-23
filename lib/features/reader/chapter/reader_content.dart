@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/content_quality/content_quality.dart';
 import '../../../core/engine/reader/chinese_text_converter.dart';
 import '../../../core/utils/illustration_markers.dart';
 import '../session/reader_location.dart';
@@ -26,6 +27,7 @@ class ReaderContent {
     required this.plainText,
     required this.displayText,
     required this.contentHash,
+    this.quality,
     this.illustrations = const <ReaderIllustration>[],
   });
 
@@ -35,6 +37,9 @@ class ReaderContent {
   final String plainText;
   final String displayText;
   final String contentHash;
+
+  /// 這章正文品質摘要（異常警告、已修復來源等）；正常章節可能為 null。
+  final ChapterQualitySummary? quality;
 
   /// 要顯示的插圖，照位置排（ADR 0050）。圖不在 [displayText] 裡，關掉
   /// 「顯示插圖」時這裡是空的，字一模一樣。
@@ -67,6 +72,20 @@ class ReaderContent {
   /// 位置：一律拿掉，對應 [illustrationSlots] 的第 i 個（每張圖一個，關掉
   /// 「顯示插圖」時都是 null）；是 null（關掉、圖檔不在或讀不出大小）的那張
   /// 不顯示。只有插圖的段落不成段，圖放在下一段前面。
+  ReaderContent withQuality(ChapterQualitySummary? quality) {
+    if (identical(this.quality, quality)) return this;
+    return ReaderContent(
+      chapterIndex: chapterIndex,
+      title: title,
+      paragraphs: paragraphs,
+      plainText: plainText,
+      displayText: displayText,
+      contentHash: contentHash,
+      quality: quality,
+      illustrations: illustrations,
+    );
+  }
+
   factory ReaderContent.fromRaw({
     required int chapterIndex,
     required String title,
@@ -74,6 +93,7 @@ class ReaderContent {
     bool repairBrokenLines = true,
     List<ReaderIllustrationSlot?> illustrationSlots =
         const <ReaderIllustrationSlot?>[],
+    ChapterQualitySummary? quality,
   }) {
     final placed = _placeIllustrations(
       paragraphsOf(rawText, repairBrokenLines: repairBrokenLines),
@@ -139,6 +159,7 @@ class ReaderContent {
       plainText: plainText,
       displayText: displayText,
       contentHash: sha1.convert(utf8.encode(hashMaterial)).toString(),
+      quality: quality,
       illustrations: List<ReaderIllustration>.unmodifiable(illustrations),
     );
   }

@@ -7,6 +7,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/web_book/content_parser.dart';
+import 'package:night_reader/core/engine/web_book/content_fetch_snapshot.dart';
 import 'package:night_reader/core/engine/web_book/login_wall.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -36,16 +37,38 @@ final class CompleteContentFetcher {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) async {
+    final snapshot = await fetchWithSnapshot(
+      source,
+      book,
+      chapter,
+      nextChapterUrl: nextChapterUrl,
+      pageConcurrency: pageConcurrency,
+      cancelToken: cancelToken,
+    );
+    return snapshot.content;
+  }
+
+  /// 同 [fetch]，另外把每頁原始回應留給呼叫端（只有被標記異常時才會存）。
+  static Future<ContentFetchSnapshot> fetchWithSnapshot(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
     // 同 Legado `WebBook.getContentAwait`：正文規則空白時正文就是章節網址
     // （有聲書的章節網址本身是音訊），不抓。文字書照舊沒有正文：Legado 把
     // 網址顯示出來但不存，夜讀存成正文的話，下載會把整本記成下載好了。
     if ((source.ruleContent?.content ?? '').trim().isEmpty) {
-      return book.bookKind == BookSourceKind.novel ? '' : chapter.url;
+      final content = book.bookKind == BookSourceKind.novel ? '' : chapter.url;
+      return ContentFetchSnapshot(content: content);
     }
     final stopAt = (nextChapterUrl == null || nextChapterUrl.isEmpty)
         ? await _storedNextChapterUrl(book, chapter)
         : nextChapterUrl;
     final contentParts = <String>[];
+    final rawPages = <FetchedRawPage>[];
     final queuedUrls = <String>{chapter.url};
     final pendingUrls = ListQueue<String>()..add(chapter.url);
     final concurrency = math.max(1, pageConcurrency ?? _defaultPageConcurrency);
@@ -83,7 +106,19 @@ final class CompleteContentFetcher {
       );
 
       fetchedPages += pages.length;
-      for (final page in pages) {
+      for (var i = 0; i < pages.length; i++) {
+        final page = pages[i];
+        if (page.rawBody.isNotEmpty) {
+          rawPages.add(
+            FetchedRawPage(
+              pageUrl: i < batchUrls.length ? batchUrls[i] : page.baseUrl,
+              body: page.rawBody,
+              metadata: {
+                if (page.baseUrl != chapter.url) 'redirectUrl': page.baseUrl,
+              },
+            ),
+          );
+        }
         if (page.content.isNotEmpty) contentParts.add(page.content);
         // 同 Legado `BookContent`：第一頁轉址後的網址也算抓過，後面的頁連回
         // 它時不再抓一次（不然正文整段重複）。
@@ -112,7 +147,7 @@ final class CompleteContentFetcher {
     // 登入牆擋住才換，失敗時目錄不存進登入提示這類字。呼叫端照規則改過的
     // 章節欄位存回目錄。
     if (title != null) chapter.title = title;
-    return content;
+    return ContentFetchSnapshot(content: content, pages: rawPages);
   }
 
   /// 沒給下一章網址時（書架自動下載、漫畫、有聲書），同 Legado `BookContent`
@@ -196,6 +231,7 @@ final class CompleteContentFetcher {
         nextUrls: result.nextUrls,
         baseUrl: url,
         title: result.title,
+        rawBody: storedPage,
       );
     }
     final contentRule = source.ruleContent;
@@ -229,6 +265,7 @@ final class CompleteContentFetcher {
       nextUrls: result.nextUrls,
       baseUrl: response.url,
       title: result.title,
+      rawBody: response.body,
     );
   }
 }
@@ -239,10 +276,12 @@ class _FetchedContentPage {
     required this.nextUrls,
     required this.baseUrl,
     this.title,
+    this.rawBody = '',
   });
 
   final String content;
   final List<String> nextUrls;
   final String baseUrl;
   final String? title;
+  final String rawBody;
 }

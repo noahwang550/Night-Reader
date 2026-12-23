@@ -670,3 +670,147 @@ class RecommendationItems extends Table {
   IntColumn get rank => integer()();
   IntColumn get expiresAt => integer().named('expiresAt')();
 }
+
+// ───────────── ChapterQualityEntries ─────────────
+/// 每章正文品質與來源紀錄（schema 26）。原文版本在
+/// `chapter_content_versions`，原始 HTML 在 `chapter_raw_snapshots`。
+@DataClassName('ChapterQualityRow')
+class ChapterQualityEntries extends Table {
+  TextColumn get origin => text()();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  IntColumn get chapterIndex => integer().named('chapterIndex')();
+  TextColumn get chapterUrl => text().named('chapterUrl')();
+  TextColumn get contentHash => text().named('contentHash')();
+  TextColumn get kind => text()();
+  TextColumn get confidence => text()();
+  TextColumn get flagsJson =>
+      text().named('flags').withDefault(const Constant('[]'))();
+  TextColumn get reasonsJson =>
+      text().named('reasons').withDefault(const Constant('[]'))();
+  TextColumn get metricsJson =>
+      text().named('metrics').withDefault(const Constant('{}'))();
+  TextColumn get simhash =>
+      text().named('simhash').withDefault(const Constant(''))();
+  BoolColumn get repaired =>
+      boolean().named('repaired').withDefault(const Constant(false))();
+  TextColumn get displayedSourceOrigin =>
+      text().named('displayedSourceOrigin').nullable()();
+  TextColumn get displayedSourceName =>
+      text().named('displayedSourceName').nullable()();
+  TextColumn get displayedChapterUrl =>
+      text().named('displayedChapterUrl').nullable()();
+  IntColumn get displayedChapterIndex =>
+      integer().named('displayedChapterIndex').nullable()();
+  TextColumn get originalContentHash =>
+      text().named('originalContentHash').nullable()();
+  TextColumn get originalSourceOrigin =>
+      text().named('originalSourceOrigin').nullable()();
+  TextColumn get originalSourceName =>
+      text().named('originalSourceName').nullable()();
+  IntColumn get detectedAt => integer().named('detectedAt')();
+  IntColumn get updatedAt => integer().named('updatedAt')();
+
+  @override
+  Set<Column> get primaryKey => {origin, bookUrl, chapterIndex};
+}
+
+// ───────────── ChapterContentVersions ─────────────
+/// 正文版本（原文、修復、清理前後）。只增不改，讓任何覆蓋都能對回原文。
+@DataClassName('ChapterContentVersionRow')
+class ChapterContentVersions extends Table {
+  TextColumn get id => text()();
+  TextColumn get origin => text()();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  IntColumn get chapterIndex => integer().named('chapterIndex')();
+  TextColumn get chapterUrl => text().named('chapterUrl')();
+  TextColumn get role => text()();
+  TextColumn get content => text()();
+  TextColumn get contentHash => text().named('contentHash')();
+  TextColumn get sourceOrigin => text().named('sourceOrigin').nullable()();
+  TextColumn get sourceName => text().named('sourceName').nullable()();
+  TextColumn get sourceChapterUrl =>
+      text().named('sourceChapterUrl').nullable()();
+  TextColumn get metadataJson =>
+      text().named('metadata').withDefault(const Constant('{}'))();
+  IntColumn get createdAt => integer().named('createdAt')();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+// ───────────── ChapterRawSnapshots ─────────────
+/// 被標記異常章節的原始 HTML／回應，到期後清除。
+@DataClassName('ChapterRawSnapshotRow')
+class ChapterRawSnapshots extends Table {
+  TextColumn get id => text()();
+  TextColumn get origin => text()();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  IntColumn get chapterIndex => integer().named('chapterIndex')();
+  TextColumn get chapterUrl => text().named('chapterUrl')();
+  TextColumn get sourceOrigin => text().named('sourceOrigin').nullable()();
+  TextColumn get pageUrl => text().named('pageUrl')();
+  TextColumn get body => text()();
+  TextColumn get contentType =>
+      text().named('contentType').withDefault(const Constant('text/html'))();
+  TextColumn get metadataJson =>
+      text().named('metadata').withDefault(const Constant('{}'))();
+  IntColumn get capturedAt => integer().named('capturedAt')();
+  IntColumn get expiresAt => integer().named('expiresAt')();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+// ───────────── ChapterVerificationCaches ─────────────
+/// 跨書源比對結果快取，避免每次翻頁都重新搜尋。
+@DataClassName('ChapterVerificationCacheRow')
+class ChapterVerificationCaches extends Table {
+  TextColumn get cacheKey => text().named('cacheKey')();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  IntColumn get chapterIndex => integer().named('chapterIndex')();
+  TextColumn get resultJson => text().named('resultJson')();
+  IntColumn get checkedAt => integer().named('checkedAt')();
+  IntColumn get expiresAt => integer().named('expiresAt')();
+
+  @override
+  Set<Column> get primaryKey => {cacheKey};
+}
+
+// ───────────── SourceQualityStats ─────────────
+/// 書源在某本書（或整份清單）上的串書紀錄；重複出錯時降級／隔離。
+@DataClassName('SourceQualityStatRow')
+class SourceQualityStats extends Table {
+  TextColumn get sourceOrigin => text().named('sourceOrigin')();
+  TextColumn get scopeBookUrl =>
+      text().named('scopeBookUrl').withDefault(const Constant(''))();
+  IntColumn get mismatchCount =>
+      integer().named('mismatchCount').withDefault(const Constant(0))();
+  IntColumn get verifiedCount =>
+      integer().named('verifiedCount').withDefault(const Constant(0))();
+  IntColumn get lastMismatchAt =>
+      integer().named('lastMismatchAt').nullable()();
+  IntColumn get quarantinedUntil =>
+      integer().named('quarantinedUntil').nullable()();
+  TextColumn get status =>
+      text().named('status').withDefault(const Constant('healthy'))();
+  IntColumn get updatedAt => integer().named('updatedAt')();
+
+  @override
+  Set<Column> get primaryKey => {sourceOrigin, scopeBookUrl};
+}
+
+// ───────────── BookFingerprints ─────────────
+/// 每本書的內容指紋快取（由書名／作者／簡介與好章節建）。
+@DataClassName('BookFingerprintRow')
+class BookFingerprints extends Table {
+  TextColumn get origin => text()();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  TextColumn get fingerprintJson => text().named('fingerprintJson')();
+  IntColumn get sampleChapterCount =>
+      integer().named('sampleChapterCount').withDefault(const Constant(0))();
+  TextColumn get sampleHash => text().named('sampleHash').nullable()();
+  IntColumn get updatedAt => integer().named('updatedAt')();
+
+  @override
+  Set<Column> get primaryKey => {origin, bookUrl};
+}

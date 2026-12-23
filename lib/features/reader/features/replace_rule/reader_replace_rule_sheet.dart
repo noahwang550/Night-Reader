@@ -53,7 +53,11 @@ class ReaderReplaceRuleSheet extends StatefulWidget {
     Book book,
   ) async {
     try {
-      return await dao.getEnabledForBook(book.name, book.origin);
+      return await dao.getEnabledForBookUrl(
+        book.name,
+        book.origin,
+        book.bookUrl,
+      );
     } catch (error, stack) {
       AppLog.e('讀取啟用的替換規則失敗: $error', error: error, stackTrace: stack);
       return null;
@@ -187,9 +191,10 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
     try {
       final text = _testController.text;
       final rules = _useReplaceRule
-          ? await widget.replaceDao.getEnabledContentForBook(
+          ? await widget.replaceDao.getEnabledContentForBookUrl(
               widget.book.name,
               widget.book.origin,
+              widget.book.bookUrl,
             )
           : const <ReplaceRule>[];
       if (!mounted) return;
