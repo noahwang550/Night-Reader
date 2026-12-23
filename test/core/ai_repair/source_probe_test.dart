@@ -416,6 +416,23 @@ void main() {
     expect(await parse(source(), 'nope', toc), startsWith('不認得的段'));
   });
 
+  test(
+    'replayRepairContent runs candidate content rules on raw HTML',
+    () async {
+      final result = await replayRepairContent(
+        source(content: 'id.clean@text'),
+        body: '<div id="clean">$_chapter</div>',
+        pageUrl: '$site/1.html',
+        chapterTitle: '第一章',
+        chapterUrl: '$site/1.html',
+        timeout: const Duration(seconds: 30),
+        database: Future.value(databaseIsolate),
+      );
+      expect(result.ok, isTrue, reason: result.error);
+      expect(result.content, contains(_chapter));
+    },
+  );
+
   // 解析結果截字前先遮秘密（#529 第 47 條）。
   test('parse hides a secret before cutting the content it shows', () async {
     const left = 'LEFTq7Wk';
