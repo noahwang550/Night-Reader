@@ -11,6 +11,7 @@ import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/engine/web_book/content_fetch_snapshot.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
@@ -21,11 +22,15 @@ class ChapterContentPreparationResult {
     required this.status,
     this.failureMessage,
     this.failureCause,
+    this.rawSnapshot,
   });
 
   final String content;
   final ReaderChapterContentStatus status;
   final String? failureMessage;
+
+  /// 這次抓取順便留下的原始頁面（只有新抓的章節有；讀快取是 null）。
+  final ContentFetchSnapshot? rawSnapshot;
 
   /// 失敗時接到的錯誤（正文是空的時候是 [ContentEmptyException]）：
   /// [failureMessage] 是閱讀器用的固定說法，下載照錯誤種類另外說明
@@ -35,10 +40,14 @@ class ChapterContentPreparationResult {
   bool get isReady => status == ReaderChapterContentStatus.ready;
   bool get isFailed => status == ReaderChapterContentStatus.failed;
 
-  factory ChapterContentPreparationResult.ready(String content) {
+  factory ChapterContentPreparationResult.ready(
+    String content, {
+    ContentFetchSnapshot? rawSnapshot,
+  }) {
     return ChapterContentPreparationResult(
       content: content,
       status: ReaderChapterContentStatus.ready,
+      rawSnapshot: rawSnapshot,
     );
   }
 
@@ -301,13 +310,14 @@ class ChapterContentPreparationPipeline {
 
       final nextChapterUrl = resolveNextChapterUrl?.call(chapterIndex);
       final resolvedSource = source;
-      final raw = await service.getContent(
+      final fetched = await service.getContentWithSnapshot(
         resolvedSource,
         book,
         chapter,
         nextChapterUrl: nextChapterUrl,
         cancelToken: cancelToken,
       );
+      final raw = fetched.content;
       if (raw.trim().isEmpty) {
         const message = '章節內容為空 (可能解析規則有誤)';
         return ChapterContentPreparationResult.failed(
@@ -327,7 +337,7 @@ class ChapterContentPreparationPipeline {
         );
         if (pending > 0) await BookIllustrationStorage.markUnfetched(book);
       }
-      return ChapterContentPreparationResult.ready(raw);
+      return ChapterContentPreparationResult.ready(raw, rawSnapshot: fetched);
     } on DioException catch (error) {
       if (error.type == DioExceptionType.cancel) rethrow;
       return ChapterContentPreparationResult.failed(

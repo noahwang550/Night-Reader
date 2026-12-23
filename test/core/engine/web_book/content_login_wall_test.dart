@@ -102,4 +102,17 @@ void main() {
       );
     });
   }
+
+  test('fetchWithSnapshot keeps the raw page HTML for repair', () async {
+    final snapshot = await CompleteContentFetcher.fetchWithSnapshot(
+      source,
+      book,
+      chapter('/linked'),
+    );
+    expect(snapshot.content, contains('正文的一段話'));
+    expect(snapshot.pages, hasLength(1));
+    expect(snapshot.pages.single.pageUrl, endsWith('/linked'));
+    expect(snapshot.pages.single.body, contains('<div id="content">'));
+    expect(snapshot.pages.single.body, contains('正文的一段話'));
+  });
 }

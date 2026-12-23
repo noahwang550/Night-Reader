@@ -20,6 +20,8 @@ import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
@@ -66,6 +68,7 @@ void main() {
       ..registerSingleton<HighlightDao>(HighlightDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
+      ..registerSingleton<ContentQualityDao>(ContentQualityDao(db))
       ..registerSingleton<CacheDao>(CacheDao(db))
       ..registerSingleton<CookieDao>(CookieDao(db));
     await NetworkService().init(ephemeral: true);
@@ -189,6 +192,46 @@ void main() {
       entry('readerChapterContent.json')
           .map((content) => '${content['bookUrl']} ${content['chapterUrl']}'),
       ['shelf c1'],
+    );
+  });
+
+  test('backup includes quality records only for shelf books', () async {
+    await BookDao(db).upsert(
+      Book(
+        bookUrl: 'quality-shelf',
+        origin: 'https://q.example',
+        name: '有異常',
+        isInBookshelf: true,
+      ),
+    );
+    final dao = ContentQualityDao(db);
+    for (final url in ['quality-shelf', 'quality-preview']) {
+      await dao.upsertQualityRecord(
+        ChapterQualityRecord(
+          origin: 'https://q.example',
+          bookUrl: url,
+          chapterIndex: 1,
+          chapterUrl: '$url/c1',
+          contentHash: 'h',
+          kind: ContentQualityKind.wrongBook,
+          confidence: ContentQualityConfidence.high,
+          reasons: const ['疑似串書'],
+          detectedAt: 1,
+          updatedAt: 1,
+        ),
+      );
+    }
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    final quality = jsonDecode(
+      utf8.decode(
+        archive.findFile('chapterQuality.json')!.content as List<int>,
+      ),
+    ) as List;
+    expect(quality.map((item) => item['bookUrl']), contains('quality-shelf'));
+    expect(
+      quality.map((item) => item['bookUrl']),
+      isNot(contains('quality-preview')),
     );
   });
 
