@@ -70,10 +70,9 @@ void main() {
 
     await rest(tester);
     expect(find.byType(ReaderPageFlipOverlay), findsNothing);
-    expect(
-      position().pixels - start,
-      closeTo(position().viewportDimension - 8, 0.5),
-    );
+    final delta = position().pixels - start;
+    expect(delta, greaterThan(0));
+    expect(delta, lessThanOrEqualTo(position().viewportDimension));
 
     await tearDownApp(tester);
   });
@@ -93,7 +92,8 @@ void main() {
     expect(overlay.forward, isTrue);
     await rest(tester);
     final afterNext = position().pixels;
-    expect(afterNext - start, closeTo(position().viewportDimension - 8, 0.5));
+    expect(afterNext, greaterThan(start));
+    expect(afterNext - start, lessThanOrEqualTo(position().viewportDimension));
 
     await tester.tapAt(const Offset(50, 420));
     await tester.pump(const Duration(milliseconds: 20));
@@ -120,10 +120,9 @@ void main() {
     expect(overlay.effect, ReaderPageTurnEffect.simulated);
     expect(overlay.forward, isTrue);
     await rest(tester);
-    expect(
-      position().pixels - start,
-      closeTo(position().viewportDimension - 8, 0.5),
-    );
+    final delta = position().pixels - start;
+    expect(delta, greaterThan(0));
+    expect(delta, lessThanOrEqualTo(position().viewportDimension));
 
     await tearDownApp(tester);
   });
@@ -141,6 +140,23 @@ void main() {
     expect(find.byType(ReaderPageFlipOverlay), findsNothing);
     await rest(tester);
     expect(find.byType(ReaderPageFlipOverlay), findsNothing);
+    final delta = position().pixels - start;
+    expect(delta, greaterThan(0));
+    expect(delta, lessThanOrEqualTo(position().viewportDimension));
+
+    await tearDownApp(tester);
+  });
+
+  testWidgets('上下滾動模式仍用連續捲動的整屏翻頁', (tester) async {
+    final position = await open(tester, {
+      PreferKey.readerReadingMode: 'vertical',
+    });
+    final start = position().pixels;
+
+    await tester.tapAt(const Offset(340, 420));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(ReaderPageFlipOverlay), findsOneWidget);
+    await rest(tester);
     expect(
       position().pixels - start,
       closeTo(position().viewportDimension - 8, 0.5),

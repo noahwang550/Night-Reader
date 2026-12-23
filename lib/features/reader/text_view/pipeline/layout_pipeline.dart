@@ -131,6 +131,9 @@ final class LayoutPipeline {
   final Map<BlockKey, Future<void>> _illustrationsInFlight = {};
   final IllustrationImages _illustrationImages = IllustrationImages.instance;
   final Set<({int chapter, String layoutIdentity})> _warmedChapters = {};
+  final Set<int> _pinnedDemandChapters = <int>{};
+  int? _requestedDemandFirst;
+  int? _requestedDemandLast;
   bool _disposed = false;
 
   LayoutEpoch get epoch => _epoch;
@@ -611,11 +614,90 @@ final class LayoutPipeline {
   }
 
   void _setDemandRange(int first, int last) {
+    _requestedDemandFirst = first;
+    _requestedDemandLast = last;
+    _applyDemandRange();
+  }
+
+  void _applyDemandRange() {
+    var first = _requestedDemandFirst;
+    var last = _requestedDemandLast;
+    for (final chapter in _pinnedDemandChapters) {
+      first = first == null ? chapter : math.min(first, chapter);
+      last = last == null ? chapter : math.max(last, chapter);
+    }
+    if (first == null || last == null) return;
     _pump.setDemandRange(first, last);
     if (_chapters.residentFirst == first && _chapters.residentLast == last) {
       return;
     }
     _chapters.setResidentRange(first, last);
+  }
+
+  /// 把整章的視覺行量測補齊（不要求全部進文件索引），供分頁換算頁界。
+  ///
+  /// 缺量測、世代作廢或排版工作被丟掉時回傳 null；成功時回傳每個 block 的
+  /// [BlockMetrics]。呼叫端負責確認 [isCurrent]。
+  Future<Map<BlockKey, BlockMetrics>?> ensureChapterMetrics(
+    ChapterBlocks blocks, {
+    required bool Function() isCurrent,
+  }) async {
+    if (blocks.blocks.isEmpty) return const <BlockKey, BlockMetrics>{};
+    if (!isCurrent() || !isCurrentGeneration) return null;
+    final chapter = blocks.chapterIndex;
+    _pinnedDemandChapters.add(chapter);
+    _applyDemandRange();
+    try {
+      for (var attempt = 0; attempt < 4096; attempt++) {
+        if (!isCurrent() || !isCurrentGeneration) return null;
+        final ready = _readChapterMetrics(blocks);
+        if (ready != null) return ready;
+        for (final group in blocks.paragraphGroups()) {
+          if (group.any(
+            (block) => _measurementStore.get(_namespace, block.key) == null,
+          )) {
+            _submitGroupTask(
+              blocks,
+              group,
+              anchor: group.first.key == _documentIndex.centerKey,
+            );
+          }
+        }
+        final hasWork =
+            _pump.queueDepth > 0 || _illustrationsInFlight.isNotEmpty;
+        if (!hasWork) {
+          // 完成通知可能還在 microtask；給一幀後仍沒有工作且缺量測就放棄。
+          await _nextFrame();
+          if (!isCurrent() || !isCurrentGeneration) return null;
+          if (_readChapterMetrics(blocks) != null) continue;
+          if (_pump.queueDepth == 0 && _illustrationsInFlight.isEmpty) {
+            return null;
+          }
+          continue;
+        }
+        final wait = await waitForProgress(isCurrent);
+        if (wait == MaterializationWait.cancelled) return null;
+        if (wait == MaterializationWait.frontierUnavailable) {
+          if (_pump.queueDepth == 0 && _illustrationsInFlight.isEmpty) {
+            return null;
+          }
+        }
+      }
+      return null;
+    } finally {
+      _pinnedDemandChapters.remove(chapter);
+      _applyDemandRange();
+    }
+  }
+
+  Map<BlockKey, BlockMetrics>? _readChapterMetrics(ChapterBlocks blocks) {
+    final result = <BlockKey, BlockMetrics>{};
+    for (final block in blocks.blocks) {
+      final metrics = _measurementStore.get(_namespace, block.key);
+      if (metrics == null) return null;
+      result[block.key] = metrics;
+    }
+    return result;
   }
 
   void _requestChapter(

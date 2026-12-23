@@ -43,8 +43,8 @@ void main() {
     await rest(tester);
   }
 
-  testWidgets('翻頁按整屏翻、不重複保留行；反向時音量上翻到下一頁、音量下翻回', (tester) async {
-    // 保留行數只影響舊捲動路徑；預設的視口快照翻頁一律整屏翻。
+  testWidgets('左右翻頁一次翻一整頁、忽略保留行數；反向時音量上翻到下一頁、音量下翻回', (tester) async {
+    // 保留行數只影響上下滾動的捲動路徑；左右翻頁一律按整頁界線翻。
     final position = await open(tester, {
       PreferKey.readerPageTurnOverlap: 3,
       PreferKey.readerVolumeKeyReversed: true,
@@ -52,10 +52,9 @@ void main() {
     final start = position().pixels;
 
     await pressVolume(tester, down: false);
-    expect(
-      position().pixels - start,
-      closeTo(position().viewportDimension - 8, 0.5),
-    );
+    final delta = position().pixels - start;
+    expect(delta, greaterThan(0));
+    expect(delta, lessThanOrEqualTo(position().viewportDimension));
     await pressVolume(tester, down: true);
     expect(position().pixels, closeTo(start, 0.5));
 

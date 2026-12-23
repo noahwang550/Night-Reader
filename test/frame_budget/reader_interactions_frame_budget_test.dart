@@ -154,6 +154,8 @@ void main() {
     await tester.runAsync(() async {
       await setUpApp(
         prefs: {
+          // 這裡量連續捲動與點擊翻頁的既有路徑；左右分頁另有測試。
+          PreferKey.readerReadingMode: 'vertical',
           // 右邊一欄點了翻下一頁，其餘叫出選單。
           PreferKey.readerClickActions: [
             for (var row = 0; row < 3; row++) ...[

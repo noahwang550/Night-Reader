@@ -14,6 +14,7 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -129,6 +130,7 @@ void main() {
 
       expect(readStyle.titleSpacing, 0.5);
       expect(settings.keepScreenOn, isTrue);
+      expect(settings.readingMode, ReaderReadingMode.horizontal);
       expect(settings.pageTurnOverlap, 1);
       expect(settings.pageTurnSpeed.duration.inMilliseconds, 280);
       expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
@@ -150,13 +152,37 @@ void main() {
       await usePrefs(<String, Object>{
         PreferKey.readerFontSize: '24',
         PreferKey.readerPageTurnEffect: 'scroll',
+        PreferKey.readerReadingMode: 'diagonal',
       });
 
       final settings = ReaderSettingsController();
 
       expect(settings.fontSize, ReaderPrefsSnapshot.defaults().fontSize);
       expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
+      expect(settings.readingMode, ReaderReadingMode.horizontal);
       settings.dispose();
+    });
+
+    test('reading mode defaults to horizontal and stores vertical', () async {
+      final settings = ReaderSettingsController();
+      expect(settings.readingMode, ReaderReadingMode.horizontal);
+
+      settings.setReadingMode(ReaderReadingMode.vertical);
+      await pumpEventQueue();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(PreferKey.readerReadingMode), 'vertical');
+      expect(
+        (await const ReaderPrefsRepository().load()).readingMode,
+        ReaderReadingMode.vertical,
+      );
+      final reopened = ReaderSettingsController();
+      expect(reopened.readingMode, ReaderReadingMode.vertical);
+      expect(SettingsSync.keys, contains(PreferKey.readerReadingMode));
+      // 舊的 reader_page_turn_mode 不拿來當閱讀模式。
+      expect(prefs.containsKey(PreferKey.readerPageTurnMode), isFalse);
+      settings.dispose();
+      reopened.dispose();
     });
 
     test('page turn effect defaults to simulated and stores cover', () async {

@@ -117,6 +117,9 @@ final class ViewportCommands {
     required this._onScrolled,
     required this._onUnreachable,
     required this._restoreAt,
+    required this._isHorizontal,
+    required this._horizontalPageTurn,
+    required this._horizontalCharRangeVisible,
   });
 
   static const Duration _viewportMotionDuration = Duration(milliseconds: 260);
@@ -171,6 +174,25 @@ final class ViewportCommands {
     bool Function() isCurrent,
   )
   _restoreAt;
+
+  /// 左右分頁模式：翻頁照分頁模型走頁界，不捲零碎距離。
+  final bool Function() _isHorizontal;
+
+  /// 左右分頁的翻頁實作（換章、預取、翻頁快照都在那裡決定）。
+  final Future<bool> Function({
+    required bool forward,
+    required bool Function() isCurrent,
+  })
+  _horizontalPageTurn;
+
+  /// 左右分頁讓指定字元範圍所在頁面可見（朗讀跟隨、選字等仍然用字元座標）。
+  final Future<bool> Function({
+    required int chapterIndex,
+    required int startCharOffset,
+    required int endCharOffset,
+    required bool Function() isCurrent,
+  })
+  _horizontalCharRangeVisible;
 
   final ViewportCommandQueue _commands = ViewportCommandQueue();
 
@@ -351,6 +373,15 @@ final class ViewportCommands {
     required bool Function() isCurrent,
   }) async {
     if (!isCurrent()) return false;
+    if (_isHorizontal()) {
+      final moved = await _horizontalPageTurn(
+        forward: forward,
+        isCurrent: isCurrent,
+      );
+      if (!moved || !isCurrent()) return false;
+      await _onSettled();
+      return isCurrent();
+    }
     // 視口快照翻頁按整屏翻，不重複上一頁保留的行；保留行數只給舊捲動路徑。
     final distance = _pageTurnDistance(overlap: false);
     if (distance == null) return false;
@@ -465,6 +496,17 @@ final class ViewportCommands {
   }) async {
     final runtime = _runtime();
     if (!isCurrent() || runtime.chapterCount <= 0) return false;
+    if (_isHorizontal()) {
+      final shown = await _horizontalCharRangeVisible(
+        chapterIndex: chapterIndex,
+        startCharOffset: startCharOffset,
+        endCharOffset: endCharOffset,
+        isCurrent: isCurrent,
+      );
+      if (!shown || !isCurrent()) return false;
+      await _onSettled();
+      return isCurrent();
+    }
     final safeChapter = chapterIndex.clamp(0, runtime.chapterCount - 1).toInt();
     if (!_isResident(safeChapter)) {
       final ok = await _restoreAt(

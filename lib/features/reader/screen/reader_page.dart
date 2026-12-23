@@ -42,6 +42,7 @@ import 'package:night_reader/features/reader/features/settings/reader_settings_c
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
@@ -517,6 +518,7 @@ class _ReaderPageState extends State<ReaderPage>
         select: () => (
           highlightColor: settings.highlightColor.resolve(palette),
           highlightStrength: settings.highlightStrength,
+          readingMode: settings.readingMode,
           pageTurnOverlap: settings.pageTurnOverlap,
           pageTurnDuration: settings.pageTurnSpeed.duration,
           pageTurnEffect: settings.pageTurnEffect,
@@ -797,6 +799,7 @@ class _ReaderPageState extends State<ReaderPage>
               progressListenable: _progress,
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
+              readingMode: signals.readingMode,
               pageTurnOverlap: signals.pageTurnOverlap,
               pageTurnDuration: signals.pageTurnDuration,
               pageTurnEffect: signals.pageTurnEffect,
@@ -1148,6 +1151,7 @@ typedef _ShellInputs = ({
 typedef _ContentSignals = ({
   Color highlightColor,
   double highlightStrength,
+  ReaderReadingMode readingMode,
   int pageTurnOverlap,
   Duration pageTurnDuration,
   ReaderPageTurnEffect pageTurnEffect,
