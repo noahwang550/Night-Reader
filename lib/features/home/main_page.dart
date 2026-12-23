@@ -23,6 +23,7 @@ import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/recommendation/recommendation_page.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
@@ -40,6 +41,13 @@ const List<MainDestination> _defaultDestinations = [
     icon: Icons.auto_stories_outlined,
     label: '書架',
     page: BookshelfPage(),
+  ),
+  MainDestination(
+    icon: Icons.auto_awesome_outlined,
+    label: '推薦',
+    page: RecommendationPage(),
+    background: _groupedBackground,
+    scrollsToTopWhenLeft: true,
   ),
   MainDestination(
     icon: Icons.explore_outlined,

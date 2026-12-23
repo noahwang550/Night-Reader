@@ -57,6 +57,9 @@ import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/session/reader_progress_sync.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/features/recommendation/reading_status_actions.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
@@ -263,6 +266,7 @@ class _ReaderPageState extends State<ReaderPage>
     unawaited(_host.opened.then((_) => _progressSync.bookOpened()));
     _host.menu.controlsVisible.addListener(_dismissSyncHintOnMenu);
     _progress.addListener(_dismissSyncHintIfMoved);
+    _progress.addListener(_maybePromptFinishedAtLastChapter);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshTopCutoutExtent());
   }
@@ -321,6 +325,7 @@ class _ReaderPageState extends State<ReaderPage>
     _lifecycle.dispose();
     _titleRevision.dispose();
     _host.menu.controlsVisible.removeListener(_dismissSyncHintOnMenu);
+    _progress.removeListener(_maybePromptFinishedAtLastChapter);
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
     _host.dispose();
@@ -364,6 +369,38 @@ class _ReaderPageState extends State<ReaderPage>
     if (hintAt != null && _host.runtime?.state.visibleLocation != hintAt) {
       _dismissSyncHint();
     }
+  }
+
+  bool _finishedPromptBusy = false;
+
+  /// 讀到最後一章尾聲時問一次「讀完了嗎？」，只由使用者明確選，不推論。
+  void _maybePromptFinishedAtLastChapter() {
+    if (_finishedPromptBusy || _disposing || !mounted) return;
+    final snapshot = _progress.value;
+    if (snapshot == null || snapshot.chapterCount <= 0) return;
+    if (snapshot.chapterIndex < snapshot.chapterCount - 1) return;
+    if (snapshot.chapterPercent < 80) return;
+    _finishedPromptBusy = true;
+    final book = widget.book;
+    unawaited(() async {
+      try {
+        final picked = await maybePromptFinished(
+          context,
+          recordName: book.recordName,
+          bookUrl: book.bookUrl,
+          bookName: book.name,
+          chapterIndex: snapshot.chapterIndex,
+          chapterCount: snapshot.chapterCount,
+        );
+        if (picked != null && mounted) {
+          _showNotice('已標記為 ${picked.label}');
+        }
+      } catch (error, stackTrace) {
+        AppLog.e('最後一章的閱讀狀態提示失敗', error: error, stackTrace: stackTrace);
+      } finally {
+        _finishedPromptBusy = false;
+      }
+    }());
   }
 
   void _handleControllerChanged() {

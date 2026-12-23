@@ -16,6 +16,7 @@ import '../../models/cache.dart';
 import '../../models/search/search_book.dart';
 import '../../models/download_task.dart';
 import '../../models/search/search_keyword.dart';
+import '../../models/recommendation/reading_status.dart';
 
 // ─────────────────── TypeConverters ───────────────────
 
@@ -592,4 +593,80 @@ class AiFindRecords extends Table {
 
   @override
   Set<Column> get primaryKey => {id};
+}
+
+// ───────────── 閱讀記憶與推薦 ─────────────
+/// 每本書明確標記的閱讀狀態（以 [recordName] 為鍵，移出書架仍留著）。
+@DataClassName('ReadingStatusRow')
+class ReadingStatuses extends Table {
+  TextColumn get recordName => text().named('recordName')();
+  TextColumn get bookUrl => text().named('bookUrl').nullable()();
+  TextColumn get status => textEnum<BookReadingStatus>().nullable()();
+  IntColumn get updatedAt => integer().named('updatedAt')();
+  IntColumn get lastChapterPromptedAt =>
+      integer().named('lastChapterPromptedAt').nullable()();
+
+  @override
+  Set<Column> get primaryKey => {recordName};
+}
+
+/// 使用者對推薦書的回饋：喜歡、沒興趣、加入書架。
+@DataClassName('RecommendationFeedbackRow')
+class RecommendationFeedback extends Table {
+  TextColumn get recordName => text().named('recordName')();
+  TextColumn get bookUrl => text().named('bookUrl').nullable()();
+  TextColumn get bookName => text().named('bookName')();
+  TextColumn get author => text().named('author').nullable()();
+  TextColumn get kind => text().named('kind').nullable()();
+  TextColumn get action => textEnum<RecommendationFeedbackAction>()();
+  IntColumn get createdAt => integer().named('createdAt')();
+
+  @override
+  Set<Column> get primaryKey => {recordName, action};
+}
+
+/// 一次推薦的產生紀錄與快照資料。
+@DataClassName('RecommendationRunRow')
+class RecommendationRuns extends Table {
+  TextColumn get id => text()();
+  IntColumn get createdAt => integer().named('createdAt')();
+  IntColumn get expiresAt => integer().named('expiresAt')();
+  TextColumn get profileHash => text().named('profileHash')();
+  TextColumn get profileJson => text().named('profileJson')();
+  TextColumn get seedsJson =>
+      text().named('seedsJson').withDefault(const Constant('[]'))();
+  BoolColumn get aiRerankEnabled =>
+      boolean().named('aiRerankEnabled').withDefault(const Constant(false))();
+  TextColumn get aiModel => text().named('aiModel').nullable()();
+  TextColumn get aiError => text().named('aiError').nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 一次推薦裡排序好的書卡。
+@DataClassName('RecommendationItemRow')
+class RecommendationItems extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get runId => text().named('runId')();
+  TextColumn get bookKey => text().named('bookKey')();
+  TextColumn get title => text()();
+  TextColumn get author => text().nullable()();
+  TextColumn get kind => text().nullable()();
+  IntColumn get bookType =>
+      integer().named('bookType').withDefault(const Constant(0))();
+  TextColumn get coverUrl => text().named('coverUrl').nullable()();
+  TextColumn get intro => text().nullable()();
+  TextColumn get wordCount => text().named('wordCount').nullable()();
+  TextColumn get bookUrl => text().named('bookUrl')();
+  TextColumn get origin => text().named('origin')();
+  TextColumn get originName => text().named('originName').nullable()();
+  TextColumn get originsJson =>
+      text().named('originsJson').withDefault(const Constant('[]'))();
+  RealColumn get score => real()();
+  TextColumn get reason => text()();
+  TextColumn get signalsJson => text().named('signalsJson')();
+  TextColumn get provenance => textEnum<RecommendationProvenance>()();
+  IntColumn get rank => integer()();
+  IntColumn get expiresAt => integer().named('expiresAt')();
 }

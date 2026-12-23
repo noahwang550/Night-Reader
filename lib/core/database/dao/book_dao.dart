@@ -240,6 +240,12 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         toName: next.recordName,
         toAuthor: next.author,
       );
+      if (previous.recordName != next.recordName) {
+        await appDatabase.recommendationDao.renameRecord(
+          from: previous.recordName,
+          to: next.recordName,
+        );
+      }
     });
   }
 
