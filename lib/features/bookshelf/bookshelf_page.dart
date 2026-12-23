@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/models/recommendation/reading_status.dart';
+import 'package:night_reader/features/recommendation/reading_status_actions.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -118,6 +120,7 @@ enum _GroupMenuAction { manage }
 /// 長按書籍的情境選單項目。
 enum _BookMenuAction {
   detail,
+  readingStatus,
   select,
   addToGroup,
   checkUpdate,
@@ -1394,6 +1397,11 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.info_outline,
         ),
         const GlassMenuItem(
+          value: _BookMenuAction.readingStatus,
+          label: '閱讀狀態',
+          icon: Icons.checklist_rounded,
+        ),
+        const GlassMenuItem(
           value: _BookMenuAction.select,
           label: '選取',
           icon: Icons.check_circle_outline,
@@ -1432,6 +1440,18 @@ class _BookshelfPageState extends State<BookshelfPage>
     switch (action) {
       case _BookMenuAction.detail:
         _openDetail(book);
+      case _BookMenuAction.readingStatus:
+        final picked = await showReadingStatusSheet(
+          context,
+          recordName: book.recordName,
+          bookUrl: book.bookUrl,
+          bookName: book.name,
+        );
+        if (picked != null && mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: UiText('已標記為 ${picked.label}')));
+        }
       case _BookMenuAction.select:
         _enterEditMode(book);
       case _BookMenuAction.addToGroup:

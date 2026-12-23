@@ -46,6 +46,9 @@ const _reviewed = {
   'lib/core/engine/parsers/css/analyze_by_css_support.dart': 'CSS 解析共用的小型別',
   'lib/core/local_book/local_book_fingerprint.dart': '主角是算原檔指紋的函式',
   'lib/core/local_book/local_book_formats.dart': '主角是認本地書格式的函式',
+  'lib/core/models/recommendation/reading_status.dart': '閱讀狀態與推薦回饋、推薦來源的一組小型別',
+  'lib/core/models/recommendation/recommendation_models.dart':
+      '推薦狀態、回饋、快取與推薦項目的資料型別',
   'lib/core/models/book/chapter_alignment.dart':
       '主角是把舊目錄的一章對到新目錄的函式（ChapterMatcher 是它的做法）',
   'lib/core/models/source/book_source_rules.dart': '書源搜尋、詳情、目錄、正文各段規則',

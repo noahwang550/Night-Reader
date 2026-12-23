@@ -8711,6 +8711,2556 @@ extension AiFindRecordToInsertable on AiFindRecord {
   }
 }
 
+class $ReadingStatusesTable extends ReadingStatuses
+    with TableInfo<$ReadingStatusesTable, ReadingStatusRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReadingStatusesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _recordNameMeta = const VerificationMeta(
+    'recordName',
+  );
+  @override
+  late final GeneratedColumn<String> recordName = GeneratedColumn<String>(
+    'recordName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<BookReadingStatus?, String>
+  status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  ).withConverter<BookReadingStatus?>($ReadingStatusesTable.$converterstatusn);
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastChapterPromptedAtMeta =
+      const VerificationMeta('lastChapterPromptedAt');
+  @override
+  late final GeneratedColumn<int> lastChapterPromptedAt = GeneratedColumn<int>(
+    'lastChapterPromptedAt',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    recordName,
+    bookUrl,
+    status,
+    updatedAt,
+    lastChapterPromptedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reading_statuses';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReadingStatusRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('recordName')) {
+      context.handle(
+        _recordNameMeta,
+        recordName.isAcceptableOrUnknown(data['recordName']!, _recordNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordNameMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('lastChapterPromptedAt')) {
+      context.handle(
+        _lastChapterPromptedAtMeta,
+        lastChapterPromptedAt.isAcceptableOrUnknown(
+          data['lastChapterPromptedAt']!,
+          _lastChapterPromptedAtMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {recordName};
+  @override
+  ReadingStatusRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReadingStatusRow(
+      recordName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}recordName'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      ),
+      status: $ReadingStatusesTable.$converterstatusn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}status'],
+        ),
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+      lastChapterPromptedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}lastChapterPromptedAt'],
+      ),
+    );
+  }
+
+  @override
+  $ReadingStatusesTable createAlias(String alias) {
+    return $ReadingStatusesTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<BookReadingStatus, String, String>
+  $converterstatus = const EnumNameConverter<BookReadingStatus>(
+    BookReadingStatus.values,
+  );
+  static JsonTypeConverter2<BookReadingStatus?, String?, String?>
+  $converterstatusn = JsonTypeConverter2.asNullable($converterstatus);
+}
+
+class ReadingStatusRow extends DataClass
+    implements Insertable<ReadingStatusRow> {
+  final String recordName;
+  final String? bookUrl;
+  final BookReadingStatus? status;
+  final int updatedAt;
+  final int? lastChapterPromptedAt;
+  const ReadingStatusRow({
+    required this.recordName,
+    this.bookUrl,
+    this.status,
+    required this.updatedAt,
+    this.lastChapterPromptedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['recordName'] = Variable<String>(recordName);
+    if (!nullToAbsent || bookUrl != null) {
+      map['bookUrl'] = Variable<String>(bookUrl);
+    }
+    if (!nullToAbsent || status != null) {
+      map['status'] = Variable<String>(
+        $ReadingStatusesTable.$converterstatusn.toSql(status),
+      );
+    }
+    map['updatedAt'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || lastChapterPromptedAt != null) {
+      map['lastChapterPromptedAt'] = Variable<int>(lastChapterPromptedAt);
+    }
+    return map;
+  }
+
+  ReadingStatusesCompanion toCompanion(bool nullToAbsent) {
+    return ReadingStatusesCompanion(
+      recordName: Value(recordName),
+      bookUrl: bookUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookUrl),
+      status: status == null && nullToAbsent
+          ? const Value.absent()
+          : Value(status),
+      updatedAt: Value(updatedAt),
+      lastChapterPromptedAt: lastChapterPromptedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastChapterPromptedAt),
+    );
+  }
+
+  factory ReadingStatusRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReadingStatusRow(
+      recordName: serializer.fromJson<String>(json['recordName']),
+      bookUrl: serializer.fromJson<String?>(json['bookUrl']),
+      status: $ReadingStatusesTable.$converterstatusn.fromJson(
+        serializer.fromJson<String?>(json['status']),
+      ),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      lastChapterPromptedAt: serializer.fromJson<int?>(
+        json['lastChapterPromptedAt'],
+      ),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'recordName': serializer.toJson<String>(recordName),
+      'bookUrl': serializer.toJson<String?>(bookUrl),
+      'status': serializer.toJson<String?>(
+        $ReadingStatusesTable.$converterstatusn.toJson(status),
+      ),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'lastChapterPromptedAt': serializer.toJson<int?>(lastChapterPromptedAt),
+    };
+  }
+
+  ReadingStatusRow copyWith({
+    String? recordName,
+    Value<String?> bookUrl = const Value.absent(),
+    Value<BookReadingStatus?> status = const Value.absent(),
+    int? updatedAt,
+    Value<int?> lastChapterPromptedAt = const Value.absent(),
+  }) => ReadingStatusRow(
+    recordName: recordName ?? this.recordName,
+    bookUrl: bookUrl.present ? bookUrl.value : this.bookUrl,
+    status: status.present ? status.value : this.status,
+    updatedAt: updatedAt ?? this.updatedAt,
+    lastChapterPromptedAt: lastChapterPromptedAt.present
+        ? lastChapterPromptedAt.value
+        : this.lastChapterPromptedAt,
+  );
+  ReadingStatusRow copyWithCompanion(ReadingStatusesCompanion data) {
+    return ReadingStatusRow(
+      recordName: data.recordName.present
+          ? data.recordName.value
+          : this.recordName,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      status: data.status.present ? data.status.value : this.status,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      lastChapterPromptedAt: data.lastChapterPromptedAt.present
+          ? data.lastChapterPromptedAt.value
+          : this.lastChapterPromptedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingStatusRow(')
+          ..write('recordName: $recordName, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('lastChapterPromptedAt: $lastChapterPromptedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    recordName,
+    bookUrl,
+    status,
+    updatedAt,
+    lastChapterPromptedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReadingStatusRow &&
+          other.recordName == this.recordName &&
+          other.bookUrl == this.bookUrl &&
+          other.status == this.status &&
+          other.updatedAt == this.updatedAt &&
+          other.lastChapterPromptedAt == this.lastChapterPromptedAt);
+}
+
+class ReadingStatusesCompanion extends UpdateCompanion<ReadingStatusRow> {
+  final Value<String> recordName;
+  final Value<String?> bookUrl;
+  final Value<BookReadingStatus?> status;
+  final Value<int> updatedAt;
+  final Value<int?> lastChapterPromptedAt;
+  final Value<int> rowid;
+  const ReadingStatusesCompanion({
+    this.recordName = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.status = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.lastChapterPromptedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReadingStatusesCompanion.insert({
+    required String recordName,
+    this.bookUrl = const Value.absent(),
+    this.status = const Value.absent(),
+    required int updatedAt,
+    this.lastChapterPromptedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : recordName = Value(recordName),
+       updatedAt = Value(updatedAt);
+  static Insertable<ReadingStatusRow> custom({
+    Expression<String>? recordName,
+    Expression<String>? bookUrl,
+    Expression<String>? status,
+    Expression<int>? updatedAt,
+    Expression<int>? lastChapterPromptedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (recordName != null) 'recordName': recordName,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (status != null) 'status': status,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (lastChapterPromptedAt != null)
+        'lastChapterPromptedAt': lastChapterPromptedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReadingStatusesCompanion copyWith({
+    Value<String>? recordName,
+    Value<String?>? bookUrl,
+    Value<BookReadingStatus?>? status,
+    Value<int>? updatedAt,
+    Value<int?>? lastChapterPromptedAt,
+    Value<int>? rowid,
+  }) {
+    return ReadingStatusesCompanion(
+      recordName: recordName ?? this.recordName,
+      bookUrl: bookUrl ?? this.bookUrl,
+      status: status ?? this.status,
+      updatedAt: updatedAt ?? this.updatedAt,
+      lastChapterPromptedAt:
+          lastChapterPromptedAt ?? this.lastChapterPromptedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (recordName.present) {
+      map['recordName'] = Variable<String>(recordName.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(
+        $ReadingStatusesTable.$converterstatusn.toSql(status.value),
+      );
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    if (lastChapterPromptedAt.present) {
+      map['lastChapterPromptedAt'] = Variable<int>(lastChapterPromptedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReadingStatusesCompanion(')
+          ..write('recordName: $recordName, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('status: $status, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('lastChapterPromptedAt: $lastChapterPromptedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RecommendationFeedbackTable extends RecommendationFeedback
+    with TableInfo<$RecommendationFeedbackTable, RecommendationFeedbackRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RecommendationFeedbackTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _recordNameMeta = const VerificationMeta(
+    'recordName',
+  );
+  @override
+  late final GeneratedColumn<String> recordName = GeneratedColumn<String>(
+    'recordName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bookNameMeta = const VerificationMeta(
+    'bookName',
+  );
+  @override
+  late final GeneratedColumn<String> bookName = GeneratedColumn<String>(
+    'bookName',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authorMeta = const VerificationMeta('author');
+  @override
+  late final GeneratedColumn<String> author = GeneratedColumn<String>(
+    'author',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<
+    RecommendationFeedbackAction,
+    String
+  >
+  action =
+      GeneratedColumn<String>(
+        'action',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<RecommendationFeedbackAction>(
+        $RecommendationFeedbackTable.$converteraction,
+      );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'createdAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    recordName,
+    bookUrl,
+    bookName,
+    author,
+    kind,
+    action,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'recommendation_feedback';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<RecommendationFeedbackRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('recordName')) {
+      context.handle(
+        _recordNameMeta,
+        recordName.isAcceptableOrUnknown(data['recordName']!, _recordNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_recordNameMeta);
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    }
+    if (data.containsKey('bookName')) {
+      context.handle(
+        _bookNameMeta,
+        bookName.isAcceptableOrUnknown(data['bookName']!, _bookNameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookNameMeta);
+    }
+    if (data.containsKey('author')) {
+      context.handle(
+        _authorMeta,
+        author.isAcceptableOrUnknown(data['author']!, _authorMeta),
+      );
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    }
+    if (data.containsKey('createdAt')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['createdAt']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {recordName, action};
+  @override
+  RecommendationFeedbackRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return RecommendationFeedbackRow(
+      recordName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}recordName'],
+      )!,
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      ),
+      bookName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookName'],
+      )!,
+      author: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author'],
+      ),
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      ),
+      action: $RecommendationFeedbackTable.$converteraction.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}action'],
+        )!,
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}createdAt'],
+      )!,
+    );
+  }
+
+  @override
+  $RecommendationFeedbackTable createAlias(String alias) {
+    return $RecommendationFeedbackTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<RecommendationFeedbackAction, String, String>
+  $converteraction = const EnumNameConverter<RecommendationFeedbackAction>(
+    RecommendationFeedbackAction.values,
+  );
+}
+
+class RecommendationFeedbackRow extends DataClass
+    implements Insertable<RecommendationFeedbackRow> {
+  final String recordName;
+  final String? bookUrl;
+  final String bookName;
+  final String? author;
+  final String? kind;
+  final RecommendationFeedbackAction action;
+  final int createdAt;
+  const RecommendationFeedbackRow({
+    required this.recordName,
+    this.bookUrl,
+    required this.bookName,
+    this.author,
+    this.kind,
+    required this.action,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['recordName'] = Variable<String>(recordName);
+    if (!nullToAbsent || bookUrl != null) {
+      map['bookUrl'] = Variable<String>(bookUrl);
+    }
+    map['bookName'] = Variable<String>(bookName);
+    if (!nullToAbsent || author != null) {
+      map['author'] = Variable<String>(author);
+    }
+    if (!nullToAbsent || kind != null) {
+      map['kind'] = Variable<String>(kind);
+    }
+    {
+      map['action'] = Variable<String>(
+        $RecommendationFeedbackTable.$converteraction.toSql(action),
+      );
+    }
+    map['createdAt'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  RecommendationFeedbackCompanion toCompanion(bool nullToAbsent) {
+    return RecommendationFeedbackCompanion(
+      recordName: Value(recordName),
+      bookUrl: bookUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookUrl),
+      bookName: Value(bookName),
+      author: author == null && nullToAbsent
+          ? const Value.absent()
+          : Value(author),
+      kind: kind == null && nullToAbsent ? const Value.absent() : Value(kind),
+      action: Value(action),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory RecommendationFeedbackRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return RecommendationFeedbackRow(
+      recordName: serializer.fromJson<String>(json['recordName']),
+      bookUrl: serializer.fromJson<String?>(json['bookUrl']),
+      bookName: serializer.fromJson<String>(json['bookName']),
+      author: serializer.fromJson<String?>(json['author']),
+      kind: serializer.fromJson<String?>(json['kind']),
+      action: $RecommendationFeedbackTable.$converteraction.fromJson(
+        serializer.fromJson<String>(json['action']),
+      ),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'recordName': serializer.toJson<String>(recordName),
+      'bookUrl': serializer.toJson<String?>(bookUrl),
+      'bookName': serializer.toJson<String>(bookName),
+      'author': serializer.toJson<String?>(author),
+      'kind': serializer.toJson<String?>(kind),
+      'action': serializer.toJson<String>(
+        $RecommendationFeedbackTable.$converteraction.toJson(action),
+      ),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  RecommendationFeedbackRow copyWith({
+    String? recordName,
+    Value<String?> bookUrl = const Value.absent(),
+    String? bookName,
+    Value<String?> author = const Value.absent(),
+    Value<String?> kind = const Value.absent(),
+    RecommendationFeedbackAction? action,
+    int? createdAt,
+  }) => RecommendationFeedbackRow(
+    recordName: recordName ?? this.recordName,
+    bookUrl: bookUrl.present ? bookUrl.value : this.bookUrl,
+    bookName: bookName ?? this.bookName,
+    author: author.present ? author.value : this.author,
+    kind: kind.present ? kind.value : this.kind,
+    action: action ?? this.action,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  RecommendationFeedbackRow copyWithCompanion(
+    RecommendationFeedbackCompanion data,
+  ) {
+    return RecommendationFeedbackRow(
+      recordName: data.recordName.present
+          ? data.recordName.value
+          : this.recordName,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      bookName: data.bookName.present ? data.bookName.value : this.bookName,
+      author: data.author.present ? data.author.value : this.author,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      action: data.action.present ? data.action.value : this.action,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationFeedbackRow(')
+          ..write('recordName: $recordName, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('bookName: $bookName, ')
+          ..write('author: $author, ')
+          ..write('kind: $kind, ')
+          ..write('action: $action, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    recordName,
+    bookUrl,
+    bookName,
+    author,
+    kind,
+    action,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is RecommendationFeedbackRow &&
+          other.recordName == this.recordName &&
+          other.bookUrl == this.bookUrl &&
+          other.bookName == this.bookName &&
+          other.author == this.author &&
+          other.kind == this.kind &&
+          other.action == this.action &&
+          other.createdAt == this.createdAt);
+}
+
+class RecommendationFeedbackCompanion
+    extends UpdateCompanion<RecommendationFeedbackRow> {
+  final Value<String> recordName;
+  final Value<String?> bookUrl;
+  final Value<String> bookName;
+  final Value<String?> author;
+  final Value<String?> kind;
+  final Value<RecommendationFeedbackAction> action;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const RecommendationFeedbackCompanion({
+    this.recordName = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.bookName = const Value.absent(),
+    this.author = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.action = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  RecommendationFeedbackCompanion.insert({
+    required String recordName,
+    this.bookUrl = const Value.absent(),
+    required String bookName,
+    this.author = const Value.absent(),
+    this.kind = const Value.absent(),
+    required RecommendationFeedbackAction action,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : recordName = Value(recordName),
+       bookName = Value(bookName),
+       action = Value(action),
+       createdAt = Value(createdAt);
+  static Insertable<RecommendationFeedbackRow> custom({
+    Expression<String>? recordName,
+    Expression<String>? bookUrl,
+    Expression<String>? bookName,
+    Expression<String>? author,
+    Expression<String>? kind,
+    Expression<String>? action,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (recordName != null) 'recordName': recordName,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (bookName != null) 'bookName': bookName,
+      if (author != null) 'author': author,
+      if (kind != null) 'kind': kind,
+      if (action != null) 'action': action,
+      if (createdAt != null) 'createdAt': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  RecommendationFeedbackCompanion copyWith({
+    Value<String>? recordName,
+    Value<String?>? bookUrl,
+    Value<String>? bookName,
+    Value<String?>? author,
+    Value<String?>? kind,
+    Value<RecommendationFeedbackAction>? action,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return RecommendationFeedbackCompanion(
+      recordName: recordName ?? this.recordName,
+      bookUrl: bookUrl ?? this.bookUrl,
+      bookName: bookName ?? this.bookName,
+      author: author ?? this.author,
+      kind: kind ?? this.kind,
+      action: action ?? this.action,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (recordName.present) {
+      map['recordName'] = Variable<String>(recordName.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (bookName.present) {
+      map['bookName'] = Variable<String>(bookName.value);
+    }
+    if (author.present) {
+      map['author'] = Variable<String>(author.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (action.present) {
+      map['action'] = Variable<String>(
+        $RecommendationFeedbackTable.$converteraction.toSql(action.value),
+      );
+    }
+    if (createdAt.present) {
+      map['createdAt'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationFeedbackCompanion(')
+          ..write('recordName: $recordName, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('bookName: $bookName, ')
+          ..write('author: $author, ')
+          ..write('kind: $kind, ')
+          ..write('action: $action, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RecommendationRunsTable extends RecommendationRuns
+    with TableInfo<$RecommendationRunsTable, RecommendationRunRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RecommendationRunsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'createdAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<int> expiresAt = GeneratedColumn<int>(
+    'expiresAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileHashMeta = const VerificationMeta(
+    'profileHash',
+  );
+  @override
+  late final GeneratedColumn<String> profileHash = GeneratedColumn<String>(
+    'profileHash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileJsonMeta = const VerificationMeta(
+    'profileJson',
+  );
+  @override
+  late final GeneratedColumn<String> profileJson = GeneratedColumn<String>(
+    'profileJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _seedsJsonMeta = const VerificationMeta(
+    'seedsJson',
+  );
+  @override
+  late final GeneratedColumn<String> seedsJson = GeneratedColumn<String>(
+    'seedsJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _aiRerankEnabledMeta = const VerificationMeta(
+    'aiRerankEnabled',
+  );
+  @override
+  late final GeneratedColumn<bool> aiRerankEnabled = GeneratedColumn<bool>(
+    'aiRerankEnabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("aiRerankEnabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _aiModelMeta = const VerificationMeta(
+    'aiModel',
+  );
+  @override
+  late final GeneratedColumn<String> aiModel = GeneratedColumn<String>(
+    'aiModel',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _aiErrorMeta = const VerificationMeta(
+    'aiError',
+  );
+  @override
+  late final GeneratedColumn<String> aiError = GeneratedColumn<String>(
+    'aiError',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    createdAt,
+    expiresAt,
+    profileHash,
+    profileJson,
+    seedsJson,
+    aiRerankEnabled,
+    aiModel,
+    aiError,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'recommendation_runs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<RecommendationRunRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('createdAt')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['createdAt']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('expiresAt')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expiresAt']!, _expiresAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMeta);
+    }
+    if (data.containsKey('profileHash')) {
+      context.handle(
+        _profileHashMeta,
+        profileHash.isAcceptableOrUnknown(
+          data['profileHash']!,
+          _profileHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_profileHashMeta);
+    }
+    if (data.containsKey('profileJson')) {
+      context.handle(
+        _profileJsonMeta,
+        profileJson.isAcceptableOrUnknown(
+          data['profileJson']!,
+          _profileJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_profileJsonMeta);
+    }
+    if (data.containsKey('seedsJson')) {
+      context.handle(
+        _seedsJsonMeta,
+        seedsJson.isAcceptableOrUnknown(data['seedsJson']!, _seedsJsonMeta),
+      );
+    }
+    if (data.containsKey('aiRerankEnabled')) {
+      context.handle(
+        _aiRerankEnabledMeta,
+        aiRerankEnabled.isAcceptableOrUnknown(
+          data['aiRerankEnabled']!,
+          _aiRerankEnabledMeta,
+        ),
+      );
+    }
+    if (data.containsKey('aiModel')) {
+      context.handle(
+        _aiModelMeta,
+        aiModel.isAcceptableOrUnknown(data['aiModel']!, _aiModelMeta),
+      );
+    }
+    if (data.containsKey('aiError')) {
+      context.handle(
+        _aiErrorMeta,
+        aiError.isAcceptableOrUnknown(data['aiError']!, _aiErrorMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  RecommendationRunRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return RecommendationRunRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}createdAt'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expiresAt'],
+      )!,
+      profileHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profileHash'],
+      )!,
+      profileJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profileJson'],
+      )!,
+      seedsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}seedsJson'],
+      )!,
+      aiRerankEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}aiRerankEnabled'],
+      )!,
+      aiModel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}aiModel'],
+      ),
+      aiError: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}aiError'],
+      ),
+    );
+  }
+
+  @override
+  $RecommendationRunsTable createAlias(String alias) {
+    return $RecommendationRunsTable(attachedDatabase, alias);
+  }
+}
+
+class RecommendationRunRow extends DataClass
+    implements Insertable<RecommendationRunRow> {
+  final String id;
+  final int createdAt;
+  final int expiresAt;
+  final String profileHash;
+  final String profileJson;
+  final String seedsJson;
+  final bool aiRerankEnabled;
+  final String? aiModel;
+  final String? aiError;
+  const RecommendationRunRow({
+    required this.id,
+    required this.createdAt,
+    required this.expiresAt,
+    required this.profileHash,
+    required this.profileJson,
+    required this.seedsJson,
+    required this.aiRerankEnabled,
+    this.aiModel,
+    this.aiError,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['createdAt'] = Variable<int>(createdAt);
+    map['expiresAt'] = Variable<int>(expiresAt);
+    map['profileHash'] = Variable<String>(profileHash);
+    map['profileJson'] = Variable<String>(profileJson);
+    map['seedsJson'] = Variable<String>(seedsJson);
+    map['aiRerankEnabled'] = Variable<bool>(aiRerankEnabled);
+    if (!nullToAbsent || aiModel != null) {
+      map['aiModel'] = Variable<String>(aiModel);
+    }
+    if (!nullToAbsent || aiError != null) {
+      map['aiError'] = Variable<String>(aiError);
+    }
+    return map;
+  }
+
+  RecommendationRunsCompanion toCompanion(bool nullToAbsent) {
+    return RecommendationRunsCompanion(
+      id: Value(id),
+      createdAt: Value(createdAt),
+      expiresAt: Value(expiresAt),
+      profileHash: Value(profileHash),
+      profileJson: Value(profileJson),
+      seedsJson: Value(seedsJson),
+      aiRerankEnabled: Value(aiRerankEnabled),
+      aiModel: aiModel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(aiModel),
+      aiError: aiError == null && nullToAbsent
+          ? const Value.absent()
+          : Value(aiError),
+    );
+  }
+
+  factory RecommendationRunRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return RecommendationRunRow(
+      id: serializer.fromJson<String>(json['id']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      expiresAt: serializer.fromJson<int>(json['expiresAt']),
+      profileHash: serializer.fromJson<String>(json['profileHash']),
+      profileJson: serializer.fromJson<String>(json['profileJson']),
+      seedsJson: serializer.fromJson<String>(json['seedsJson']),
+      aiRerankEnabled: serializer.fromJson<bool>(json['aiRerankEnabled']),
+      aiModel: serializer.fromJson<String?>(json['aiModel']),
+      aiError: serializer.fromJson<String?>(json['aiError']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'expiresAt': serializer.toJson<int>(expiresAt),
+      'profileHash': serializer.toJson<String>(profileHash),
+      'profileJson': serializer.toJson<String>(profileJson),
+      'seedsJson': serializer.toJson<String>(seedsJson),
+      'aiRerankEnabled': serializer.toJson<bool>(aiRerankEnabled),
+      'aiModel': serializer.toJson<String?>(aiModel),
+      'aiError': serializer.toJson<String?>(aiError),
+    };
+  }
+
+  RecommendationRunRow copyWith({
+    String? id,
+    int? createdAt,
+    int? expiresAt,
+    String? profileHash,
+    String? profileJson,
+    String? seedsJson,
+    bool? aiRerankEnabled,
+    Value<String?> aiModel = const Value.absent(),
+    Value<String?> aiError = const Value.absent(),
+  }) => RecommendationRunRow(
+    id: id ?? this.id,
+    createdAt: createdAt ?? this.createdAt,
+    expiresAt: expiresAt ?? this.expiresAt,
+    profileHash: profileHash ?? this.profileHash,
+    profileJson: profileJson ?? this.profileJson,
+    seedsJson: seedsJson ?? this.seedsJson,
+    aiRerankEnabled: aiRerankEnabled ?? this.aiRerankEnabled,
+    aiModel: aiModel.present ? aiModel.value : this.aiModel,
+    aiError: aiError.present ? aiError.value : this.aiError,
+  );
+  RecommendationRunRow copyWithCompanion(RecommendationRunsCompanion data) {
+    return RecommendationRunRow(
+      id: data.id.present ? data.id.value : this.id,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+      profileHash: data.profileHash.present
+          ? data.profileHash.value
+          : this.profileHash,
+      profileJson: data.profileJson.present
+          ? data.profileJson.value
+          : this.profileJson,
+      seedsJson: data.seedsJson.present ? data.seedsJson.value : this.seedsJson,
+      aiRerankEnabled: data.aiRerankEnabled.present
+          ? data.aiRerankEnabled.value
+          : this.aiRerankEnabled,
+      aiModel: data.aiModel.present ? data.aiModel.value : this.aiModel,
+      aiError: data.aiError.present ? data.aiError.value : this.aiError,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationRunRow(')
+          ..write('id: $id, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('profileHash: $profileHash, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('seedsJson: $seedsJson, ')
+          ..write('aiRerankEnabled: $aiRerankEnabled, ')
+          ..write('aiModel: $aiModel, ')
+          ..write('aiError: $aiError')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    createdAt,
+    expiresAt,
+    profileHash,
+    profileJson,
+    seedsJson,
+    aiRerankEnabled,
+    aiModel,
+    aiError,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is RecommendationRunRow &&
+          other.id == this.id &&
+          other.createdAt == this.createdAt &&
+          other.expiresAt == this.expiresAt &&
+          other.profileHash == this.profileHash &&
+          other.profileJson == this.profileJson &&
+          other.seedsJson == this.seedsJson &&
+          other.aiRerankEnabled == this.aiRerankEnabled &&
+          other.aiModel == this.aiModel &&
+          other.aiError == this.aiError);
+}
+
+class RecommendationRunsCompanion
+    extends UpdateCompanion<RecommendationRunRow> {
+  final Value<String> id;
+  final Value<int> createdAt;
+  final Value<int> expiresAt;
+  final Value<String> profileHash;
+  final Value<String> profileJson;
+  final Value<String> seedsJson;
+  final Value<bool> aiRerankEnabled;
+  final Value<String?> aiModel;
+  final Value<String?> aiError;
+  final Value<int> rowid;
+  const RecommendationRunsCompanion({
+    this.id = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+    this.profileHash = const Value.absent(),
+    this.profileJson = const Value.absent(),
+    this.seedsJson = const Value.absent(),
+    this.aiRerankEnabled = const Value.absent(),
+    this.aiModel = const Value.absent(),
+    this.aiError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  RecommendationRunsCompanion.insert({
+    required String id,
+    required int createdAt,
+    required int expiresAt,
+    required String profileHash,
+    required String profileJson,
+    this.seedsJson = const Value.absent(),
+    this.aiRerankEnabled = const Value.absent(),
+    this.aiModel = const Value.absent(),
+    this.aiError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       createdAt = Value(createdAt),
+       expiresAt = Value(expiresAt),
+       profileHash = Value(profileHash),
+       profileJson = Value(profileJson);
+  static Insertable<RecommendationRunRow> custom({
+    Expression<String>? id,
+    Expression<int>? createdAt,
+    Expression<int>? expiresAt,
+    Expression<String>? profileHash,
+    Expression<String>? profileJson,
+    Expression<String>? seedsJson,
+    Expression<bool>? aiRerankEnabled,
+    Expression<String>? aiModel,
+    Expression<String>? aiError,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (createdAt != null) 'createdAt': createdAt,
+      if (expiresAt != null) 'expiresAt': expiresAt,
+      if (profileHash != null) 'profileHash': profileHash,
+      if (profileJson != null) 'profileJson': profileJson,
+      if (seedsJson != null) 'seedsJson': seedsJson,
+      if (aiRerankEnabled != null) 'aiRerankEnabled': aiRerankEnabled,
+      if (aiModel != null) 'aiModel': aiModel,
+      if (aiError != null) 'aiError': aiError,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  RecommendationRunsCompanion copyWith({
+    Value<String>? id,
+    Value<int>? createdAt,
+    Value<int>? expiresAt,
+    Value<String>? profileHash,
+    Value<String>? profileJson,
+    Value<String>? seedsJson,
+    Value<bool>? aiRerankEnabled,
+    Value<String?>? aiModel,
+    Value<String?>? aiError,
+    Value<int>? rowid,
+  }) {
+    return RecommendationRunsCompanion(
+      id: id ?? this.id,
+      createdAt: createdAt ?? this.createdAt,
+      expiresAt: expiresAt ?? this.expiresAt,
+      profileHash: profileHash ?? this.profileHash,
+      profileJson: profileJson ?? this.profileJson,
+      seedsJson: seedsJson ?? this.seedsJson,
+      aiRerankEnabled: aiRerankEnabled ?? this.aiRerankEnabled,
+      aiModel: aiModel ?? this.aiModel,
+      aiError: aiError ?? this.aiError,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (createdAt.present) {
+      map['createdAt'] = Variable<int>(createdAt.value);
+    }
+    if (expiresAt.present) {
+      map['expiresAt'] = Variable<int>(expiresAt.value);
+    }
+    if (profileHash.present) {
+      map['profileHash'] = Variable<String>(profileHash.value);
+    }
+    if (profileJson.present) {
+      map['profileJson'] = Variable<String>(profileJson.value);
+    }
+    if (seedsJson.present) {
+      map['seedsJson'] = Variable<String>(seedsJson.value);
+    }
+    if (aiRerankEnabled.present) {
+      map['aiRerankEnabled'] = Variable<bool>(aiRerankEnabled.value);
+    }
+    if (aiModel.present) {
+      map['aiModel'] = Variable<String>(aiModel.value);
+    }
+    if (aiError.present) {
+      map['aiError'] = Variable<String>(aiError.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationRunsCompanion(')
+          ..write('id: $id, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('expiresAt: $expiresAt, ')
+          ..write('profileHash: $profileHash, ')
+          ..write('profileJson: $profileJson, ')
+          ..write('seedsJson: $seedsJson, ')
+          ..write('aiRerankEnabled: $aiRerankEnabled, ')
+          ..write('aiModel: $aiModel, ')
+          ..write('aiError: $aiError, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $RecommendationItemsTable extends RecommendationItems
+    with TableInfo<$RecommendationItemsTable, RecommendationItemRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $RecommendationItemsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _runIdMeta = const VerificationMeta('runId');
+  @override
+  late final GeneratedColumn<String> runId = GeneratedColumn<String>(
+    'runId',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'bookKey',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authorMeta = const VerificationMeta('author');
+  @override
+  late final GeneratedColumn<String> author = GeneratedColumn<String>(
+    'author',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bookTypeMeta = const VerificationMeta(
+    'bookType',
+  );
+  @override
+  late final GeneratedColumn<int> bookType = GeneratedColumn<int>(
+    'bookType',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _coverUrlMeta = const VerificationMeta(
+    'coverUrl',
+  );
+  @override
+  late final GeneratedColumn<String> coverUrl = GeneratedColumn<String>(
+    'coverUrl',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _introMeta = const VerificationMeta('intro');
+  @override
+  late final GeneratedColumn<String> intro = GeneratedColumn<String>(
+    'intro',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _wordCountMeta = const VerificationMeta(
+    'wordCount',
+  );
+  @override
+  late final GeneratedColumn<String> wordCount = GeneratedColumn<String>(
+    'wordCount',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bookUrlMeta = const VerificationMeta(
+    'bookUrl',
+  );
+  @override
+  late final GeneratedColumn<String> bookUrl = GeneratedColumn<String>(
+    'bookUrl',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originNameMeta = const VerificationMeta(
+    'originName',
+  );
+  @override
+  late final GeneratedColumn<String> originName = GeneratedColumn<String>(
+    'originName',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _originsJsonMeta = const VerificationMeta(
+    'originsJson',
+  );
+  @override
+  late final GeneratedColumn<String> originsJson = GeneratedColumn<String>(
+    'originsJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _scoreMeta = const VerificationMeta('score');
+  @override
+  late final GeneratedColumn<double> score = GeneratedColumn<double>(
+    'score',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _signalsJsonMeta = const VerificationMeta(
+    'signalsJson',
+  );
+  @override
+  late final GeneratedColumn<String> signalsJson = GeneratedColumn<String>(
+    'signalsJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<RecommendationProvenance, String>
+  provenance =
+      GeneratedColumn<String>(
+        'provenance',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      ).withConverter<RecommendationProvenance>(
+        $RecommendationItemsTable.$converterprovenance,
+      );
+  static const VerificationMeta _rankMeta = const VerificationMeta('rank');
+  @override
+  late final GeneratedColumn<int> rank = GeneratedColumn<int>(
+    'rank',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _expiresAtMeta = const VerificationMeta(
+    'expiresAt',
+  );
+  @override
+  late final GeneratedColumn<int> expiresAt = GeneratedColumn<int>(
+    'expiresAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    runId,
+    bookKey,
+    title,
+    author,
+    kind,
+    bookType,
+    coverUrl,
+    intro,
+    wordCount,
+    bookUrl,
+    origin,
+    originName,
+    originsJson,
+    score,
+    reason,
+    signalsJson,
+    provenance,
+    rank,
+    expiresAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'recommendation_items';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<RecommendationItemRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('runId')) {
+      context.handle(
+        _runIdMeta,
+        runId.isAcceptableOrUnknown(data['runId']!, _runIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_runIdMeta);
+    }
+    if (data.containsKey('bookKey')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['bookKey']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('author')) {
+      context.handle(
+        _authorMeta,
+        author.isAcceptableOrUnknown(data['author']!, _authorMeta),
+      );
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    }
+    if (data.containsKey('bookType')) {
+      context.handle(
+        _bookTypeMeta,
+        bookType.isAcceptableOrUnknown(data['bookType']!, _bookTypeMeta),
+      );
+    }
+    if (data.containsKey('coverUrl')) {
+      context.handle(
+        _coverUrlMeta,
+        coverUrl.isAcceptableOrUnknown(data['coverUrl']!, _coverUrlMeta),
+      );
+    }
+    if (data.containsKey('intro')) {
+      context.handle(
+        _introMeta,
+        intro.isAcceptableOrUnknown(data['intro']!, _introMeta),
+      );
+    }
+    if (data.containsKey('wordCount')) {
+      context.handle(
+        _wordCountMeta,
+        wordCount.isAcceptableOrUnknown(data['wordCount']!, _wordCountMeta),
+      );
+    }
+    if (data.containsKey('bookUrl')) {
+      context.handle(
+        _bookUrlMeta,
+        bookUrl.isAcceptableOrUnknown(data['bookUrl']!, _bookUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookUrlMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('originName')) {
+      context.handle(
+        _originNameMeta,
+        originName.isAcceptableOrUnknown(data['originName']!, _originNameMeta),
+      );
+    }
+    if (data.containsKey('originsJson')) {
+      context.handle(
+        _originsJsonMeta,
+        originsJson.isAcceptableOrUnknown(
+          data['originsJson']!,
+          _originsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('score')) {
+      context.handle(
+        _scoreMeta,
+        score.isAcceptableOrUnknown(data['score']!, _scoreMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_scoreMeta);
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reasonMeta);
+    }
+    if (data.containsKey('signalsJson')) {
+      context.handle(
+        _signalsJsonMeta,
+        signalsJson.isAcceptableOrUnknown(
+          data['signalsJson']!,
+          _signalsJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_signalsJsonMeta);
+    }
+    if (data.containsKey('rank')) {
+      context.handle(
+        _rankMeta,
+        rank.isAcceptableOrUnknown(data['rank']!, _rankMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_rankMeta);
+    }
+    if (data.containsKey('expiresAt')) {
+      context.handle(
+        _expiresAtMeta,
+        expiresAt.isAcceptableOrUnknown(data['expiresAt']!, _expiresAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_expiresAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  RecommendationItemRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return RecommendationItemRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      runId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}runId'],
+      )!,
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookKey'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      author: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author'],
+      ),
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      ),
+      bookType: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bookType'],
+      )!,
+      coverUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}coverUrl'],
+      ),
+      intro: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}intro'],
+      ),
+      wordCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}wordCount'],
+      ),
+      bookUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookUrl'],
+      )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      originName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}originName'],
+      ),
+      originsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}originsJson'],
+      )!,
+      score: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}score'],
+      )!,
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      signalsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}signalsJson'],
+      )!,
+      provenance: $RecommendationItemsTable.$converterprovenance.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}provenance'],
+        )!,
+      ),
+      rank: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}rank'],
+      )!,
+      expiresAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}expiresAt'],
+      )!,
+    );
+  }
+
+  @override
+  $RecommendationItemsTable createAlias(String alias) {
+    return $RecommendationItemsTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<RecommendationProvenance, String, String>
+  $converterprovenance = const EnumNameConverter<RecommendationProvenance>(
+    RecommendationProvenance.values,
+  );
+}
+
+class RecommendationItemRow extends DataClass
+    implements Insertable<RecommendationItemRow> {
+  final int id;
+  final String runId;
+  final String bookKey;
+  final String title;
+  final String? author;
+  final String? kind;
+  final int bookType;
+  final String? coverUrl;
+  final String? intro;
+  final String? wordCount;
+  final String bookUrl;
+  final String origin;
+  final String? originName;
+  final String originsJson;
+  final double score;
+  final String reason;
+  final String signalsJson;
+  final RecommendationProvenance provenance;
+  final int rank;
+  final int expiresAt;
+  const RecommendationItemRow({
+    required this.id,
+    required this.runId,
+    required this.bookKey,
+    required this.title,
+    this.author,
+    this.kind,
+    required this.bookType,
+    this.coverUrl,
+    this.intro,
+    this.wordCount,
+    required this.bookUrl,
+    required this.origin,
+    this.originName,
+    required this.originsJson,
+    required this.score,
+    required this.reason,
+    required this.signalsJson,
+    required this.provenance,
+    required this.rank,
+    required this.expiresAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['runId'] = Variable<String>(runId);
+    map['bookKey'] = Variable<String>(bookKey);
+    map['title'] = Variable<String>(title);
+    if (!nullToAbsent || author != null) {
+      map['author'] = Variable<String>(author);
+    }
+    if (!nullToAbsent || kind != null) {
+      map['kind'] = Variable<String>(kind);
+    }
+    map['bookType'] = Variable<int>(bookType);
+    if (!nullToAbsent || coverUrl != null) {
+      map['coverUrl'] = Variable<String>(coverUrl);
+    }
+    if (!nullToAbsent || intro != null) {
+      map['intro'] = Variable<String>(intro);
+    }
+    if (!nullToAbsent || wordCount != null) {
+      map['wordCount'] = Variable<String>(wordCount);
+    }
+    map['bookUrl'] = Variable<String>(bookUrl);
+    map['origin'] = Variable<String>(origin);
+    if (!nullToAbsent || originName != null) {
+      map['originName'] = Variable<String>(originName);
+    }
+    map['originsJson'] = Variable<String>(originsJson);
+    map['score'] = Variable<double>(score);
+    map['reason'] = Variable<String>(reason);
+    map['signalsJson'] = Variable<String>(signalsJson);
+    {
+      map['provenance'] = Variable<String>(
+        $RecommendationItemsTable.$converterprovenance.toSql(provenance),
+      );
+    }
+    map['rank'] = Variable<int>(rank);
+    map['expiresAt'] = Variable<int>(expiresAt);
+    return map;
+  }
+
+  RecommendationItemsCompanion toCompanion(bool nullToAbsent) {
+    return RecommendationItemsCompanion(
+      id: Value(id),
+      runId: Value(runId),
+      bookKey: Value(bookKey),
+      title: Value(title),
+      author: author == null && nullToAbsent
+          ? const Value.absent()
+          : Value(author),
+      kind: kind == null && nullToAbsent ? const Value.absent() : Value(kind),
+      bookType: Value(bookType),
+      coverUrl: coverUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(coverUrl),
+      intro: intro == null && nullToAbsent
+          ? const Value.absent()
+          : Value(intro),
+      wordCount: wordCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(wordCount),
+      bookUrl: Value(bookUrl),
+      origin: Value(origin),
+      originName: originName == null && nullToAbsent
+          ? const Value.absent()
+          : Value(originName),
+      originsJson: Value(originsJson),
+      score: Value(score),
+      reason: Value(reason),
+      signalsJson: Value(signalsJson),
+      provenance: Value(provenance),
+      rank: Value(rank),
+      expiresAt: Value(expiresAt),
+    );
+  }
+
+  factory RecommendationItemRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return RecommendationItemRow(
+      id: serializer.fromJson<int>(json['id']),
+      runId: serializer.fromJson<String>(json['runId']),
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      title: serializer.fromJson<String>(json['title']),
+      author: serializer.fromJson<String?>(json['author']),
+      kind: serializer.fromJson<String?>(json['kind']),
+      bookType: serializer.fromJson<int>(json['bookType']),
+      coverUrl: serializer.fromJson<String?>(json['coverUrl']),
+      intro: serializer.fromJson<String?>(json['intro']),
+      wordCount: serializer.fromJson<String?>(json['wordCount']),
+      bookUrl: serializer.fromJson<String>(json['bookUrl']),
+      origin: serializer.fromJson<String>(json['origin']),
+      originName: serializer.fromJson<String?>(json['originName']),
+      originsJson: serializer.fromJson<String>(json['originsJson']),
+      score: serializer.fromJson<double>(json['score']),
+      reason: serializer.fromJson<String>(json['reason']),
+      signalsJson: serializer.fromJson<String>(json['signalsJson']),
+      provenance: $RecommendationItemsTable.$converterprovenance.fromJson(
+        serializer.fromJson<String>(json['provenance']),
+      ),
+      rank: serializer.fromJson<int>(json['rank']),
+      expiresAt: serializer.fromJson<int>(json['expiresAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'runId': serializer.toJson<String>(runId),
+      'bookKey': serializer.toJson<String>(bookKey),
+      'title': serializer.toJson<String>(title),
+      'author': serializer.toJson<String?>(author),
+      'kind': serializer.toJson<String?>(kind),
+      'bookType': serializer.toJson<int>(bookType),
+      'coverUrl': serializer.toJson<String?>(coverUrl),
+      'intro': serializer.toJson<String?>(intro),
+      'wordCount': serializer.toJson<String?>(wordCount),
+      'bookUrl': serializer.toJson<String>(bookUrl),
+      'origin': serializer.toJson<String>(origin),
+      'originName': serializer.toJson<String?>(originName),
+      'originsJson': serializer.toJson<String>(originsJson),
+      'score': serializer.toJson<double>(score),
+      'reason': serializer.toJson<String>(reason),
+      'signalsJson': serializer.toJson<String>(signalsJson),
+      'provenance': serializer.toJson<String>(
+        $RecommendationItemsTable.$converterprovenance.toJson(provenance),
+      ),
+      'rank': serializer.toJson<int>(rank),
+      'expiresAt': serializer.toJson<int>(expiresAt),
+    };
+  }
+
+  RecommendationItemRow copyWith({
+    int? id,
+    String? runId,
+    String? bookKey,
+    String? title,
+    Value<String?> author = const Value.absent(),
+    Value<String?> kind = const Value.absent(),
+    int? bookType,
+    Value<String?> coverUrl = const Value.absent(),
+    Value<String?> intro = const Value.absent(),
+    Value<String?> wordCount = const Value.absent(),
+    String? bookUrl,
+    String? origin,
+    Value<String?> originName = const Value.absent(),
+    String? originsJson,
+    double? score,
+    String? reason,
+    String? signalsJson,
+    RecommendationProvenance? provenance,
+    int? rank,
+    int? expiresAt,
+  }) => RecommendationItemRow(
+    id: id ?? this.id,
+    runId: runId ?? this.runId,
+    bookKey: bookKey ?? this.bookKey,
+    title: title ?? this.title,
+    author: author.present ? author.value : this.author,
+    kind: kind.present ? kind.value : this.kind,
+    bookType: bookType ?? this.bookType,
+    coverUrl: coverUrl.present ? coverUrl.value : this.coverUrl,
+    intro: intro.present ? intro.value : this.intro,
+    wordCount: wordCount.present ? wordCount.value : this.wordCount,
+    bookUrl: bookUrl ?? this.bookUrl,
+    origin: origin ?? this.origin,
+    originName: originName.present ? originName.value : this.originName,
+    originsJson: originsJson ?? this.originsJson,
+    score: score ?? this.score,
+    reason: reason ?? this.reason,
+    signalsJson: signalsJson ?? this.signalsJson,
+    provenance: provenance ?? this.provenance,
+    rank: rank ?? this.rank,
+    expiresAt: expiresAt ?? this.expiresAt,
+  );
+  RecommendationItemRow copyWithCompanion(RecommendationItemsCompanion data) {
+    return RecommendationItemRow(
+      id: data.id.present ? data.id.value : this.id,
+      runId: data.runId.present ? data.runId.value : this.runId,
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      title: data.title.present ? data.title.value : this.title,
+      author: data.author.present ? data.author.value : this.author,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      bookType: data.bookType.present ? data.bookType.value : this.bookType,
+      coverUrl: data.coverUrl.present ? data.coverUrl.value : this.coverUrl,
+      intro: data.intro.present ? data.intro.value : this.intro,
+      wordCount: data.wordCount.present ? data.wordCount.value : this.wordCount,
+      bookUrl: data.bookUrl.present ? data.bookUrl.value : this.bookUrl,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      originName: data.originName.present
+          ? data.originName.value
+          : this.originName,
+      originsJson: data.originsJson.present
+          ? data.originsJson.value
+          : this.originsJson,
+      score: data.score.present ? data.score.value : this.score,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      signalsJson: data.signalsJson.present
+          ? data.signalsJson.value
+          : this.signalsJson,
+      provenance: data.provenance.present
+          ? data.provenance.value
+          : this.provenance,
+      rank: data.rank.present ? data.rank.value : this.rank,
+      expiresAt: data.expiresAt.present ? data.expiresAt.value : this.expiresAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationItemRow(')
+          ..write('id: $id, ')
+          ..write('runId: $runId, ')
+          ..write('bookKey: $bookKey, ')
+          ..write('title: $title, ')
+          ..write('author: $author, ')
+          ..write('kind: $kind, ')
+          ..write('bookType: $bookType, ')
+          ..write('coverUrl: $coverUrl, ')
+          ..write('intro: $intro, ')
+          ..write('wordCount: $wordCount, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('origin: $origin, ')
+          ..write('originName: $originName, ')
+          ..write('originsJson: $originsJson, ')
+          ..write('score: $score, ')
+          ..write('reason: $reason, ')
+          ..write('signalsJson: $signalsJson, ')
+          ..write('provenance: $provenance, ')
+          ..write('rank: $rank, ')
+          ..write('expiresAt: $expiresAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    runId,
+    bookKey,
+    title,
+    author,
+    kind,
+    bookType,
+    coverUrl,
+    intro,
+    wordCount,
+    bookUrl,
+    origin,
+    originName,
+    originsJson,
+    score,
+    reason,
+    signalsJson,
+    provenance,
+    rank,
+    expiresAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is RecommendationItemRow &&
+          other.id == this.id &&
+          other.runId == this.runId &&
+          other.bookKey == this.bookKey &&
+          other.title == this.title &&
+          other.author == this.author &&
+          other.kind == this.kind &&
+          other.bookType == this.bookType &&
+          other.coverUrl == this.coverUrl &&
+          other.intro == this.intro &&
+          other.wordCount == this.wordCount &&
+          other.bookUrl == this.bookUrl &&
+          other.origin == this.origin &&
+          other.originName == this.originName &&
+          other.originsJson == this.originsJson &&
+          other.score == this.score &&
+          other.reason == this.reason &&
+          other.signalsJson == this.signalsJson &&
+          other.provenance == this.provenance &&
+          other.rank == this.rank &&
+          other.expiresAt == this.expiresAt);
+}
+
+class RecommendationItemsCompanion
+    extends UpdateCompanion<RecommendationItemRow> {
+  final Value<int> id;
+  final Value<String> runId;
+  final Value<String> bookKey;
+  final Value<String> title;
+  final Value<String?> author;
+  final Value<String?> kind;
+  final Value<int> bookType;
+  final Value<String?> coverUrl;
+  final Value<String?> intro;
+  final Value<String?> wordCount;
+  final Value<String> bookUrl;
+  final Value<String> origin;
+  final Value<String?> originName;
+  final Value<String> originsJson;
+  final Value<double> score;
+  final Value<String> reason;
+  final Value<String> signalsJson;
+  final Value<RecommendationProvenance> provenance;
+  final Value<int> rank;
+  final Value<int> expiresAt;
+  const RecommendationItemsCompanion({
+    this.id = const Value.absent(),
+    this.runId = const Value.absent(),
+    this.bookKey = const Value.absent(),
+    this.title = const Value.absent(),
+    this.author = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.bookType = const Value.absent(),
+    this.coverUrl = const Value.absent(),
+    this.intro = const Value.absent(),
+    this.wordCount = const Value.absent(),
+    this.bookUrl = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.originName = const Value.absent(),
+    this.originsJson = const Value.absent(),
+    this.score = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.signalsJson = const Value.absent(),
+    this.provenance = const Value.absent(),
+    this.rank = const Value.absent(),
+    this.expiresAt = const Value.absent(),
+  });
+  RecommendationItemsCompanion.insert({
+    this.id = const Value.absent(),
+    required String runId,
+    required String bookKey,
+    required String title,
+    this.author = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.bookType = const Value.absent(),
+    this.coverUrl = const Value.absent(),
+    this.intro = const Value.absent(),
+    this.wordCount = const Value.absent(),
+    required String bookUrl,
+    required String origin,
+    this.originName = const Value.absent(),
+    this.originsJson = const Value.absent(),
+    required double score,
+    required String reason,
+    required String signalsJson,
+    required RecommendationProvenance provenance,
+    required int rank,
+    required int expiresAt,
+  }) : runId = Value(runId),
+       bookKey = Value(bookKey),
+       title = Value(title),
+       bookUrl = Value(bookUrl),
+       origin = Value(origin),
+       score = Value(score),
+       reason = Value(reason),
+       signalsJson = Value(signalsJson),
+       provenance = Value(provenance),
+       rank = Value(rank),
+       expiresAt = Value(expiresAt);
+  static Insertable<RecommendationItemRow> custom({
+    Expression<int>? id,
+    Expression<String>? runId,
+    Expression<String>? bookKey,
+    Expression<String>? title,
+    Expression<String>? author,
+    Expression<String>? kind,
+    Expression<int>? bookType,
+    Expression<String>? coverUrl,
+    Expression<String>? intro,
+    Expression<String>? wordCount,
+    Expression<String>? bookUrl,
+    Expression<String>? origin,
+    Expression<String>? originName,
+    Expression<String>? originsJson,
+    Expression<double>? score,
+    Expression<String>? reason,
+    Expression<String>? signalsJson,
+    Expression<String>? provenance,
+    Expression<int>? rank,
+    Expression<int>? expiresAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (runId != null) 'runId': runId,
+      if (bookKey != null) 'bookKey': bookKey,
+      if (title != null) 'title': title,
+      if (author != null) 'author': author,
+      if (kind != null) 'kind': kind,
+      if (bookType != null) 'bookType': bookType,
+      if (coverUrl != null) 'coverUrl': coverUrl,
+      if (intro != null) 'intro': intro,
+      if (wordCount != null) 'wordCount': wordCount,
+      if (bookUrl != null) 'bookUrl': bookUrl,
+      if (origin != null) 'origin': origin,
+      if (originName != null) 'originName': originName,
+      if (originsJson != null) 'originsJson': originsJson,
+      if (score != null) 'score': score,
+      if (reason != null) 'reason': reason,
+      if (signalsJson != null) 'signalsJson': signalsJson,
+      if (provenance != null) 'provenance': provenance,
+      if (rank != null) 'rank': rank,
+      if (expiresAt != null) 'expiresAt': expiresAt,
+    });
+  }
+
+  RecommendationItemsCompanion copyWith({
+    Value<int>? id,
+    Value<String>? runId,
+    Value<String>? bookKey,
+    Value<String>? title,
+    Value<String?>? author,
+    Value<String?>? kind,
+    Value<int>? bookType,
+    Value<String?>? coverUrl,
+    Value<String?>? intro,
+    Value<String?>? wordCount,
+    Value<String>? bookUrl,
+    Value<String>? origin,
+    Value<String?>? originName,
+    Value<String>? originsJson,
+    Value<double>? score,
+    Value<String>? reason,
+    Value<String>? signalsJson,
+    Value<RecommendationProvenance>? provenance,
+    Value<int>? rank,
+    Value<int>? expiresAt,
+  }) {
+    return RecommendationItemsCompanion(
+      id: id ?? this.id,
+      runId: runId ?? this.runId,
+      bookKey: bookKey ?? this.bookKey,
+      title: title ?? this.title,
+      author: author ?? this.author,
+      kind: kind ?? this.kind,
+      bookType: bookType ?? this.bookType,
+      coverUrl: coverUrl ?? this.coverUrl,
+      intro: intro ?? this.intro,
+      wordCount: wordCount ?? this.wordCount,
+      bookUrl: bookUrl ?? this.bookUrl,
+      origin: origin ?? this.origin,
+      originName: originName ?? this.originName,
+      originsJson: originsJson ?? this.originsJson,
+      score: score ?? this.score,
+      reason: reason ?? this.reason,
+      signalsJson: signalsJson ?? this.signalsJson,
+      provenance: provenance ?? this.provenance,
+      rank: rank ?? this.rank,
+      expiresAt: expiresAt ?? this.expiresAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (runId.present) {
+      map['runId'] = Variable<String>(runId.value);
+    }
+    if (bookKey.present) {
+      map['bookKey'] = Variable<String>(bookKey.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (author.present) {
+      map['author'] = Variable<String>(author.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (bookType.present) {
+      map['bookType'] = Variable<int>(bookType.value);
+    }
+    if (coverUrl.present) {
+      map['coverUrl'] = Variable<String>(coverUrl.value);
+    }
+    if (intro.present) {
+      map['intro'] = Variable<String>(intro.value);
+    }
+    if (wordCount.present) {
+      map['wordCount'] = Variable<String>(wordCount.value);
+    }
+    if (bookUrl.present) {
+      map['bookUrl'] = Variable<String>(bookUrl.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (originName.present) {
+      map['originName'] = Variable<String>(originName.value);
+    }
+    if (originsJson.present) {
+      map['originsJson'] = Variable<String>(originsJson.value);
+    }
+    if (score.present) {
+      map['score'] = Variable<double>(score.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (signalsJson.present) {
+      map['signalsJson'] = Variable<String>(signalsJson.value);
+    }
+    if (provenance.present) {
+      map['provenance'] = Variable<String>(
+        $RecommendationItemsTable.$converterprovenance.toSql(provenance.value),
+      );
+    }
+    if (rank.present) {
+      map['rank'] = Variable<int>(rank.value);
+    }
+    if (expiresAt.present) {
+      map['expiresAt'] = Variable<int>(expiresAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('RecommendationItemsCompanion(')
+          ..write('id: $id, ')
+          ..write('runId: $runId, ')
+          ..write('bookKey: $bookKey, ')
+          ..write('title: $title, ')
+          ..write('author: $author, ')
+          ..write('kind: $kind, ')
+          ..write('bookType: $bookType, ')
+          ..write('coverUrl: $coverUrl, ')
+          ..write('intro: $intro, ')
+          ..write('wordCount: $wordCount, ')
+          ..write('bookUrl: $bookUrl, ')
+          ..write('origin: $origin, ')
+          ..write('originName: $originName, ')
+          ..write('originsJson: $originsJson, ')
+          ..write('score: $score, ')
+          ..write('reason: $reason, ')
+          ..write('signalsJson: $signalsJson, ')
+          ..write('provenance: $provenance, ')
+          ..write('rank: $rank, ')
+          ..write('expiresAt: $expiresAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -8733,6 +11283,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $BookmarksTable bookmarks = $BookmarksTable(this);
   late final $HighlightsTable highlights = $HighlightsTable(this);
   late final $AiFindRecordsTable aiFindRecords = $AiFindRecordsTable(this);
+  late final $ReadingStatusesTable readingStatuses = $ReadingStatusesTable(
+    this,
+  );
+  late final $RecommendationFeedbackTable recommendationFeedback =
+      $RecommendationFeedbackTable(this);
+  late final $RecommendationRunsTable recommendationRuns =
+      $RecommendationRunsTable(this);
+  late final $RecommendationItemsTable recommendationItems =
+      $RecommendationItemsTable(this);
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ChapterDao chapterDao = ChapterDao(this as AppDatabase);
   late final BookSourceDao bookSourceDao = BookSourceDao(this as AppDatabase);
@@ -8756,6 +11315,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final BookmarkDao bookmarkDao = BookmarkDao(this as AppDatabase);
   late final HighlightDao highlightDao = HighlightDao(this as AppDatabase);
   late final AiFindDao aiFindDao = AiFindDao(this as AppDatabase);
+  late final RecommendationDao recommendationDao = RecommendationDao(
+    this as AppDatabase,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -8778,6 +11340,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     bookmarks,
     highlights,
     aiFindRecords,
+    readingStatuses,
+    recommendationFeedback,
+    recommendationRuns,
+    recommendationItems,
   ];
 }
 
@@ -14534,6 +17100,1331 @@ typedef $$AiFindRecordsTableProcessedTableManager =
       AiFindRecord,
       PrefetchHooks Function()
     >;
+typedef $$ReadingStatusesTableCreateCompanionBuilder =
+    ReadingStatusesCompanion Function({
+      required String recordName,
+      Value<String?> bookUrl,
+      Value<BookReadingStatus?> status,
+      required int updatedAt,
+      Value<int?> lastChapterPromptedAt,
+      Value<int> rowid,
+    });
+typedef $$ReadingStatusesTableUpdateCompanionBuilder =
+    ReadingStatusesCompanion Function({
+      Value<String> recordName,
+      Value<String?> bookUrl,
+      Value<BookReadingStatus?> status,
+      Value<int> updatedAt,
+      Value<int?> lastChapterPromptedAt,
+      Value<int> rowid,
+    });
+
+class $$ReadingStatusesTableFilterComposer
+    extends Composer<_$AppDatabase, $ReadingStatusesTable> {
+  $$ReadingStatusesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<BookReadingStatus?, BookReadingStatus, String>
+  get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastChapterPromptedAt => $composableBuilder(
+    column: $table.lastChapterPromptedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReadingStatusesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ReadingStatusesTable> {
+  $$ReadingStatusesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastChapterPromptedAt => $composableBuilder(
+    column: $table.lastChapterPromptedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReadingStatusesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ReadingStatusesTable> {
+  $$ReadingStatusesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<BookReadingStatus?, String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get lastChapterPromptedAt => $composableBuilder(
+    column: $table.lastChapterPromptedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$ReadingStatusesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ReadingStatusesTable,
+          ReadingStatusRow,
+          $$ReadingStatusesTableFilterComposer,
+          $$ReadingStatusesTableOrderingComposer,
+          $$ReadingStatusesTableAnnotationComposer,
+          $$ReadingStatusesTableCreateCompanionBuilder,
+          $$ReadingStatusesTableUpdateCompanionBuilder,
+          (
+            ReadingStatusRow,
+            BaseReferences<
+              _$AppDatabase,
+              $ReadingStatusesTable,
+              ReadingStatusRow
+            >,
+          ),
+          ReadingStatusRow,
+          PrefetchHooks Function()
+        > {
+  $$ReadingStatusesTableTableManager(
+    _$AppDatabase db,
+    $ReadingStatusesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReadingStatusesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReadingStatusesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReadingStatusesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> recordName = const Value.absent(),
+                Value<String?> bookUrl = const Value.absent(),
+                Value<BookReadingStatus?> status = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int?> lastChapterPromptedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingStatusesCompanion(
+                recordName: recordName,
+                bookUrl: bookUrl,
+                status: status,
+                updatedAt: updatedAt,
+                lastChapterPromptedAt: lastChapterPromptedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String recordName,
+                Value<String?> bookUrl = const Value.absent(),
+                Value<BookReadingStatus?> status = const Value.absent(),
+                required int updatedAt,
+                Value<int?> lastChapterPromptedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReadingStatusesCompanion.insert(
+                recordName: recordName,
+                bookUrl: bookUrl,
+                status: status,
+                updatedAt: updatedAt,
+                lastChapterPromptedAt: lastChapterPromptedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ReadingStatusesTable, ReadingStatusRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $ReadingStatusesTable,
+                    ReadingStatusRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReadingStatusesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ReadingStatusesTable,
+      ReadingStatusRow,
+      $$ReadingStatusesTableFilterComposer,
+      $$ReadingStatusesTableOrderingComposer,
+      $$ReadingStatusesTableAnnotationComposer,
+      $$ReadingStatusesTableCreateCompanionBuilder,
+      $$ReadingStatusesTableUpdateCompanionBuilder,
+      (
+        ReadingStatusRow,
+        BaseReferences<_$AppDatabase, $ReadingStatusesTable, ReadingStatusRow>,
+      ),
+      ReadingStatusRow,
+      PrefetchHooks Function()
+    >;
+typedef $$RecommendationFeedbackTableCreateCompanionBuilder =
+    RecommendationFeedbackCompanion Function({
+      required String recordName,
+      Value<String?> bookUrl,
+      required String bookName,
+      Value<String?> author,
+      Value<String?> kind,
+      required RecommendationFeedbackAction action,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$RecommendationFeedbackTableUpdateCompanionBuilder =
+    RecommendationFeedbackCompanion Function({
+      Value<String> recordName,
+      Value<String?> bookUrl,
+      Value<String> bookName,
+      Value<String?> author,
+      Value<String?> kind,
+      Value<RecommendationFeedbackAction> action,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$RecommendationFeedbackTableFilterComposer
+    extends Composer<_$AppDatabase, $RecommendationFeedbackTable> {
+  $$RecommendationFeedbackTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    RecommendationFeedbackAction,
+    RecommendationFeedbackAction,
+    String
+  >
+  get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$RecommendationFeedbackTableOrderingComposer
+    extends Composer<_$AppDatabase, $RecommendationFeedbackTable> {
+  $$RecommendationFeedbackTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookName => $composableBuilder(
+    column: $table.bookName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$RecommendationFeedbackTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RecommendationFeedbackTable> {
+  $$RecommendationFeedbackTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get recordName => $composableBuilder(
+    column: $table.recordName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get bookName =>
+      $composableBuilder(column: $table.bookName, builder: (column) => column);
+
+  GeneratedColumn<String> get author =>
+      $composableBuilder(column: $table.author, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<RecommendationFeedbackAction, String>
+  get action =>
+      $composableBuilder(column: $table.action, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$RecommendationFeedbackTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RecommendationFeedbackTable,
+          RecommendationFeedbackRow,
+          $$RecommendationFeedbackTableFilterComposer,
+          $$RecommendationFeedbackTableOrderingComposer,
+          $$RecommendationFeedbackTableAnnotationComposer,
+          $$RecommendationFeedbackTableCreateCompanionBuilder,
+          $$RecommendationFeedbackTableUpdateCompanionBuilder,
+          (
+            RecommendationFeedbackRow,
+            BaseReferences<
+              _$AppDatabase,
+              $RecommendationFeedbackTable,
+              RecommendationFeedbackRow
+            >,
+          ),
+          RecommendationFeedbackRow,
+          PrefetchHooks Function()
+        > {
+  $$RecommendationFeedbackTableTableManager(
+    _$AppDatabase db,
+    $RecommendationFeedbackTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RecommendationFeedbackTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$RecommendationFeedbackTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$RecommendationFeedbackTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> recordName = const Value.absent(),
+                Value<String?> bookUrl = const Value.absent(),
+                Value<String> bookName = const Value.absent(),
+                Value<String?> author = const Value.absent(),
+                Value<String?> kind = const Value.absent(),
+                Value<RecommendationFeedbackAction> action =
+                    const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RecommendationFeedbackCompanion(
+                recordName: recordName,
+                bookUrl: bookUrl,
+                bookName: bookName,
+                author: author,
+                kind: kind,
+                action: action,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String recordName,
+                Value<String?> bookUrl = const Value.absent(),
+                required String bookName,
+                Value<String?> author = const Value.absent(),
+                Value<String?> kind = const Value.absent(),
+                required RecommendationFeedbackAction action,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => RecommendationFeedbackCompanion.insert(
+                recordName: recordName,
+                bookUrl: bookUrl,
+                bookName: bookName,
+                author: author,
+                kind: kind,
+                action: action,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $RecommendationFeedbackTable,
+                    RecommendationFeedbackRow
+                  >(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $RecommendationFeedbackTable,
+                    RecommendationFeedbackRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$RecommendationFeedbackTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RecommendationFeedbackTable,
+      RecommendationFeedbackRow,
+      $$RecommendationFeedbackTableFilterComposer,
+      $$RecommendationFeedbackTableOrderingComposer,
+      $$RecommendationFeedbackTableAnnotationComposer,
+      $$RecommendationFeedbackTableCreateCompanionBuilder,
+      $$RecommendationFeedbackTableUpdateCompanionBuilder,
+      (
+        RecommendationFeedbackRow,
+        BaseReferences<
+          _$AppDatabase,
+          $RecommendationFeedbackTable,
+          RecommendationFeedbackRow
+        >,
+      ),
+      RecommendationFeedbackRow,
+      PrefetchHooks Function()
+    >;
+typedef $$RecommendationRunsTableCreateCompanionBuilder =
+    RecommendationRunsCompanion Function({
+      required String id,
+      required int createdAt,
+      required int expiresAt,
+      required String profileHash,
+      required String profileJson,
+      Value<String> seedsJson,
+      Value<bool> aiRerankEnabled,
+      Value<String?> aiModel,
+      Value<String?> aiError,
+      Value<int> rowid,
+    });
+typedef $$RecommendationRunsTableUpdateCompanionBuilder =
+    RecommendationRunsCompanion Function({
+      Value<String> id,
+      Value<int> createdAt,
+      Value<int> expiresAt,
+      Value<String> profileHash,
+      Value<String> profileJson,
+      Value<String> seedsJson,
+      Value<bool> aiRerankEnabled,
+      Value<String?> aiModel,
+      Value<String?> aiError,
+      Value<int> rowid,
+    });
+
+class $$RecommendationRunsTableFilterComposer
+    extends Composer<_$AppDatabase, $RecommendationRunsTable> {
+  $$RecommendationRunsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileHash => $composableBuilder(
+    column: $table.profileHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seedsJson => $composableBuilder(
+    column: $table.seedsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get aiRerankEnabled => $composableBuilder(
+    column: $table.aiRerankEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiModel => $composableBuilder(
+    column: $table.aiModel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiError => $composableBuilder(
+    column: $table.aiError,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$RecommendationRunsTableOrderingComposer
+    extends Composer<_$AppDatabase, $RecommendationRunsTable> {
+  $$RecommendationRunsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileHash => $composableBuilder(
+    column: $table.profileHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seedsJson => $composableBuilder(
+    column: $table.seedsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get aiRerankEnabled => $composableBuilder(
+    column: $table.aiRerankEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get aiModel => $composableBuilder(
+    column: $table.aiModel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get aiError => $composableBuilder(
+    column: $table.aiError,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$RecommendationRunsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RecommendationRunsTable> {
+  $$RecommendationRunsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<int> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+
+  GeneratedColumn<String> get profileHash => $composableBuilder(
+    column: $table.profileHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get profileJson => $composableBuilder(
+    column: $table.profileJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get seedsJson =>
+      $composableBuilder(column: $table.seedsJson, builder: (column) => column);
+
+  GeneratedColumn<bool> get aiRerankEnabled => $composableBuilder(
+    column: $table.aiRerankEnabled,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get aiModel =>
+      $composableBuilder(column: $table.aiModel, builder: (column) => column);
+
+  GeneratedColumn<String> get aiError =>
+      $composableBuilder(column: $table.aiError, builder: (column) => column);
+}
+
+class $$RecommendationRunsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RecommendationRunsTable,
+          RecommendationRunRow,
+          $$RecommendationRunsTableFilterComposer,
+          $$RecommendationRunsTableOrderingComposer,
+          $$RecommendationRunsTableAnnotationComposer,
+          $$RecommendationRunsTableCreateCompanionBuilder,
+          $$RecommendationRunsTableUpdateCompanionBuilder,
+          (
+            RecommendationRunRow,
+            BaseReferences<
+              _$AppDatabase,
+              $RecommendationRunsTable,
+              RecommendationRunRow
+            >,
+          ),
+          RecommendationRunRow,
+          PrefetchHooks Function()
+        > {
+  $$RecommendationRunsTableTableManager(
+    _$AppDatabase db,
+    $RecommendationRunsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RecommendationRunsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$RecommendationRunsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$RecommendationRunsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> expiresAt = const Value.absent(),
+                Value<String> profileHash = const Value.absent(),
+                Value<String> profileJson = const Value.absent(),
+                Value<String> seedsJson = const Value.absent(),
+                Value<bool> aiRerankEnabled = const Value.absent(),
+                Value<String?> aiModel = const Value.absent(),
+                Value<String?> aiError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RecommendationRunsCompanion(
+                id: id,
+                createdAt: createdAt,
+                expiresAt: expiresAt,
+                profileHash: profileHash,
+                profileJson: profileJson,
+                seedsJson: seedsJson,
+                aiRerankEnabled: aiRerankEnabled,
+                aiModel: aiModel,
+                aiError: aiError,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required int createdAt,
+                required int expiresAt,
+                required String profileHash,
+                required String profileJson,
+                Value<String> seedsJson = const Value.absent(),
+                Value<bool> aiRerankEnabled = const Value.absent(),
+                Value<String?> aiModel = const Value.absent(),
+                Value<String?> aiError = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => RecommendationRunsCompanion.insert(
+                id: id,
+                createdAt: createdAt,
+                expiresAt: expiresAt,
+                profileHash: profileHash,
+                profileJson: profileJson,
+                seedsJson: seedsJson,
+                aiRerankEnabled: aiRerankEnabled,
+                aiModel: aiModel,
+                aiError: aiError,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$RecommendationRunsTable, RecommendationRunRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $RecommendationRunsTable,
+                    RecommendationRunRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$RecommendationRunsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RecommendationRunsTable,
+      RecommendationRunRow,
+      $$RecommendationRunsTableFilterComposer,
+      $$RecommendationRunsTableOrderingComposer,
+      $$RecommendationRunsTableAnnotationComposer,
+      $$RecommendationRunsTableCreateCompanionBuilder,
+      $$RecommendationRunsTableUpdateCompanionBuilder,
+      (
+        RecommendationRunRow,
+        BaseReferences<
+          _$AppDatabase,
+          $RecommendationRunsTable,
+          RecommendationRunRow
+        >,
+      ),
+      RecommendationRunRow,
+      PrefetchHooks Function()
+    >;
+typedef $$RecommendationItemsTableCreateCompanionBuilder =
+    RecommendationItemsCompanion Function({
+      Value<int> id,
+      required String runId,
+      required String bookKey,
+      required String title,
+      Value<String?> author,
+      Value<String?> kind,
+      Value<int> bookType,
+      Value<String?> coverUrl,
+      Value<String?> intro,
+      Value<String?> wordCount,
+      required String bookUrl,
+      required String origin,
+      Value<String?> originName,
+      Value<String> originsJson,
+      required double score,
+      required String reason,
+      required String signalsJson,
+      required RecommendationProvenance provenance,
+      required int rank,
+      required int expiresAt,
+    });
+typedef $$RecommendationItemsTableUpdateCompanionBuilder =
+    RecommendationItemsCompanion Function({
+      Value<int> id,
+      Value<String> runId,
+      Value<String> bookKey,
+      Value<String> title,
+      Value<String?> author,
+      Value<String?> kind,
+      Value<int> bookType,
+      Value<String?> coverUrl,
+      Value<String?> intro,
+      Value<String?> wordCount,
+      Value<String> bookUrl,
+      Value<String> origin,
+      Value<String?> originName,
+      Value<String> originsJson,
+      Value<double> score,
+      Value<String> reason,
+      Value<String> signalsJson,
+      Value<RecommendationProvenance> provenance,
+      Value<int> rank,
+      Value<int> expiresAt,
+    });
+
+class $$RecommendationItemsTableFilterComposer
+    extends Composer<_$AppDatabase, $RecommendationItemsTable> {
+  $$RecommendationItemsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get runId => $composableBuilder(
+    column: $table.runId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bookType => $composableBuilder(
+    column: $table.bookType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get coverUrl => $composableBuilder(
+    column: $table.coverUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get intro => $composableBuilder(
+    column: $table.intro,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get wordCount => $composableBuilder(
+    column: $table.wordCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originName => $composableBuilder(
+    column: $table.originName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originsJson => $composableBuilder(
+    column: $table.originsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get score => $composableBuilder(
+    column: $table.score,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get signalsJson => $composableBuilder(
+    column: $table.signalsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    RecommendationProvenance,
+    RecommendationProvenance,
+    String
+  >
+  get provenance => $composableBuilder(
+    column: $table.provenance,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<int> get rank => $composableBuilder(
+    column: $table.rank,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$RecommendationItemsTableOrderingComposer
+    extends Composer<_$AppDatabase, $RecommendationItemsTable> {
+  $$RecommendationItemsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get runId => $composableBuilder(
+    column: $table.runId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bookType => $composableBuilder(
+    column: $table.bookType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get coverUrl => $composableBuilder(
+    column: $table.coverUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get intro => $composableBuilder(
+    column: $table.intro,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get wordCount => $composableBuilder(
+    column: $table.wordCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookUrl => $composableBuilder(
+    column: $table.bookUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originName => $composableBuilder(
+    column: $table.originName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originsJson => $composableBuilder(
+    column: $table.originsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get score => $composableBuilder(
+    column: $table.score,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get signalsJson => $composableBuilder(
+    column: $table.signalsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get provenance => $composableBuilder(
+    column: $table.provenance,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rank => $composableBuilder(
+    column: $table.rank,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get expiresAt => $composableBuilder(
+    column: $table.expiresAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$RecommendationItemsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $RecommendationItemsTable> {
+  $$RecommendationItemsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get runId =>
+      $composableBuilder(column: $table.runId, builder: (column) => column);
+
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get author =>
+      $composableBuilder(column: $table.author, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get bookType =>
+      $composableBuilder(column: $table.bookType, builder: (column) => column);
+
+  GeneratedColumn<String> get coverUrl =>
+      $composableBuilder(column: $table.coverUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get intro =>
+      $composableBuilder(column: $table.intro, builder: (column) => column);
+
+  GeneratedColumn<String> get wordCount =>
+      $composableBuilder(column: $table.wordCount, builder: (column) => column);
+
+  GeneratedColumn<String> get bookUrl =>
+      $composableBuilder(column: $table.bookUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get originName => $composableBuilder(
+    column: $table.originName,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get originsJson => $composableBuilder(
+    column: $table.originsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get score =>
+      $composableBuilder(column: $table.score, builder: (column) => column);
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get signalsJson => $composableBuilder(
+    column: $table.signalsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<RecommendationProvenance, String>
+  get provenance => $composableBuilder(
+    column: $table.provenance,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get rank =>
+      $composableBuilder(column: $table.rank, builder: (column) => column);
+
+  GeneratedColumn<int> get expiresAt =>
+      $composableBuilder(column: $table.expiresAt, builder: (column) => column);
+}
+
+class $$RecommendationItemsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $RecommendationItemsTable,
+          RecommendationItemRow,
+          $$RecommendationItemsTableFilterComposer,
+          $$RecommendationItemsTableOrderingComposer,
+          $$RecommendationItemsTableAnnotationComposer,
+          $$RecommendationItemsTableCreateCompanionBuilder,
+          $$RecommendationItemsTableUpdateCompanionBuilder,
+          (
+            RecommendationItemRow,
+            BaseReferences<
+              _$AppDatabase,
+              $RecommendationItemsTable,
+              RecommendationItemRow
+            >,
+          ),
+          RecommendationItemRow,
+          PrefetchHooks Function()
+        > {
+  $$RecommendationItemsTableTableManager(
+    _$AppDatabase db,
+    $RecommendationItemsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$RecommendationItemsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$RecommendationItemsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$RecommendationItemsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> runId = const Value.absent(),
+                Value<String> bookKey = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> author = const Value.absent(),
+                Value<String?> kind = const Value.absent(),
+                Value<int> bookType = const Value.absent(),
+                Value<String?> coverUrl = const Value.absent(),
+                Value<String?> intro = const Value.absent(),
+                Value<String?> wordCount = const Value.absent(),
+                Value<String> bookUrl = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String?> originName = const Value.absent(),
+                Value<String> originsJson = const Value.absent(),
+                Value<double> score = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<String> signalsJson = const Value.absent(),
+                Value<RecommendationProvenance> provenance =
+                    const Value.absent(),
+                Value<int> rank = const Value.absent(),
+                Value<int> expiresAt = const Value.absent(),
+              }) => RecommendationItemsCompanion(
+                id: id,
+                runId: runId,
+                bookKey: bookKey,
+                title: title,
+                author: author,
+                kind: kind,
+                bookType: bookType,
+                coverUrl: coverUrl,
+                intro: intro,
+                wordCount: wordCount,
+                bookUrl: bookUrl,
+                origin: origin,
+                originName: originName,
+                originsJson: originsJson,
+                score: score,
+                reason: reason,
+                signalsJson: signalsJson,
+                provenance: provenance,
+                rank: rank,
+                expiresAt: expiresAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String runId,
+                required String bookKey,
+                required String title,
+                Value<String?> author = const Value.absent(),
+                Value<String?> kind = const Value.absent(),
+                Value<int> bookType = const Value.absent(),
+                Value<String?> coverUrl = const Value.absent(),
+                Value<String?> intro = const Value.absent(),
+                Value<String?> wordCount = const Value.absent(),
+                required String bookUrl,
+                required String origin,
+                Value<String?> originName = const Value.absent(),
+                Value<String> originsJson = const Value.absent(),
+                required double score,
+                required String reason,
+                required String signalsJson,
+                required RecommendationProvenance provenance,
+                required int rank,
+                required int expiresAt,
+              }) => RecommendationItemsCompanion.insert(
+                id: id,
+                runId: runId,
+                bookKey: bookKey,
+                title: title,
+                author: author,
+                kind: kind,
+                bookType: bookType,
+                coverUrl: coverUrl,
+                intro: intro,
+                wordCount: wordCount,
+                bookUrl: bookUrl,
+                origin: origin,
+                originName: originName,
+                originsJson: originsJson,
+                score: score,
+                reason: reason,
+                signalsJson: signalsJson,
+                provenance: provenance,
+                rank: rank,
+                expiresAt: expiresAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$RecommendationItemsTable, RecommendationItemRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $RecommendationItemsTable,
+                    RecommendationItemRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$RecommendationItemsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $RecommendationItemsTable,
+      RecommendationItemRow,
+      $$RecommendationItemsTableFilterComposer,
+      $$RecommendationItemsTableOrderingComposer,
+      $$RecommendationItemsTableAnnotationComposer,
+      $$RecommendationItemsTableCreateCompanionBuilder,
+      $$RecommendationItemsTableUpdateCompanionBuilder,
+      (
+        RecommendationItemRow,
+        BaseReferences<
+          _$AppDatabase,
+          $RecommendationItemsTable,
+          RecommendationItemRow
+        >,
+      ),
+      RecommendationItemRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -14572,4 +18463,15 @@ class $AppDatabaseManager {
       $$HighlightsTableTableManager(_db, _db.highlights);
   $$AiFindRecordsTableTableManager get aiFindRecords =>
       $$AiFindRecordsTableTableManager(_db, _db.aiFindRecords);
+  $$ReadingStatusesTableTableManager get readingStatuses =>
+      $$ReadingStatusesTableTableManager(_db, _db.readingStatuses);
+  $$RecommendationFeedbackTableTableManager get recommendationFeedback =>
+      $$RecommendationFeedbackTableTableManager(
+        _db,
+        _db.recommendationFeedback,
+      );
+  $$RecommendationRunsTableTableManager get recommendationRuns =>
+      $$RecommendationRunsTableTableManager(_db, _db.recommendationRuns);
+  $$RecommendationItemsTableTableManager get recommendationItems =>
+      $$RecommendationItemsTableTableManager(_db, _db.recommendationItems);
 }
