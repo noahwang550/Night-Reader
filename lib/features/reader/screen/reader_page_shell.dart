@@ -407,6 +407,7 @@ class ReaderPageShell extends StatelessWidget {
         left: math.max(12, paddingHorizontal),
         right: math.max(12, paddingHorizontal),
         banner: qualityBanner,
+        controlsVisible: controlsVisible,
         child: ReaderSidePanel(
           controller: chapterPanelController,
           panel: chapterPanel,
@@ -603,6 +604,7 @@ class _QualityBannerOverlay extends StatefulWidget {
   const _QualityBannerOverlay({
     required this.child,
     required this.banner,
+    required this.controlsVisible,
     required this.top,
     required this.left,
     required this.right,
@@ -610,6 +612,7 @@ class _QualityBannerOverlay extends StatefulWidget {
 
   final Widget child;
   final Widget? banner;
+  final ValueListenable<bool> controlsVisible;
   final double top;
   final double left;
   final double right;
@@ -632,13 +635,21 @@ class _QualityBannerOverlayState extends State<_QualityBannerOverlay> {
     return OverlayPortal(
       controller: _controller,
       overlayChildBuilder: (context) {
-        final banner = widget.banner;
-        if (banner == null) return const SizedBox.shrink();
-        return Positioned(
-          top: widget.top,
-          left: widget.left,
-          right: widget.right,
-          child: banner,
+        return ValueListenableBuilder<bool>(
+          valueListenable: widget.controlsVisible,
+          builder: (_, controlsVisible, _) {
+            final banner = widget.banner;
+            // 選單開著時讓出上方的按鈕，不被橫幅擋住點擊。
+            if (banner == null || controlsVisible) {
+              return const SizedBox.shrink();
+            }
+            return Positioned(
+              top: widget.top,
+              left: widget.left,
+              right: widget.right,
+              child: banner,
+            );
+          },
         );
       },
       child: widget.child,
