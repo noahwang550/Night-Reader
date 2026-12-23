@@ -55,36 +55,55 @@ class ReplaceRule {
     return timeoutMillisecond <= 0 ? 3000 : timeoutMillisecond;
   }
 
-  bool matchesScope({required String bookName, required String bookOrigin}) {
+  bool matchesScope({
+    required String bookName,
+    required String bookOrigin,
+    String? bookUrl,
+  }) {
     final includeScope = scope?.trim();
     final includeMatched =
         includeScope == null ||
         includeScope.isEmpty ||
         _containsNonEmpty(includeScope, bookName) ||
-        _containsNonEmpty(includeScope, bookOrigin);
+        _containsNonEmpty(includeScope, bookOrigin) ||
+        _containsNonEmpty(includeScope, bookUrl ?? '');
     if (!includeMatched) return false;
 
     final exclude = excludeScope?.trim();
     if (exclude == null || exclude.isEmpty) return true;
     return !_containsNonEmpty(exclude, bookName) &&
-        !_containsNonEmpty(exclude, bookOrigin);
+        !_containsNonEmpty(exclude, bookOrigin) &&
+        !_containsNonEmpty(exclude, bookUrl ?? '');
   }
 
   bool appliesToContent({
     required String bookName,
     required String bookOrigin,
+    String? bookUrl,
   }) {
     return isEnabled &&
         scopeContent &&
         pattern.isNotEmpty &&
-        matchesScope(bookName: bookName, bookOrigin: bookOrigin);
+        matchesScope(
+          bookName: bookName,
+          bookOrigin: bookOrigin,
+          bookUrl: bookUrl,
+        );
   }
 
-  bool appliesToTitle({required String bookName, required String bookOrigin}) {
+  bool appliesToTitle({
+    required String bookName,
+    required String bookOrigin,
+    String? bookUrl,
+  }) {
     return isEnabled &&
         scopeTitle &&
         pattern.isNotEmpty &&
-        matchesScope(bookName: bookName, bookOrigin: bookOrigin);
+        matchesScope(
+          bookName: bookName,
+          bookOrigin: bookOrigin,
+          bookUrl: bookUrl,
+        );
   }
 
   String getDisplayNameGroup() {

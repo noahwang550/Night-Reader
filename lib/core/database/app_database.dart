@@ -42,6 +42,7 @@ import 'dao/search_book_dao.dart';
 import 'dao/download_dao.dart';
 import 'dao/search_keyword_dao.dart';
 import 'dao/reader_chapter_content_dao.dart';
+import 'dao/content_quality_dao.dart';
 
 part 'app_database.g.dart';
 
@@ -64,6 +65,12 @@ part 'app_database.g.dart';
     Bookmarks,
     Highlights,
     AiFindRecords,
+    ChapterQualityEntries,
+    ChapterContentVersions,
+    ChapterRawSnapshots,
+    ChapterVerificationCaches,
+    SourceQualityStats,
+    BookFingerprints,
   ],
   daos: [
     BookDao,
@@ -82,6 +89,7 @@ part 'app_database.g.dart';
     BookmarkDao,
     HighlightDao,
     AiFindDao,
+    ContentQualityDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -119,13 +127,14 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
       await m.createAll();
       await _createPerformanceIndexes();
+      await _createQualityIndexes();
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -262,6 +271,15 @@ class AppDatabase extends _$AppDatabase {
         // 建的分組各發一個，Legado 的固定分組不發。
         await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
         await _fillBookGroupSyncIds();
+      }
+      if (from < 25) {
+        await m.createTable(chapterQualityEntries);
+        await m.createTable(chapterContentVersions);
+        await m.createTable(chapterRawSnapshots);
+        await m.createTable(chapterVerificationCaches);
+        await m.createTable(sourceQualityStats);
+        await m.createTable(bookFingerprints);
+        await _createQualityIndexes();
       }
     },
     beforeOpen: (_) async {
@@ -495,6 +513,33 @@ class AppDatabase extends _$AppDatabase {
     for (final statement in _performanceIndexStatements) {
       await customStatement(statement);
     }
+  }
+
+  Future<void> _createQualityIndexes() async {
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_quality_book '
+      'ON chapter_quality_entries (origin, bookUrl)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_quality_simhash '
+      'ON chapter_quality_entries (simhash)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_versions_book '
+      'ON chapter_content_versions (origin, bookUrl, chapterIndex)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_raw_snapshots_book '
+      'ON chapter_raw_snapshots (origin, bookUrl, chapterIndex)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_raw_snapshots_expires '
+      'ON chapter_raw_snapshots (expiresAt)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_chapter_verification_expires '
+      'ON chapter_verification_caches (expiresAt)',
+    );
   }
 
   static const String _chaptersIndexStatement = '''

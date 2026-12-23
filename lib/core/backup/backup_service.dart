@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
@@ -131,6 +132,13 @@ class BackupService {
           if (entry.isReady && shelfOrigins[entry.bookUrl] == entry.origin)
             entry,
       ]);
+      if (getIt.isRegistered<ContentQualityDao>()) {
+        await _writeJson(backupFolder, 'chapterQuality.json', [
+          for (final record
+              in await getIt<ContentQualityDao>().getAllQualityRecords())
+            if (shelfOrigins[record.bookUrl] == record.origin) record.toJson(),
+        ]);
+      }
       await _writeJson(
         backupFolder,
         'readRecord.json',

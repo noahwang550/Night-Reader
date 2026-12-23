@@ -33,10 +33,12 @@ import 'package:uuid/uuid.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:path/path.dart' as p;
@@ -95,6 +97,9 @@ class RestoreService {
   final ReadRecordDao _readRecordDao = getIt<ReadRecordDao>();
   final ReaderChapterContentDao _chapterContentDao =
       getIt<ReaderChapterContentDao>();
+  ContentQualityDao? get _qualityDao => getIt.isRegistered<ContentQualityDao>()
+      ? getIt<ContentQualityDao>()
+      : null;
 
   /// 從備份包 (ZIP) 恢復所有數據
   ///
@@ -330,6 +335,7 @@ class RestoreService {
     'downloadTasks.json',
     'readerChapterContent.json',
     'readerChapterContents.json',
+    'chapterQuality.json',
   };
 
   /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
@@ -706,6 +712,14 @@ class RestoreService {
             final entry = ReaderChapterContentEntry.fromJson(item);
             await _chapterContentDao.upsertEntry(entry);
             await BookIllustrationStorage.markUnfetchedIfIllustrated(entry);
+            break;
+          case 'chapterQuality.json':
+            final qualityDao = _qualityDao;
+            if (qualityDao != null) {
+              await qualityDao.upsertQualityRecord(
+                ChapterQualityRecord.fromJson(item),
+              );
+            }
             break;
         }
       }
