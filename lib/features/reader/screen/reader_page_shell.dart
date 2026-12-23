@@ -261,10 +261,14 @@ class ReaderPageShell extends StatelessWidget {
     this.onMenuHidden,
     this.onChapterPanelChanged,
     this.onChapterPanelClosed,
+    this.qualityBanner,
   });
 
   final Book book;
   final Widget content;
+
+  /// 正文異常／已修復提示；null 或內容自行藏起來時不佔位。
+  final Widget? qualityBanner;
 
   /// 左側的目錄面板與開關它的遙控器（[ReaderSidePanel]）。
   final ReaderChaptersDrawer chapterPanel;
@@ -510,6 +514,13 @@ class ReaderPageShell extends StatelessWidget {
                     onDismiss: onDismissControls,
                   ),
                 ),
+                if (qualityBanner != null)
+                  Positioned(
+                    top: layout.contentTop + 6,
+                    left: math.max(12, paddingHorizontal),
+                    right: math.max(12, paddingHorizontal),
+                    child: qualityBanner!,
+                  ),
                 Positioned.fill(
                   // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
                   // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同

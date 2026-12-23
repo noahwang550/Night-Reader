@@ -4,7 +4,11 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
+import 'package:night_reader/features/reader/screen/reader_quality_banner.dart';
+import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -634,6 +638,19 @@ class _ReaderPageState extends State<ReaderPage>
         progressListenable: _progress,
         navigation: navigation,
         menuStatus: _menuStatus,
+        qualityBanner: runtime == null
+            ? null
+            : ValueListenableBuilder<ChapterQualitySummary?>(
+                valueListenable: runtime.chapterQuality,
+                builder: (_, quality, _) => ReaderQualityBanner(
+                  summary: quality,
+                  onOpenRepair: () => unawaited(_showRepairPanelForCurrent()),
+                  onViewOriginal: () => unawaited(_previewOriginalForCurrent()),
+                  onRefetch: () => unawaited(_quickRefetchCurrent()),
+                  onFetchAlternative: () =>
+                      unawaited(_quickFetchAlternativeCurrent()),
+                ),
+              ),
         hideStatusBar: input.hideStatusBar,
         headerInfo: input.headerInfo,
         footerInfo: input.footerInfo,
@@ -1081,6 +1098,105 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   /// 點書源膠囊：用瀏覽器開正在讀的這一章（同 Legado 點章節網址）。
+  Future<void> _reloadAfterContentRepair() async {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    try {
+      await runtime.reloadContentPreservingLocation();
+    } catch (error) {
+      _showNotice('重新載入正文失敗：$error');
+    }
+  }
+
+  Future<void> _showRepairPanelForCurrent() async {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    final index = _chapterInfo.currentChapterIndex(runtime);
+    final chapter = _chapterInfo.chapterAt(index);
+    final summary =
+        runtime.chapterQuality.value ?? runtime.repository.qualityFor(index);
+    final integrity = runtime.repository.integrityService;
+    if (chapter == null || summary == null || integrity == null) {
+      _showNotice('目前章節沒有可處理的異常');
+      return;
+    }
+    await showChapterRepairSheet(
+      context: context,
+      book: widget.book,
+      chapter: chapter,
+      chapterIndex: index,
+      chapterCount: runtime.chapterCount,
+      summary: summary,
+      integrity: integrity,
+      onContentChanged: _reloadAfterContentRepair,
+      onWholeBookSwitch: widget.book.isLocal ? null : _changeSource.show,
+      onRefetch: () => runtime.repository.refetchCurrentChapter(index),
+      onFetchAlternative: () =>
+          runtime.repository.fetchAlternativeForChapter(index),
+    );
+  }
+
+  Future<void> _previewOriginalForCurrent() async {
+    final runtime = _host.runtime;
+    if (runtime == null || !mounted) return;
+    final index = _chapterInfo.currentChapterIndex(runtime);
+    final repository = runtime.repository;
+    if (repository.integrityService == null) return;
+    try {
+      final original = await repository.originalContentForChapter(index);
+      if (!mounted) return;
+      if (original == null) {
+        _showNotice('找不到原始內容');
+        return;
+      }
+      await showAppAlert<void>(
+        context: context,
+        title: '原始內容',
+        content: SizedBox(
+          height: 280,
+          child: SingleChildScrollView(child: UiText(original)),
+        ),
+        actions: const [AppAlertAction(label: '關閉', value: null)],
+      );
+    } catch (error) {
+      _showNotice('讀取原始內容失敗：$error');
+    }
+  }
+
+  Future<void> _quickRefetchCurrent() async {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    final index = _chapterInfo.currentChapterIndex(runtime);
+    if (runtime.repository.integrityService == null) return;
+    try {
+      final outcome = await runtime.repository.refetchCurrentChapter(index);
+      await _reloadAfterContentRepair();
+      _showNotice(
+        outcome.summary.isAbnormal
+            ? '已重新抓取，仍有警告：${outcome.summary.primaryReason}'
+            : '已重新抓取',
+      );
+    } catch (error) {
+      _showNotice('重新抓取失敗：$error');
+    }
+  }
+
+  Future<void> _quickFetchAlternativeCurrent() async {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    final index = _chapterInfo.currentChapterIndex(runtime);
+    if (runtime.repository.integrityService == null) return;
+    try {
+      final outcome = await runtime.repository.fetchAlternativeForChapter(
+        index,
+      );
+      await _reloadAfterContentRepair();
+      _showNotice('已從「${outcome.summary.displayedSourceName ?? '替代書源'}」取得本章');
+    } catch (error) {
+      _showNotice('換源取得本章失敗：$error');
+    }
+  }
+
   void _openChapterWeb() {
     final runtime = _host.runtime;
     final index = _chapterInfo.currentChapterIndex(runtime);

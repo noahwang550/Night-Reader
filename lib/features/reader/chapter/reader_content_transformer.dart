@@ -728,6 +728,7 @@ class ReaderContentTransformer {
       'chapterIndex': chapterIndex,
       'bookName': book.name,
       'bookOrigin': book.origin,
+      'bookUrl': book.bookUrl,
       'chapterTitle': chapter.title,
       'rawContent': rawContent,
       'rulesJson': enabledRules.map((rule) => rule.toJson()).toList(),
@@ -760,6 +761,7 @@ class ReaderContentTransformer {
       'chapterIndex': chapter.index,
       'bookName': book.name,
       'bookOrigin': book.origin,
+      'bookUrl': book.bookUrl,
       'chapterTitle': chapter.title,
       'rawContent': rawContent,
       'rulesJson': enabledRules.map((rule) => rule.toJson()).toList(),
@@ -782,16 +784,18 @@ class ReaderContentTransformer {
   }) {
     final bookName = args['bookName'] as String? ?? '';
     final bookOrigin = args['bookOrigin'] as String? ?? '';
+    final bookUrl = args['bookUrl'] as String?;
     final chapterTitle = args['chapterTitle'] as String? ?? '';
     final rawContent = args['rawContent'] as String? ?? '';
     final useReplaceRules = args['useReplaceRules'] as bool? ?? true;
     final reSegmentEnabled = args['reSegmentEnabled'] as bool? ?? true;
     final convertType = args['chineseConvertType'] as int? ?? 0;
     final rules = _rulesFrom(args);
-    final titleRules = _titleRulesOf(rules, bookName, bookOrigin);
+    final titleRules = _titleRulesOf(rules, bookName, bookOrigin, bookUrl);
     final content = _processContent(
       bookName: bookName,
       bookOrigin: bookOrigin,
+      bookUrl: bookUrl,
       chapterTitle: chapterTitle,
       rawContent: rawContent,
       rules: rules,
@@ -835,6 +839,7 @@ class ReaderContentTransformer {
       'includeSelectionAlignment': includeSelectionAlignment,
       'bookName': book.name,
       'bookOrigin': book.origin,
+      'bookUrl': book.bookUrl,
       'chapterTitle': chapter.title,
       'rawContent': rawContent,
       'rulesJson': enabledRules.map((rule) => rule.toJson()).toList(),
@@ -866,6 +871,7 @@ class ReaderContentTransformer {
   }) {
     final bookName = args['bookName'] as String? ?? '';
     final bookOrigin = args['bookOrigin'] as String? ?? '';
+    final bookUrl = args['bookUrl'] as String?;
     final chapterTitle = args['chapterTitle'] as String? ?? '';
     final rules = _rulesFrom(args);
     final useReplaceRules = args['useReplaceRules'] as bool? ?? true;
@@ -883,10 +889,11 @@ class ReaderContentTransformer {
     final text = _applyRules(
       bookName: bookName,
       bookOrigin: bookOrigin,
+      bookUrl: bookUrl,
       chapterTitle: chapterTitle,
       rawContent: extracted.text,
       rules: rules,
-      titleRules: _titleRulesOf(rules, bookName, bookOrigin),
+      titleRules: _titleRulesOf(rules, bookName, bookOrigin, bookUrl),
       useReplaceRules: useReplaceRules,
       reSegmentEnabled: args['reSegmentEnabled'] as bool? ?? true,
       convertType: args['chineseConvertType'] as int? ?? 0,
@@ -993,10 +1000,14 @@ class ReaderContentTransformer {
     List<ReplaceRule> rules,
     String bookName,
     String bookOrigin,
+    String? bookUrl,
   ) => rules
       .where(
-        (rule) =>
-            rule.appliesToTitle(bookName: bookName, bookOrigin: bookOrigin),
+        (rule) => rule.appliesToTitle(
+          bookName: bookName,
+          bookOrigin: bookOrigin,
+          bookUrl: bookUrl,
+        ),
       )
       .toList(growable: false);
 
@@ -1006,6 +1017,7 @@ class ReaderContentTransformer {
   static String _processContent({
     required String bookName,
     required String bookOrigin,
+    String? bookUrl,
     required String chapterTitle,
     required String rawContent,
     required List<ReplaceRule> rules,
@@ -1020,6 +1032,7 @@ class ReaderContentTransformer {
         _applyRules(
           bookName: bookName,
           bookOrigin: bookOrigin,
+          bookUrl: bookUrl,
           chapterTitle: chapterTitle,
           rawContent: rawContent,
           rules: rules,
@@ -1052,6 +1065,7 @@ class ReaderContentTransformer {
   static String _applyRules({
     required String bookName,
     required String bookOrigin,
+    String? bookUrl,
     required String chapterTitle,
     required String rawContent,
     required List<ReplaceRule> rules,
@@ -1138,8 +1152,11 @@ class ReaderContentTransformer {
       content = _applyEach(
         buffer.toString(),
         rules.where(
-          (rule) =>
-              rule.appliesToContent(bookName: bookName, bookOrigin: bookOrigin),
+          (rule) => rule.appliesToContent(
+            bookName: bookName,
+            bookOrigin: bookOrigin,
+            bookUrl: bookUrl,
+          ),
         ),
         [convertType],
         onRule: onRule,

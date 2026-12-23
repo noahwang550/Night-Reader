@@ -88,6 +88,75 @@ Future<String> runRepairJs(
   return '$result$note\n# 這段程式送出的請求\n$sent${cut ? '…（後面省略）' : ''}';
 }
 
+class RepairReplayResult {
+  const RepairReplayResult({
+    required this.ok,
+    required this.content,
+    this.error,
+  });
+
+  final bool ok;
+  final String content;
+  final String? error;
+}
+
+/// 用候選書源規則重播一頁原始 HTML，回傳解析後的正文（給規則修復驗證用）。
+/// 與實際抓取走同一個 [ContentParser]；錯誤不當成正文。
+Future<RepairReplayResult> replayRepairContent(
+  BookSource source, {
+  required String body,
+  required String pageUrl,
+  required String chapterTitle,
+  required String chapterUrl,
+  Duration timeout = const Duration(seconds: 20),
+  CancelToken? cancelToken,
+  Set<String> secrets = const {},
+  @visibleForTesting Future<DriftIsolate>? database,
+}) async {
+  final raw = await _inWorker(
+    'ReplayContent',
+    (token) async {
+      final chapter = BookChapter(
+        title: chapterTitle,
+        url: chapterUrl,
+        bookUrl: chapterUrl,
+      );
+      final parsed = await ContentParser.parse(
+        source: source,
+        chapter: chapter,
+        body: body,
+        baseUrl: pageUrl,
+        readTitle: false,
+      );
+      final finalized = await ContentParser.finalizeContent(
+        source: source,
+        chapter: chapter,
+        contentStr: parsed.content,
+        baseUrl: pageUrl,
+        redirectUrl: pageUrl,
+      );
+      return jsonEncode({'ok': true, 'content': finalized});
+    },
+    timeout: timeout,
+    cancelToken: cancelToken,
+    database: database,
+  );
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is Map && decoded['ok'] == true) {
+      return RepairReplayResult(
+        ok: true,
+        content: (decoded['content'] ?? '').toString(),
+      );
+    }
+  } catch (_) {}
+  return RepairReplayResult(
+    ok: false,
+    content: '',
+    error: redactAiRepairSecrets(raw, secrets),
+  );
+}
+
 /// 跑程式的結果後面附的一句：程式給 `java.ajax` 傳了第二個參數。同 Legado，
 /// `java.ajax` 只收網址一個參數，第二個參數沒有送出；AI 看不到時會以為網站
 /// 不認它給的標頭（酷匠阅读把標頭當第二個參數，判成網站要登入）。
