@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
@@ -40,6 +42,8 @@ import 'overlay/reader_text_selection_layer.dart';
 import 'overlay/reader_text_touch.dart';
 import 'pipeline/layout_disk_cache.dart';
 import 'pipeline/layout_pipeline.dart';
+import '../pagination/chapter_pagination_builder.dart';
+import '../pagination/reader_pagination.dart';
 import 'progress/progress_calculator.dart';
 import 'pump/budget_governor.dart';
 import '../use_cases/coordinators/reader_chapter_navigation_resolver.dart';
@@ -47,6 +51,7 @@ import 'text/chapter_text_window.dart';
 import 'text/text_preprocessor.dart';
 import 'view/admission_controller.dart';
 import 'view/reader_page_flip.dart';
+import 'view/reader_paged_viewport.dart';
 import 'view/reader_scroll_controller.dart';
 import 'view/reader_scroll_view.dart';
 import 'view/viewport_commands.dart';
@@ -83,6 +88,7 @@ class ReaderTextView extends StatefulWidget {
     this.preprocessor = const TextPreprocessor(),
     this.enableDiskCache = true,
     this.paragraphCacheCapacity = 512,
+    this.readingMode = ReaderReadingMode.horizontal,
     this.pageTurnOverlap = 1,
     this.pageTurnDuration = const Duration(milliseconds: 220),
     this.pageTurnEffect = ReaderPageTurnEffect.defaultEffect,
@@ -157,6 +163,9 @@ class ReaderTextView extends StatefulWidget {
   final TextPreprocessor preprocessor;
   final bool enableDiskCache;
   final int paragraphCacheCapacity;
+
+  /// 上下連續捲動，或左右按整頁翻頁（預設）。
+  final ReaderReadingMode readingMode;
 
   /// 翻頁時上一屏留在畫面上的行數（舊捲動路徑）、翻頁動畫時長與效果。
   final int pageTurnOverlap;
@@ -242,6 +251,20 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 最近一次還原到的位置，畫面還沒離開它之前量到的位置就是它
   /// （[_unmovedRestoredLocation]）；畫面一離開就清掉。
   ReaderLocation? _restoredLocation;
+
+  /// 左右分頁：每章依版面和內容簽章快取的分頁；簽章變了就重算。
+  final Map<int, ReaderChapterPagination> _chapterPages =
+      <int, ReaderChapterPagination>{};
+  final Map<int, String> _chapterPageKeys = <int, String>{};
+  int? _hChapter;
+  int? _hPageIndex;
+  double? _hPageExtent;
+  ReaderLocation? _hLocation;
+  bool _hLoading = false;
+  String? _hError;
+  bool _hPendingForward = true;
+  int _hSyncToken = 0;
+  final Set<int> _hPrefetching = <int>{};
 
   /// 正文現在在哪一段：排版中、等掀紙、在畫面上（[_TextStage]）。
   _TextStage _stage = const _LayingOut();
@@ -397,6 +420,27 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _attachController();
     }
     if (oldWidget.textColor != widget.textColor) _reconcileVisibleWindow();
+    if (oldWidget.readingMode != widget.readingMode) {
+      _hLoading = false;
+      _hError = null;
+      _hChapter = null;
+      _hPageIndex = null;
+      _hPageExtent = null;
+      _hLocation = null;
+      _hSyncToken += 1;
+      if (widget.readingMode == ReaderReadingMode.horizontal) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || widget.readingMode != ReaderReadingMode.horizontal) {
+            return;
+          }
+          unawaited(_syncHorizontalPageFromLocation(_currentLocationForMode()));
+        });
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _publishProgress();
+        });
+      }
+    }
     if (!identical(oldWidget.controlsVisible, widget.controlsVisible)) {
       oldWidget.controlsVisible?.removeListener(_onControlsVisibleChanged);
       widget.controlsVisible?.addListener(_onControlsVisibleChanged);
@@ -589,6 +633,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _handleEpochRebuild() {
     _runtimeLocationRevision += 1;
     _restoreRevision += 1;
+    _clearPaginationState();
     _setTextLaidOut(false);
     // 舊世代的還原跟著作廢，它要的預算不留到新的排版管線。
     _restoreBudget = null;
@@ -726,6 +771,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!isCurrent()) return false;
       _reconcileVisibleWindow();
       _publishProgress();
+      if (widget.readingMode == ReaderReadingMode.horizontal) {
+        unawaited(_syncHorizontalPageFromLocation(normalized));
+      }
       return true;
     } finally {
       if (mounted) _endRestoreBudget(isCurrent);
@@ -742,7 +790,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final offset = _offsetForAnchor(anchor, blocks);
     if (offset == null) return null;
     var result = offset;
-    if (_pipeline.edgeFinal(forward: true)) {
+    if (_pipeline.edgeFinal(forward: true) &&
+        widget.readingMode == ReaderReadingMode.vertical) {
       result = math.min(
         result,
         math.max(0.0, _documentIndex.afterExtent - _viewportSize.height),
@@ -879,6 +928,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     required Duration duration,
     required ReaderPageTurnEffect effect,
     required bool Function() isCurrent,
+    VoidCallback? onBeforeJump,
   }) async {
     if (!mounted) return ReaderPageFlipResult.cancelled;
     final controller = _scrollController;
@@ -889,6 +939,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (MediaQuery.disableAnimationsOf(context)) {
       _pageFlipHolding = true;
       try {
+        onBeforeJump?.call();
         position.jumpTo(target);
       } finally {
         _pageFlipHolding = false;
@@ -939,8 +990,12 @@ class _ReaderTextViewState extends State<ReaderTextView>
     var animating = false;
     ui.Image? toImage;
     try {
+      onBeforeJump?.call();
       position.jumpTo(target);
       scratchJumped = true;
+      await _nextFrame();
+      // Release 模式沒有 debugNeedsPaint 可判斷，固定多等一幀，確保目標頁
+      // 的版面與裁切已真的畫完再擷取。
       await _nextFrame();
       if (!mounted) return ReaderPageFlipResult.cancelled;
       if (!isCurrent() || _pageFlipCancelled) {
@@ -1029,6 +1084,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   void _onChapterEvent(ChapterEvent event) {
     if (!mounted) return;
+    if (event.kind == ChapterEventKind.invalidated ||
+        event.kind == ChapterEventKind.evicted) {
+      _chapterPages.remove(event.chapterId);
+      _chapterPageKeys.remove(event.chapterId);
+      if (event.kind == ChapterEventKind.invalidated) {
+        _hLocation = null;
+      }
+    }
     if (_pipeline.handleChapterEvent(event)) _scheduleRebuild();
   }
 
@@ -1189,6 +1252,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!mounted) return;
     _reconcileVisibleWindow();
     _scheduleRebuild();
+    if (_isHorizontal) {
+      final location = _currentLocationForMode();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_isHorizontal) return;
+        unawaited(_syncHorizontalPageFromLocation(location));
+      });
+    }
   }
 
   void _onRuntimeChanged() {
@@ -1369,7 +1439,637 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return location;
   }
 
+  bool get _isHorizontal => widget.readingMode == ReaderReadingMode.horizontal;
+
+  void _clearPaginationState() {
+    _chapterPages.clear();
+    _chapterPageKeys.clear();
+    _hChapter = null;
+    _hPageIndex = null;
+    _hPageExtent = null;
+    _hLocation = null;
+    _hLoading = false;
+    _hError = null;
+    _hSyncToken += 1;
+  }
+
+  String _paginationKeyFor(ChapterBlocks blocks, ReaderLayoutSpec spec) =>
+      '${blocks.contentHash}|${blocks.layoutIdentity}|'
+      '${spec.layoutSignature}|${spec.viewportSignature}|'
+      '${widget.runtime.state.contentGeneration}|${blocks.blocks.length}';
+
+  int _globalPageStartFor(int chapter) {
+    var base = 0;
+    for (var index = 0; index < chapter; index++) {
+      final pages = _chapterPages[index];
+      if (pages == null) return 0;
+      base += pages.pageCount;
+    }
+    return base;
+  }
+
+  Future<ReaderChapterPagination?> _ensureChapterPages(
+    int chapter, {
+    required bool Function() isCurrent,
+  }) async {
+    if (!mounted || !isCurrent()) return null;
+    final runtime = widget.runtime;
+    if (chapter < 0 || chapter >= runtime.chapterCount) return null;
+    final blocks =
+        _pipeline.blocksOf(chapter) ??
+        await _pipeline.ensureChapter(
+          chapter,
+          priority: LayoutTaskPriority.anchor,
+        );
+    if (blocks == null || !isCurrent() || !mounted) return null;
+    final spec = _pipeline.layoutSpec;
+    final key = _paginationKeyFor(blocks, spec);
+    final cached = _chapterPages[chapter];
+    if (cached != null && _chapterPageKeys[chapter] == key) return cached;
+    final metrics = await _pipeline.ensureChapterMetrics(
+      blocks,
+      isCurrent: isCurrent,
+    );
+    if (metrics == null || !isCurrent() || !mounted) return null;
+    final pages = buildChapterPagination(
+      blocks: blocks,
+      metrics: metrics,
+      spec: spec,
+      firstGlobalPageIndex: _globalPageStartFor(chapter),
+    );
+    if (pages == null) return null;
+    _chapterPages[chapter] = pages;
+    _chapterPageKeys[chapter] = key;
+    return pages;
+  }
+
+  void _prefetchHorizontalChapter(int chapter) {
+    if (!mounted || !_isHorizontal) return;
+    final runtime = widget.runtime;
+    if (chapter < 0 || chapter >= runtime.chapterCount) return;
+    if (_hPrefetching.contains(chapter)) return;
+    final generation = runtime.state.layoutGeneration;
+    final contentGeneration = runtime.state.contentGeneration;
+    bool current() =>
+        mounted &&
+        _isHorizontal &&
+        widget.runtime.state.layoutGeneration == generation &&
+        widget.runtime.state.contentGeneration == contentGeneration;
+    final existing = _chapterPages[chapter];
+    if (existing != null) {
+      final blocks = _pipeline.blocksOf(chapter);
+      if (blocks != null &&
+          _chapterPageKeys[chapter] ==
+              _paginationKeyFor(blocks, _pipeline.layoutSpec)) {
+        return;
+      }
+    }
+    _hPrefetching.add(chapter);
+    unawaited(() async {
+      try {
+        await _ensureChapterPages(chapter, isCurrent: current);
+      } catch (_) {
+        // 預取失敗留給真正翻到那章時顯示載入／重試狀態。
+      } finally {
+        _hPrefetching.remove(chapter);
+      }
+    }());
+  }
+
+  void _setHorizontalLoading(bool loading, {bool? forward}) {
+    if (!mounted) return;
+    if (_hLoading == loading &&
+        (forward == null || _hPendingForward == forward) &&
+        (loading || _hError == null)) {
+      return;
+    }
+    setState(() {
+      _hLoading = loading;
+      if (forward != null) _hPendingForward = forward;
+      _hError = null;
+    });
+  }
+
+  void _setHorizontalError(String message, {required bool forward}) {
+    if (!mounted) return;
+    setState(() {
+      _hLoading = false;
+      _hError = message;
+      _hPendingForward = forward;
+    });
+  }
+
+  void _emitHorizontalBoundary({required bool forward}) {
+    widget.runtime.emitUserNotice(forward ? '已到書尾' : '已到書首');
+  }
+
+  void _applyHorizontalPageState(
+    int chapter,
+    ReaderPageAnchor page, {
+    int? charOffset,
+  }) {
+    if (!mounted) return;
+    final blocks = _pipeline.blocksOf(chapter);
+    final pageStart = page.startCharOffset;
+    final pageEnd = page.endCharOffset > pageStart
+        ? page.endCharOffset
+        : pageStart + 1;
+    final anchoredOffset =
+        charOffset != null &&
+            charOffset >= pageStart &&
+            charOffset < pageEnd &&
+            charOffset <= (blocks?.displayText.length ?? charOffset)
+        ? charOffset
+        : pageStart;
+    final location = blocks == null
+        ? null
+        : ReaderLocation(
+            chapterIndex: chapter,
+            charOffset: anchoredOffset,
+            visualOffsetPx: 0,
+          ).withContentIdentity(
+            contentHash: blocks.contentHash,
+            displayText: blocks.displayText,
+          );
+    if (_hChapter == chapter &&
+        _hPageIndex == page.pageIndexInChapter &&
+        _hPageExtent == page.contentExtent &&
+        _hLocation == location &&
+        !_hLoading &&
+        _hError == null) {
+      return;
+    }
+    setState(() {
+      _hChapter = chapter;
+      _hPageIndex = page.pageIndexInChapter;
+      _hPageExtent = page.contentExtent;
+      _hLocation = location;
+      _hLoading = false;
+      _hError = null;
+    });
+    final pages = _chapterPages[chapter];
+    if (pages != null) {
+      if (page.pageIndexInChapter >= pages.pageCount - 2 &&
+          chapter + 1 < widget.runtime.chapterCount) {
+        _prefetchHorizontalChapter(chapter + 1);
+      }
+      if (page.pageIndexInChapter <= 1 && chapter > 0) {
+        _prefetchHorizontalChapter(chapter - 1);
+      }
+    }
+  }
+
+  double? _offsetForPageStart(
+    int chapter,
+    ChapterBlocks blocks,
+    ReaderPageAnchor page,
+  ) {
+    final location = ReaderLocation(
+      chapterIndex: chapter,
+      charOffset: page.startCharOffset
+          .clamp(0, blocks.displayText.length)
+          .toInt(),
+      visualOffsetPx: 0,
+    );
+    final anchor = ScrollAnchor.fromLocation(location, blocks);
+    return _offsetForAnchor(anchor, blocks);
+  }
+
+  Future<void> _syncHorizontalPageFromLocation(ReaderLocation? location) async {
+    if (!mounted || !_isHorizontal) return;
+    final runtime = widget.runtime;
+    if (runtime.chapterCount <= 0) return;
+    final locationChapter =
+        (location?.chapterIndex ?? runtime.state.visibleLocation.chapterIndex)
+            .clamp(0, runtime.chapterCount - 1)
+            .toInt();
+    final token = ++_hSyncToken;
+    bool current() => mounted && _isHorizontal && token == _hSyncToken;
+    ReaderChapterPagination? pages;
+    try {
+      pages = await _ensureChapterPages(locationChapter, isCurrent: current);
+    } on ReaderContentUnavailableException {
+      return;
+    }
+    if (!current() || pages == null) return;
+    final charOffset = location?.chapterIndex == locationChapter
+        ? location!.charOffset
+        : 0;
+    final page = pages.pageForCharOffset(charOffset);
+    final blocks = _pipeline.blocksOf(locationChapter);
+    if (blocks == null) return;
+    _applyHorizontalPageState(locationChapter, page, charOffset: charOffset);
+    final offset = _offsetForPageStart(locationChapter, blocks, page);
+    final controller = _scrollController;
+    if (offset != null &&
+        controller != null &&
+        controller.hasClients &&
+        _documentIndex.topOf(
+              BlockKey(
+                chapterIndex: locationChapter,
+                blockIndex: blocks
+                    .blockForCharOffset(page.startCharOffset)
+                    .blockIndex,
+              ),
+            ) !=
+            null) {
+      if ((controller.position.pixels - offset).abs() > 0.5) {
+        controller.position.jumpTo(offset);
+        await _nextFrame();
+      }
+    }
+    if (!current()) return;
+    _reconcileVisibleWindow();
+    _publishProgress();
+  }
+
+  Future<ReaderPageAnchor?> _loadHorizontalTargetPage(
+    int chapter, {
+    required bool forward,
+    required bool Function() isCurrent,
+  }) async {
+    _setHorizontalLoading(true, forward: forward);
+    try {
+      final pages = await _ensureChapterPages(chapter, isCurrent: isCurrent);
+      if (!isCurrent() || !mounted) return null;
+      if (pages == null) {
+        _setHorizontalError('章節載入失敗', forward: forward);
+        return null;
+      }
+      _setHorizontalLoading(false, forward: forward);
+      return forward
+          ? pages.pageAtIndex(0)
+          : pages.pageAtIndex(pages.pageCount - 1);
+    } on ReaderContentUnavailableException catch (error) {
+      if (isCurrent() && mounted) {
+        _setHorizontalError(error.message, forward: forward);
+      }
+      return null;
+    } catch (_) {
+      if (isCurrent() && mounted) {
+        _setHorizontalError('章節載入失敗', forward: forward);
+      }
+      return null;
+    }
+  }
+
+  Future<bool> _presentHorizontalPage({
+    required int chapter,
+    required ReaderPageAnchor page,
+    required ChapterBlocks blocks,
+    required bool Function() isCurrent,
+    required bool forward,
+    bool animateFlip = true,
+  }) async {
+    if (!mounted || !isCurrent()) return false;
+    if (_hChapter == chapter && _hPageIndex == page.pageIndexInChapter) {
+      return true;
+    }
+    final offset = _offsetForPageStart(chapter, blocks, page);
+    final anchorKey = blocks.blockForCharOffset(page.startCharOffset).key;
+    final admitted = _documentIndex.topOf(anchorKey) != null;
+    final controller = _scrollController;
+    if (offset == null ||
+        !admitted ||
+        controller == null ||
+        !controller.hasClients) {
+      // 目標頁不在目前版面視窗內：走既有還原流程重建文件再對齊頁首。
+      _applyHorizontalPageState(chapter, page);
+      final location =
+          ReaderLocation(
+            chapterIndex: chapter,
+            charOffset: page.startCharOffset
+                .clamp(0, blocks.displayText.length)
+                .toInt(),
+            visualOffsetPx: 0,
+          ).withContentIdentity(
+            contentHash: blocks.contentHash,
+            displayText: blocks.displayText,
+          );
+      final ok = await _restoreCore(location, isCurrent: isCurrent);
+      if (ok && mounted && isCurrent()) {
+        _applyHorizontalPageState(chapter, page);
+        await _syncHorizontalPageFromLocation(location);
+      }
+      return ok && isCurrent();
+    }
+    final oldChapter = _hChapter;
+    final oldPage = _hPageIndex;
+    final oldExtent = _hPageExtent;
+    final oldLocation = _hLocation;
+    void applyTarget() => _applyHorizontalPageState(chapter, page);
+    void revert() {
+      if (!mounted) return;
+      setState(() {
+        _hChapter = oldChapter;
+        _hPageIndex = oldPage;
+        _hPageExtent = oldExtent;
+        _hLocation = oldLocation;
+      });
+    }
+
+    if (!animateFlip) {
+      applyTarget();
+      controller.position.jumpTo(offset);
+      await _nextFrame();
+      if (!mounted || !isCurrent()) {
+        revert();
+        return false;
+      }
+      _reconcileVisibleWindow();
+      _publishProgress();
+      return true;
+    }
+    final outcome = await _playPageFlip(
+      forward: forward,
+      target: offset,
+      duration: widget.pageTurnDuration,
+      effect: widget.pageTurnEffect,
+      isCurrent: isCurrent,
+      onBeforeJump: applyTarget,
+    );
+    if (outcome == ReaderPageFlipResult.completed) return isCurrent();
+    if (outcome == ReaderPageFlipResult.cancelled) {
+      revert();
+      return false;
+    }
+    // 快照不可用時直接切到目標頁，不退回半行捲動。
+    applyTarget();
+    controller.position.jumpTo(offset);
+    await _nextFrame();
+    if (!mounted || !isCurrent()) {
+      revert();
+      return false;
+    }
+    _reconcileVisibleWindow();
+    _publishProgress();
+    return true;
+  }
+
+  Future<bool> _turnHorizontalPage({
+    required bool forward,
+    required bool Function() isCurrent,
+  }) async {
+    final runtime = widget.runtime;
+    if (!mounted ||
+        !_isHorizontal ||
+        runtime.chapterCount <= 0 ||
+        !isCurrent()) {
+      return false;
+    }
+    // 等上一頁的切頁完成，避免疊在載入或動畫中。
+    if (_hLoading) return false;
+    final visible = runtime.state.visibleLocation;
+    var chapter = _hChapter ?? visible.chapterIndex;
+    if (chapter < 0 || chapter >= runtime.chapterCount) {
+      chapter = visible.chapterIndex.clamp(0, runtime.chapterCount - 1).toInt();
+    }
+    ReaderChapterPagination? pages;
+    try {
+      pages = await _ensureChapterPages(chapter, isCurrent: isCurrent);
+    } on ReaderContentUnavailableException catch (error) {
+      if (mounted && isCurrent()) {
+        _setHorizontalError(error.message, forward: forward);
+      }
+      return false;
+    }
+    if (!mounted || !isCurrent() || pages == null) {
+      if (mounted && isCurrent() && pages == null) {
+        _setHorizontalError('章節載入失敗', forward: forward);
+      }
+      return false;
+    }
+    final pageIndex =
+        (_hChapter == chapter &&
+            _hPageIndex != null &&
+            _hPageIndex! >= 0 &&
+            _hPageIndex! < pages.pageCount)
+        ? _hPageIndex!
+        : pages
+              .pageForCharOffset(
+                visible.chapterIndex == chapter ? visible.charOffset : 0,
+              )
+              .pageIndexInChapter;
+    var targetChapter = chapter;
+    ReaderPageAnchor? target;
+    if (forward) {
+      if (pageIndex + 1 < pages.pageCount) {
+        target = pages.pageAtIndex(pageIndex + 1);
+      } else {
+        if (chapter + 1 >= runtime.chapterCount) {
+          _emitHorizontalBoundary(forward: true);
+          return false;
+        }
+        targetChapter = chapter + 1;
+        _prefetchHorizontalChapter(targetChapter);
+        target = await _loadHorizontalTargetPage(
+          targetChapter,
+          forward: true,
+          isCurrent: isCurrent,
+        );
+        if (target == null) return false;
+      }
+    } else {
+      if (pageIndex > 0) {
+        target = pages.pageAtIndex(pageIndex - 1);
+      } else {
+        if (chapter - 1 < 0) {
+          _emitHorizontalBoundary(forward: false);
+          return false;
+        }
+        targetChapter = chapter - 1;
+        _prefetchHorizontalChapter(targetChapter);
+        target = await _loadHorizontalTargetPage(
+          targetChapter,
+          forward: false,
+          isCurrent: isCurrent,
+        );
+        if (target == null) return false;
+      }
+    }
+    if (!mounted || !isCurrent()) return false;
+    final targetPage = target!;
+    final targetPages = _chapterPages[targetChapter];
+    if (targetChapter == chapter && targetPages != null) {
+      if (targetPage.pageIndexInChapter >= targetPages.pageCount - 2 &&
+          chapter + 1 < runtime.chapterCount) {
+        _prefetchHorizontalChapter(chapter + 1);
+      }
+      if (targetPage.pageIndexInChapter <= 1 && chapter > 0) {
+        _prefetchHorizontalChapter(chapter - 1);
+      }
+    } else if (targetChapter > chapter &&
+        targetChapter + 1 < runtime.chapterCount) {
+      _prefetchHorizontalChapter(targetChapter + 1);
+    }
+    final targetBlocks = _pipeline.blocksOf(targetChapter);
+    if (targetBlocks == null) {
+      _setHorizontalError('章節載入失敗', forward: forward);
+      return false;
+    }
+    return _presentHorizontalPage(
+      chapter: targetChapter,
+      page: targetPage,
+      blocks: targetBlocks,
+      isCurrent: isCurrent,
+      forward: forward,
+    );
+  }
+
+  Future<bool> _showHorizontalCharRange({
+    required int chapterIndex,
+    required int startCharOffset,
+    required int endCharOffset,
+    required bool Function() isCurrent,
+  }) async {
+    if (!mounted || !_isHorizontal || !isCurrent()) return false;
+    final runtime = widget.runtime;
+    if (runtime.chapterCount <= 0) return false;
+    final chapter = chapterIndex.clamp(0, runtime.chapterCount - 1).toInt();
+    ReaderChapterPagination? pages;
+    try {
+      pages = await _ensureChapterPages(chapter, isCurrent: isCurrent);
+    } on ReaderContentUnavailableException {
+      return false;
+    }
+    if (!mounted || !isCurrent() || pages == null) return false;
+    final page = pages.pageForCharOffset(
+      math.min(startCharOffset, endCharOffset),
+    );
+    final blocks = _pipeline.blocksOf(chapter);
+    if (blocks == null) return false;
+    return _presentHorizontalPage(
+      chapter: chapter,
+      page: page,
+      blocks: blocks,
+      isCurrent: isCurrent,
+      forward: chapter > (_hChapter ?? chapter),
+      animateFlip: false,
+    );
+  }
+
+  Future<void> _retryHorizontalPage() async {
+    if (!mounted || !_isHorizontal) return;
+    final runtime = widget.runtime;
+    final forward = _hPendingForward;
+    setState(() {
+      _hError = null;
+      _hLoading = false;
+    });
+    if (runtime.chapterCount <= 0) return;
+    final chapter = _hChapter ?? runtime.state.visibleLocation.chapterIndex;
+    if (forward && chapter + 1 < runtime.chapterCount) {
+      _pipeline.retryChapter(chapter + 1);
+    } else if (!forward && chapter > 0) {
+      _pipeline.retryChapter(chapter - 1);
+    }
+    final command = forward
+        ? widget.viewportController?.moveToNextPage
+        : widget.viewportController?.moveToPrevPage;
+    if (command != null) {
+      final ok = await command(isWanted: () => mounted && _isHorizontal);
+      if (!ok && mounted && _hError == null) {
+        _setHorizontalError('章節載入失敗', forward: forward);
+      }
+      return;
+    }
+    final token = ++_hSyncToken;
+    bool current() => mounted && _isHorizontal && token == _hSyncToken;
+    final ok = await _turnHorizontalPage(forward: forward, isCurrent: current);
+    if (!ok && mounted && current() && _hError == null) {
+      _setHorizontalError('章節載入失敗', forward: forward);
+    }
+  }
+
+  void _handleHorizontalSwipeEnd(DragEndDetails details) {
+    if (!mounted || !_isHorizontal || !_textLaidOut || _veilHoldsText) {
+      return;
+    }
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() < 80 || _pageFlipHolding) return;
+    final command = velocity < 0
+        ? widget.viewportController?.moveToNextPage
+        : widget.viewportController?.moveToPrevPage;
+    if (command == null) return;
+    unawaited(command());
+  }
+
+  ReaderLocation? _horizontalLocationForCapture() {
+    if (!_isHorizontal) return null;
+    final chapter = _hChapter;
+    final pageIndex = _hPageIndex;
+    if (chapter == null || pageIndex == null) return null;
+    final pages = _chapterPages[chapter];
+    if (pages == null) return null;
+    final page = pages.pageAtIndex(pageIndex);
+    if (page == null) return null;
+    final blocks = _pipeline.blocksOf(chapter);
+    if (blocks == null) return null;
+    final anchored = _hLocation;
+    final pageEnd = page.endCharOffset > page.startCharOffset
+        ? page.endCharOffset
+        : page.startCharOffset + 1;
+    final retainedOffset =
+        anchored != null &&
+            anchored.chapterIndex == chapter &&
+            anchored.charOffset >= page.startCharOffset &&
+            anchored.charOffset < pageEnd
+        ? anchored.charOffset
+        : page.startCharOffset;
+    return ReaderLocation(
+      chapterIndex: chapter,
+      charOffset: retainedOffset,
+      visualOffsetPx: 0,
+    ).withContentIdentity(
+      contentHash: blocks.contentHash,
+      displayText: blocks.displayText,
+    );
+  }
+
+  ReaderLocation _currentLocationForMode() =>
+      _horizontalLocationForCapture() ??
+      _captureVisibleLocation() ??
+      widget.runtime.state.visibleLocation;
+
+  double _horizontalClipHeight(ReaderLayoutSpec spec) {
+    final extent = _hPageExtent;
+    if (_isHorizontal && extent != null && extent.isFinite && extent > 0) {
+      return extent.clamp(1.0, spec.contentHeight).toDouble();
+    }
+    return _isHorizontal ? spec.contentHeight : _viewportSize.height;
+  }
+
+  Widget _buildHorizontalPagePending() {
+    final error = _hError;
+    return ColoredBox(
+      color: widget.backgroundColor,
+      child: Center(
+        child: error != null
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: widget.textColor),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_retryHorizontalPage()),
+                    child: const Text('重試'),
+                  ),
+                ],
+              )
+            : CircularProgressIndicator(color: widget.textColor),
+      ),
+    );
+  }
+
   ReaderLocation? _captureVisibleLocation() {
+    if (widget.readingMode == ReaderReadingMode.horizontal) {
+      final horizontal = _horizontalLocationForCapture();
+      if (horizontal != null) return horizontal;
+    }
     final offset = _effectiveScrollOffset();
     if (offset == null || _viewportSize.height <= 0) return null;
     final anchorLine = AnchorManager.anchorOffsetInViewport(
@@ -1473,7 +2173,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _pipeline.geometry.scrollOffsetForAnchor(
         anchor,
         blocks,
-        anchorLine: AnchorManager.anchorOffsetInViewport(_viewportSize.height),
+        anchorLine: widget.readingMode == ReaderReadingMode.horizontal
+            ? 0
+            : AnchorManager.anchorOffsetInViewport(_viewportSize.height),
       );
 
   double? _effectiveScrollOffset() {
@@ -1498,9 +2200,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
     // progress. DocumentIndex intentionally contains only the admitted window.
     final runtimeLocationIsPublished =
         _textLaidOut && widget.runtime.state.hasStableWorld;
-    final location = runtimeLocationIsPublished
-        ? widget.runtime.state.visibleLocation
-        : _captureVisibleLocation();
+    final location = _isHorizontal
+        ? (_horizontalLocationForCapture() ??
+              (runtimeLocationIsPublished
+                  ? widget.runtime.state.visibleLocation
+                  : _captureVisibleLocation()))
+        : (runtimeLocationIsPublished
+              ? widget.runtime.state.visibleLocation
+              : _captureVisibleLocation());
     if (location == null) return;
     final blocks = _pipeline.blocksOf(location.chapterIndex);
     if (blocks == null) return;
@@ -1536,6 +2243,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
     onUnreachable: _retryUnavailableFrontier,
     restoreAt: (location, isCurrent) =>
         _restoreCore(location, isCurrent: isCurrent),
+    isHorizontal: () => _isHorizontal,
+    horizontalPageTurn: _turnHorizontalPage,
+    horizontalCharRangeVisible: _showHorizontalCharRange,
   );
 
   void _attachController() {
@@ -1846,13 +2556,38 @@ class _ReaderTextViewState extends State<ReaderTextView>
               left: textSpec.textPaddingLeft,
               right: textSpec.textPaddingRight,
             ),
-            physics: _physics,
+            physics: _isHorizontal
+                ? const NeverScrollableScrollPhysics()
+                : _physics,
+            bottomPadding: _isHorizontal ? _viewportSize.height : 0,
             // 跨在上下緣的段落畫到正文區外，閱讀頁框架只露出正文與頁首頁尾
             // 之間那段空隙，並在那裡漸隱（ReaderPageShell）。
             clipBehavior: Clip.none,
           ),
         );
         // 翻頁截圖的範圍是正文與標註、含紙色；頁首頁尾在外面不跟著翻。
+        final pageSurface = Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: <Widget>[
+            visualContent,
+            Positioned.fill(
+              child: ReaderMarkLayers(
+                geometry: _marks,
+                scroll: controller,
+                textLeft: textSpec.textPaddingLeft,
+                highlightColor: widget.highlightColor,
+                highlightStrength: widget.highlightStrength,
+                highlights: widget.highlights,
+                marks: widget.marks,
+                ttsHighlight: widget.ttsHighlight,
+              ),
+            ),
+          ],
+        );
+        final double contentClipHeight = _isHorizontal
+            ? _horizontalClipHeight(textSpec)
+            : _viewportSize.height;
         final pageContent = RepaintBoundary(
           key: _pageFlipBoundaryKey,
           child: ColoredBox(
@@ -1861,19 +2596,21 @@ class _ReaderTextViewState extends State<ReaderTextView>
               fit: StackFit.expand,
               clipBehavior: Clip.none,
               children: <Widget>[
-                visualContent,
-                Positioned.fill(
-                  child: ReaderMarkLayers(
-                    geometry: _marks,
-                    scroll: controller,
-                    textLeft: textSpec.textPaddingLeft,
-                    highlightColor: widget.highlightColor,
-                    highlightStrength: widget.highlightStrength,
-                    highlights: widget.highlights,
-                    marks: widget.marks,
-                    ttsHighlight: widget.ttsHighlight,
-                  ),
-                ),
+                if (_isHorizontal)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    // 正文捲視仍用整個視口高排版，外面只露出這一頁的
+                    // 高度；下緣停在整行邊界，不會切半行，也不露出下一章。
+                    child: ReaderPagedViewport(
+                      pageHeight: contentClipHeight,
+                      viewportHeight: _viewportSize.height,
+                      child: pageSurface,
+                    ),
+                  )
+                else
+                  Positioned.fill(child: pageSurface),
               ],
             ),
           ),
@@ -1883,6 +2620,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
           clipBehavior: Clip.none,
           children: <Widget>[
             pageContent,
+            if (_isHorizontal && (_hLoading || _hError != null))
+              Positioned.fill(child: _buildHorizontalPagePending()),
             Positioned.fill(
               child: ValueListenableBuilder<ReaderPageFlipScene?>(
                 valueListenable: _pageFlipScene,
@@ -1950,6 +2689,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
                     : _touch.handleTapUp,
                 suppressTapAtPointerDown: _isUserFlingInProgress,
                 child: GestureDetector(
+                  onHorizontalDragEnd: _isHorizontal
+                      ? _handleHorizontalSwipeEnd
+                      : null,
                   // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
                   // 與紙蓋著時不提示。
                   onLongPressStart: controlsVisible || _veilHoldsText

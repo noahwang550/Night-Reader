@@ -1,5 +1,7 @@
 # 閱讀器翻頁用視口雙頁快照播仿真或覆蓋動畫
 
+> 狀態：翻頁動效仍有效；分頁與翻頁模式段落已由 ADR 0101 取代（2026-12-23）。
+
 日期：2026-12-15　狀態：已定案（owner 選方案 A）
 
 取代 ADR 0006「不提供覆蓋、仿真等分頁翻頁動畫」那一段：正文仍是連續捲動、不切成固定的頁，進度、書籤、標註、朗讀跟隨與跳章仍都用捲動座標；點擊區域、音量鍵、選單與自動翻頁最後一頁的翻頁，改為在視口上播仿真或覆蓋動畫（`lib/features/reader/text_view/view/reader_page_flip.dart`、`lib/features/reader/text_view/view/viewport_commands.dart`、`lib/features/reader/text_view/reader_text_view.dart`）。

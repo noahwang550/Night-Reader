@@ -24,9 +24,13 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/backup/backup_format.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
+
+typedef _BackupAssetFile = ({File file, String entryName});
 
 class BackupService {
   /// 只屬於這台手機的設定：不寫進備份，還原時也不套用（舊的備份可能帶著）。
@@ -49,11 +53,17 @@ class BackupService {
   factory BackupService() => _instance;
   BackupService._internal();
 
+  /// 偏好設定裡含密碼、通行證或 API 金鑰的鍵。備份預設會帶，選「不包含
+  /// 登入資料與 AI 金鑰」時略過。
+  static const Set<String> secretPreferenceKeys = {AiRepairSettings.serviceKey};
+
   /// 備份檔案的 Schema 版本，應與 [AppDatabase.schemaVersion] 保持一致。
   int get currentSchemaVersion => getIt<AppDatabase>().schemaVersion;
 
   /// 執行全量備份並返回 ZIP 檔案路徑
-  Future<File?> createBackupZip() async {
+  Future<File?> createBackupZip({
+    BackupOptions options = const BackupOptions(),
+  }) async {
     final backupTempDir = await AppStoragePaths.backupTempDir(
       ensureExists: true,
     );
@@ -69,10 +79,17 @@ class BackupService {
       // 0. 寫入備份 manifest（版本資訊，供還原時驗證）
       final version = await AppVersion.current();
       final prefs = await SharedPreferences.getInstance();
+      final assets = await _collectBackupAssets();
       final manifest = {
+        backupFormatKey: backupFormatVersion,
         'appVersion': version.versionName,
         'schemaVersion': currentSchemaVersion,
         'timestamp': DateTime.now().millisecondsSinceEpoch,
+        includesSecretsKey: options.includeSecrets,
+        extraFilesKey: {
+          for (final kind in BackupAssetKind.values)
+            BackupFormat.manifestCategoryOf(kind): assets[kind]?.length ?? 0,
+        },
         // 這台在同步裡的名字：還原到另一台時，閱讀統計認得出哪些時間已經
         // 在雲端這台的那筆裡（`RestoredStats`）。
         'syncDeviceId': ?prefs.getString(SyncSettings.deviceIdKey),
@@ -151,26 +168,31 @@ class BackupService {
       );
 
       // 登入資料（ADR 0039）
-      await _writeMaps(
-        backupFolder,
-        LoginDataBackup.cacheFile,
-        await LoginDataBackup.exportCache(),
-      );
-      await _writeMaps(
-        backupFolder,
-        LoginDataBackup.cookieFile,
-        await LoginDataBackup.exportCookies(),
-      );
-      await _writeMaps(
-        backupFolder,
-        LoginDataBackup.cookieJarFile,
-        await LoginDataBackup.exportCookieJar(),
-      );
+      if (options.includeSecrets) {
+        await _writeMaps(
+          backupFolder,
+          LoginDataBackup.cacheFile,
+          await LoginDataBackup.exportCache(),
+        );
+        await _writeMaps(
+          backupFolder,
+          LoginDataBackup.cookieFile,
+          await LoginDataBackup.exportCookies(),
+        );
+        await _writeMaps(
+          backupFolder,
+          LoginDataBackup.cookieJarFile,
+          await LoginDataBackup.exportCookieJar(),
+        );
+      }
 
       // 2. 導出偏好設定 (對標 config.xml)
       final Map<String, dynamic> config = {};
       for (var key in prefs.getKeys()) {
         if (deviceOnlyKeys.contains(key)) continue;
+        if (!options.includeSecrets && secretPreferenceKeys.contains(key)) {
+          continue;
+        }
         config[key] = prefs.get(key);
       }
       await File(p.join(backupFolder.path, 'config.json'))
@@ -183,6 +205,11 @@ class BackupService {
       await for (var entity in backupFolder.list(recursive: true)) {
         if (entity is File) {
           await encoder.addFile(entity);
+        }
+      }
+      for (final kind in BackupAssetKind.values) {
+        for (final asset in assets[kind] ?? const <_BackupAssetFile>[]) {
+          await encoder.addFile(asset.file, asset.entryName);
         }
       }
       await encoder.close();
@@ -203,6 +230,72 @@ class BackupService {
       await _deleteQuietly(backupFolder);
       await _deleteQuietly(File(tmpZipPath));
     }
+  }
+
+  /// 收集不進 JSON 的檔案：本地書原檔、字型與 AI 對話。檔案直接串流進 ZIP，
+  /// 不先複製一份到暫存資料夾。暫存檔、隱藏檔與非 `.json` 的對話檔不帶。
+  Future<Map<BackupAssetKind, List<_BackupAssetFile>>>
+  _collectBackupAssets() async {
+    final result = <BackupAssetKind, List<_BackupAssetFile>>{};
+
+    Future<void> collect(
+      BackupAssetKind kind,
+      Directory dir, {
+      required bool recursive,
+      required bool Function(String name) accept,
+    }) async {
+      final files = <_BackupAssetFile>[];
+      try {
+        if (await dir.exists()) {
+          await for (final entity in dir.list(
+            recursive: recursive,
+            followLinks: false,
+          )) {
+            if (entity is! File) continue;
+            final name = p.basename(entity.path);
+            if (name.startsWith('.') ||
+                name.endsWith('.part') ||
+                name.endsWith('.tmp')) {
+              continue;
+            }
+            if (!accept(name)) continue;
+            final relative = BackupFormat.posixRelativePath(
+              dir.path,
+              entity.path,
+            );
+            if (!BackupFormat.isSafeRelativePath(relative)) continue;
+            files.add((
+              file: entity,
+              entryName: BackupFormat.entryNameOf(kind, relative),
+            ));
+          }
+        }
+      } on FileSystemException catch (e) {
+        AppLog.w('Backup: 讀取 ${p.basename(dir.path)} 失敗，略過：$e');
+      }
+      files.sort((a, b) => a.entryName.compareTo(b.entryName));
+      result[kind] = files;
+    }
+
+    await collect(
+      BackupAssetKind.localBooks,
+      await AppStoragePaths.localBooksDir(),
+      recursive: true,
+      accept: (_) => true,
+    );
+    await collect(
+      BackupAssetKind.fonts,
+      await AppStoragePaths.fontsDir(),
+      recursive: false,
+      accept: (_) => true,
+    );
+    await collect(
+      BackupAssetKind.aiConversations,
+      await AppStoragePaths.aiConversationsDir(),
+      recursive: false,
+      accept: (name) => name.endsWith('.json'),
+    );
+    return result;
   }
 
   /// 刪掉用不到的暫存檔；刪不掉就留給系統或下次開 App 的清理，不讓備份

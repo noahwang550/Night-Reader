@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
@@ -16,7 +17,7 @@ void main() {
   testWidgets('拖動章內進度只更新拖動條與提示，玻璃選單和正文不重建', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp();
+      await setUpApp(prefs: {PreferKey.readerReadingMode: 'vertical'});
       await seedLibrary();
     });
     await pumpApp(tester);
@@ -165,7 +166,7 @@ void main() {
   testWidgets('亮度條拖進加暗段時疊上黑層，正文不重掛', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp();
+      await setUpApp(prefs: {PreferKey.readerReadingMode: 'vertical'});
       await seedLibrary();
     });
     await pumpApp(tester);

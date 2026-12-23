@@ -36,6 +36,7 @@ final class ReaderScrollView extends StatelessWidget {
     this.horizontalPadding = EdgeInsets.zero,
     this.physics = const ReaderScrollPhysics(),
     this.textColor = const Color(0xFF000000),
+    this.bottomPadding = 0,
     this.clipBehavior = Clip.hardEdge,
   });
 
@@ -55,6 +56,9 @@ final class ReaderScrollView extends StatelessWidget {
   /// changes the ballistic trajectory based on paragraph readiness.
   final ScrollPhysics physics;
   final Color textColor;
+
+  /// 左右分頁模式在文件尾預留的空間，讓最後一頁的頁首也能對齊視窗頂端。
+  final double bottomPadding;
 
   /// [Clip.none] 讓跨在上下緣的段落整段畫出視窗外，由外層決定露出多少
   /// （閱讀頁在正文與頁首頁尾之間的空隙做漸隱）。
@@ -77,6 +81,10 @@ final class ReaderScrollView extends StatelessWidget {
         slivers: <Widget>[
           _buildSliver(beforeCenter: true),
           _buildSliver(key: centerKey, beforeCenter: false),
+          if (bottomPadding > 0)
+            SliverToBoxAdapter(
+              child: SizedBox(height: bottomPadding, width: double.infinity),
+            ),
         ],
       ),
     );

@@ -13,6 +13,7 @@ import 'package:night_reader/features/reader/features/settings/reader_highlight_
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_layout.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
@@ -101,6 +102,7 @@ class ReaderSettingsController extends ChangeNotifier {
   bool keepScreenOn = ReaderPrefsSnapshot.defaults().keepScreenOn;
   ReaderOrientation orientation = ReaderPrefsSnapshot.defaults().orientation;
   bool hideNavigationBar = ReaderPrefsSnapshot.defaults().hideNavigationBar;
+  ReaderReadingMode readingMode = ReaderPrefsSnapshot.defaults().readingMode;
   int pageTurnOverlap = ReaderPrefsSnapshot.defaults().pageTurnOverlap;
   ReaderPageTurnSpeed pageTurnSpeed =
       ReaderPrefsSnapshot.defaults().pageTurnSpeed;
@@ -185,6 +187,7 @@ class ReaderSettingsController extends ChangeNotifier {
     keepScreenOn = snapshot.keepScreenOn;
     orientation = snapshot.orientation;
     hideNavigationBar = snapshot.hideNavigationBar;
+    readingMode = snapshot.readingMode;
     pageTurnOverlap = snapshot.pageTurnOverlap;
     pageTurnSpeed = snapshot.pageTurnSpeed;
     pageTurnEffect = snapshot.pageTurnEffect;
@@ -640,6 +643,13 @@ class ReaderSettingsController extends ChangeNotifier {
     current: hideNavigationBar,
     put: (v) => hideNavigationBar = v,
     force: force,
+  );
+
+  void setReadingMode(ReaderReadingMode value) => _set(
+    ReaderSettings.readingMode,
+    value,
+    current: readingMode,
+    put: (v) => readingMode = v,
   );
 
   void setPageTurnOverlap(int value) {

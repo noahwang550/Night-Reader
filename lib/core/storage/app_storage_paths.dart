@@ -74,6 +74,26 @@ class AppStoragePaths {
     );
   }
 
+  /// 下載後核對過的字型檔（[FontLibrary]）。備份會一起帶走。
+  static Future<Directory> fontsDir({bool ensureExists = false}) async {
+    return _subdirectory(
+      await supportDir(),
+      'fonts',
+      ensureExists: ensureExists,
+    );
+  }
+
+  /// AI Agent 對話檔（[AiConversationStore]）。備份會一起帶走，仍不同步。
+  static Future<Directory> aiConversationsDir({
+    bool ensureExists = false,
+  }) async {
+    return _subdirectory(
+      await supportDir(),
+      'ai_conversations',
+      ensureExists: ensureExists,
+    );
+  }
+
   static Future<Directory> imageCacheDir({bool ensureExists = false}) async {
     return _subdirectory(
       await temporaryDir(),

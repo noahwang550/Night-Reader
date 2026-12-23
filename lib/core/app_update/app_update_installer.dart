@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../storage/app_storage_paths.dart';
 import '../network/network_service.dart';
 import 'app_update_service.dart';
+import 'update_backup.dart';
 
 /// 下載新版 APK 並交給系統安裝程式。
 ///
@@ -22,13 +23,20 @@ class AppUpdateInstaller {
     Dio? dio,
     Future<Directory> Function()? directoryLoader,
     MethodChannel? channel,
+    PreUpdateBackup? preUpdateBackup,
   }) : _dio = dio ?? NetworkService().appDio,
        _directoryLoader = directoryLoader ?? AppStoragePaths.appUpdateDir,
-       _channel = channel ?? const MethodChannel('night_reader/app_installer');
+       _channel = channel ?? const MethodChannel('night_reader/app_installer'),
+       _preUpdateBackup = preUpdateBackup ?? PreUpdateBackup();
 
   final Dio _dio;
   final Future<Directory> Function() _directoryLoader;
   final MethodChannel _channel;
+  final PreUpdateBackup _preUpdateBackup;
+
+  /// 這次按下安裝前，更新前備份存到哪裡；還沒備份過是 null。
+  String? _lastBackupLocation;
+  String? get lastBackupLocation => _lastBackupLocation;
 
   /// 進行中的下載，以 APK 路徑為鍵。背景下載與更新視窗各自建立 installer，
   /// 所以放在類別上共用。
@@ -108,8 +116,10 @@ class AppUpdateInstaller {
   }
 
   /// 開啟系統安裝程式。安裝成功後系統會結束並替換目前的 App。
-  Future<void> install(File apk) {
-    return _channel.invokeMethod<void>('installApk', {'path': apk.path});
+  Future<void> install(File apk) async {
+    final saved = await _preUpdateBackup.prepare();
+    _lastBackupLocation = saved.location;
+    await _channel.invokeMethod<void>('installApk', {'path': apk.path});
   }
 
   /// 目前的網路是否不計流量（例如 Wi-Fi）。沒有網路、或系統認定計流量時回 false；

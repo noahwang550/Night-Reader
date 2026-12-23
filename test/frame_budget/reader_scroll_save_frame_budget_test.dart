@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -195,7 +196,10 @@ void main() {
   testWidgets('reader scroll saves', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp(databaseInIsolate: true);
+      await setUpApp(
+        prefs: {PreferKey.readerReadingMode: 'vertical'},
+        databaseInIsolate: true,
+      );
       await seedLibrary();
       await installFakeSite();
     });

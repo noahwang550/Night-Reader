@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
@@ -16,7 +17,7 @@ void main() {
   testWidgets('慢慢拖過章界、自動翻頁捲過章界後，頁尾與選單的章名、上一章／下一章都是新的一章', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp();
+      await setUpApp(prefs: {PreferKey.readerReadingMode: 'vertical'});
       await seedLibrary();
     });
     await pumpApp(tester);

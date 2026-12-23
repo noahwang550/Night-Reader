@@ -14,6 +14,7 @@ import 'package:night_reader/features/reader/chapter/reader_chapter_repository.d
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -253,6 +254,7 @@ void main() {
             backgroundColor: Colors.white,
             textColor: Colors.black,
             style: _style,
+            readingMode: ReaderReadingMode.vertical,
             viewportController: viewport,
             ttsHighlight: ttsHighlight,
             textSelectionEnabled: textSelectionEnabled,
@@ -1670,6 +1672,7 @@ void main() {
               backgroundColor: Colors.white,
               textColor: Colors.black,
               style: _style,
+              readingMode: ReaderReadingMode.vertical,
               enableDiskCache: false,
               preprocessor: const TextPreprocessor(useIsolate: false),
             ),

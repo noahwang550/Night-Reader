@@ -18,6 +18,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
@@ -138,6 +139,7 @@ void main() {
           backgroundColor: Colors.white,
           textColor: Colors.black,
           style: _style,
+          readingMode: ReaderReadingMode.vertical,
           viewportController: ReaderViewportController(),
           enableDiskCache: false,
           preprocessor: const TextPreprocessor(useIsolate: false),

@@ -4,18 +4,19 @@ import 'dart:io';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
-/// 一段 Agent 對話的本機存檔（ADR 0097）：只存這台裝置，30 天後過期，
-/// 不同步、不進備份，讀者可以手動刪。對話可能含書架、章節、書源與圖片，
-/// 落在 App Support 的獨立目錄，不在資料庫也不在 SharedPreferences。
+/// 一段 Agent 對話的本機存檔（ADR 0097、0101）：只存這台裝置，30 天後過期，
+/// 不同步，會進本機手動備份、更新前備份與 Android 系統備份，讀者可以手動刪。
+/// 對話可能含書架、章節、書源與圖片，落在 App Support 的獨立目錄，不在資料庫
+/// 也不在 SharedPreferences。
 ///
 /// - 一段對話一個檔：檔名是 [id]（UUID），內容是 [toJson] 的 JSON。
 /// - 寫入先寫暫存檔再改名，寫到一半被收掉也留著上一份完整的。
 /// - [list] 只回還沒過期的對話；過期的檔在 [list] 時清掉。
-/// - 圖片 base64 會跟著對話存到這個檔，但這個檔不進備份、不同步，也不進
-///   日誌（[read] 失敗只記 id，不記內容）。
+/// - 圖片 base64 會跟著對話存到這個檔，仍不同步，也不進日誌
+///   （[read] 失敗只記 id，不記內容）。
 class AiConversation {
   AiConversation({
     required this.id,
@@ -136,9 +137,8 @@ class AiConversationStore {
     }
   }
 
-  static Future<Directory> _defaultDirectory() async => Directory(
-    '${(await getApplicationSupportDirectory()).path}/ai_conversations',
-  );
+  static Future<Directory> _defaultDirectory() =>
+      AppStoragePaths.aiConversationsDir();
 }
 
 /// 對話級的迴圈預算（ADR 0097）：自由對話沒有明確的交件條件，比技能任務

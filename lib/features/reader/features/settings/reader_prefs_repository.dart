@@ -10,6 +10,7 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/features/reader/layout/reader_typography.dart';
@@ -398,6 +399,13 @@ abstract final class ReaderSettings {
     true,
   );
 
+  static final readingMode = _text<ReaderReadingMode>(
+    PreferKey.readerReadingMode,
+    () => ReaderReadingMode.defaultMode,
+    parse: ReaderReadingMode.parse,
+    encode: (value) => value.name,
+  );
+
   /// 翻頁時上一屏留在畫面上的行數，與捲過一屏的快慢。
   static final pageTurnOverlap = _int(
     PreferKey.readerPageTurnOverlap,
@@ -499,6 +507,7 @@ abstract final class ReaderSettings {
     keepScreenOn,
     orientation,
     hideNavigationBar,
+    readingMode,
     pageTurnOverlap,
     pageTurnSpeed,
     pageTurnEffect,
@@ -571,6 +580,7 @@ class ReaderPrefsSnapshot {
   bool get keepScreenOn => valueOf(ReaderSettings.keepScreenOn);
   ReaderOrientation get orientation => valueOf(ReaderSettings.orientation);
   bool get hideNavigationBar => valueOf(ReaderSettings.hideNavigationBar);
+  ReaderReadingMode get readingMode => valueOf(ReaderSettings.readingMode);
   int get pageTurnOverlap => valueOf(ReaderSettings.pageTurnOverlap);
   ReaderPageTurnSpeed get pageTurnSpeed =>
       valueOf(ReaderSettings.pageTurnSpeed);

@@ -64,7 +64,7 @@ flutter run                            # 接上手機或模擬器；開發版套
 
 **測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。全套測試、畫面細節檢查與動畫工作量檢查只在 CI 跑（`.github/workflows/ci.yml`，開 PR、PR 有新推送、推上 `beta` 時觸發）。
 
-**本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
+**本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章設定時 release 會直接失敗，不再退回 debug 金鑰；驗證前先準備 `android/key.properties`（已被 git 忽略）或四個 `ANDROID_KEYSTORE_*` 環境變數，見 [ADR 0101](docs/adr/0101-release-signing-full-backup-and-pre-update-backup.md)。沒傳 `--build-number` 時 versionCode 取 Git 提交數，和 CI 一致；debug/profile 仍用 `.debug` 套件名。
 
 **分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上用過沒問題的提交，用來發正式版。
 
@@ -72,7 +72,7 @@ flutter run                            # 接上手機或模擬器；開發版套
 
 - 測試版：`beta` 的 CI 通過後，`gh workflow run android-release.yml --ref beta -f channel=beta`，CI 把上一次發布之後 App 的改動發成預發布版（tag 形如 `v0.3.4-beta.2`）；沒有 App 改動時照常結束、不發。`-f channel=test` 只建測試 APK，不打 tag、不發布。
 - 正式版：在 `beta` 推一個只改版號的提交（`pubspec.yaml` 的 `version` 升到還沒發布的版本、`CHANGELOG.md` 最上面加 `## X.Y.Z`），CI 通過後 `git push origin <這個提交>:main` 快轉 `main`，CI 建簽章 APK、打 `vX.Y.Z` tag 並以 `CHANGELOG.md` 的段落當說明發 Release。`v*` tag 只由 CI 建。
-- 簽章：release APK 用 GitHub 倉庫 Secrets 裡的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 簽章；本機要簽章時把金鑰資訊放在 `android/key.properties`（已被 git 忽略）或同名環境變數，不進版控。金鑰與密碼由倉庫擁有者保管。
+- 簽章：release APK 用 GitHub 倉庫 Secrets 裡的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 簽章；本機要簽章時把金鑰資訊放在 `android/key.properties`（已被 git 忽略）或同名環境變數，不進版控。金鑰與密碼由倉庫擁有者保管；遺失就無法更新已安裝的正式版。舊 debug 簽章版換成正式簽章版要先備份、解除安裝、重裝、還原，步驟見 [ADR 0101](docs/adr/0101-release-signing-full-backup-and-pre-update-backup.md) 與 [`docs/agents/release.md`](docs/agents/release.md)。
 - iOS：同一個 Release 附未簽章 `.ipa`，要先過 iPhone 模擬器上的開 App 檢查才會附。
 - 網站：`website/` 推上 `beta` 時由 `website-deploy.yml` 部署到 GitHub Pages。
 

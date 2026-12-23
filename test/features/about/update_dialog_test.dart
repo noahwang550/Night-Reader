@@ -5,12 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/app_update/app_update_installer.dart';
 import 'package:night_reader/core/app_update/app_update_service.dart';
+import 'package:night_reader/core/app_update/update_backup.dart';
 import 'package:night_reader/features/about/update_dialog.dart';
 
 class _FakeInstaller extends AppUpdateInstaller {
-  _FakeInstaller({this.failDownload = false}) : super(dio: Dio());
+  _FakeInstaller({this.failDownload = false, this.backupError})
+    : super(dio: Dio());
 
   final bool failDownload;
+  final UpdateBackupException? backupError;
   final installed = <File>[];
 
   @override
@@ -25,7 +28,10 @@ class _FakeInstaller extends AppUpdateInstaller {
   }
 
   @override
-  Future<void> install(File apk) async => installed.add(apk);
+  Future<void> install(File apk) async {
+    if (backupError != null) throw backupError!;
+    installed.add(apk);
+  }
 }
 
 const _info = UpdateInfo(
@@ -80,5 +86,21 @@ void main() {
     expect(find.text('下載失敗，請重試或改到下載頁下載。'), findsOneWidget);
     expect(find.text('重試'), findsOneWidget);
     expect(find.text('前往下載頁'), findsOneWidget);
+  });
+
+  testWidgets('pre-update backup failure stops before opening the installer', (
+    tester,
+  ) async {
+    final installer = _FakeInstaller(
+      backupError: const UpdateBackupException('無法把更新前備份存到下載資料夾，已停止更新：權限不足'),
+    );
+    await _pumpDialog(tester, installer);
+
+    await tester.tap(find.text('立即更新'));
+    await tester.pumpAndSettle();
+
+    expect(installer.installed, isEmpty);
+    expect(find.text('無法把更新前備份存到下載資料夾，已停止更新：權限不足'), findsOneWidget);
+    expect(find.text('重試'), findsOneWidget);
   });
 }

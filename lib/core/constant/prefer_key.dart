@@ -206,6 +206,10 @@ class PreferKey {
   static const String readerLetterSpacing = 'reader_letter_spacing';
   static const String readerTextIndent = 'reader_text_indent';
   static const String readerPageTurnMode = 'reader_page_turn_mode';
+
+  /// 閱讀模式：`vertical`（上下滾動）或 `horizontal`（左右翻頁）。
+  /// 舊的 [readerPageTurnMode] 已廢棄，不重用。
+  static const String readerReadingMode = 'reader_reading_mode';
   static const String readerAutoPageSpeed = 'reader_auto_page_speed';
   static const String readerChineseConvert = 'reader_chinese_convert_v2';
 
