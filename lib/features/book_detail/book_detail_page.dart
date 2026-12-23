@@ -22,6 +22,10 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
+import 'package:night_reader/features/content_quality/book_quality_card.dart';
+import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
 import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -485,6 +489,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   List<Widget> _buildLoadedSlivers(BuildContext context) {
     return [
       _buildSourceIssueSliver(context),
+      _buildQualitySliver(context),
       _buildDetailsSliver(context),
       _buildIntroSliver(context),
       SliverToBoxAdapter(child: SizedBox(key: _tocKey)),
@@ -518,6 +523,114 @@ class _BookDetailPageState extends State<BookDetailPage>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildQualitySliver(BuildContext context) {
+    return Selector<
+      BookDetailProvider,
+      ({BookQualityOverview? overview, bool loading})
+    >(
+      selector: (_, provider) => (
+        overview: provider.qualityOverview,
+        loading: provider.qualityLoading,
+      ),
+      builder: (context, state, _) {
+        final overview = state.overview;
+        if (overview == null ||
+            overview.abnormalCount == 0 ||
+            overview.items.isEmpty) {
+          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        }
+        final provider = context.read<BookDetailProvider>();
+        return SliverFadeIn(
+          key: const ValueKey('content-quality'),
+          sliver: SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+              child: BookQualityCard(
+                overview: overview,
+                onOpen: () => unawaited(_showQualityPanel(context, provider)),
+                onWholeBookSwitch: provider.book.isLocal
+                    ? null
+                    : () => _showChangeSourceDialog(context, provider),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showQualityPanel(
+    BuildContext context,
+    BookDetailProvider provider,
+  ) async {
+    final overview = provider.qualityOverview;
+    if (overview == null || overview.items.isEmpty) return;
+    await AppBottomSheet.show<void>(
+      context: context,
+      title: '正文異常章節',
+      children: [
+        Builder(
+          builder: (sheetContext) => GroupedSection(
+            topGap: 0,
+            children: [
+              for (final item in overview.items)
+                GroupedRow(
+                  title:
+                      '第 ${item.chapterIndex + 1} 章'
+                      '${item.displayedSourceName == null ? '' : '（顯示來源：${item.displayedSourceName}）'}',
+                  subtitle: item.reasons.isEmpty
+                      ? '正文可能異常'
+                      : item.reasons.join('；'),
+                  maxSubtitleLines: 3,
+                  translateTitle: false,
+                  translateSubtitle: false,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_openChapterRepair(context, provider, item));
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openChapterRepair(
+    BuildContext context,
+    BookDetailProvider provider,
+    ChapterQualitySummary summary,
+  ) async {
+    final integrity = provider.integrityService;
+    if (integrity == null) return;
+    final matching = provider.allChapters
+        .where((c) => c.index == summary.chapterIndex)
+        .toList();
+    final chapter = matching.isNotEmpty
+        ? matching.first
+        : BookChapter(
+            url: summary.chapterUrl,
+            title: '第 ${summary.chapterIndex + 1} 章',
+            bookUrl: provider.book.bookUrl,
+            index: summary.chapterIndex,
+          );
+    await showChapterRepairSheet(
+      context: context,
+      book: provider.book,
+      chapter: chapter,
+      chapterIndex: summary.chapterIndex,
+      chapterCount: provider.totalChapterCount > summary.chapterIndex
+          ? provider.totalChapterCount
+          : summary.chapterIndex + 1,
+      summary: summary,
+      integrity: integrity,
+      onContentChanged: () => provider.loadQualityOverview(force: true),
+      onWholeBookSwitch: provider.book.isLocal
+          ? null
+          : () async => _showChangeSourceDialog(context, provider),
     );
   }
 
@@ -943,7 +1056,11 @@ class _BookDetailPageState extends State<BookDetailPage>
       final book = provider.book;
       final ruleDao = getIt<ReplaceRuleDao>();
       final rules = [
-        ...await ruleDao.getEnabledForBook(book.name, book.origin),
+        ...await ruleDao.getEnabledForBookUrl(
+          book.name,
+          book.origin,
+          book.bookUrl,
+        ),
       ];
       // 跑太久的規則照閱讀器停用，之後的章不再帶它。
       final disabled = <ReplaceRule>[];

@@ -467,7 +467,11 @@ class ReaderPageCoordinator {
       );
       final enabledRules = raw == null
           ? const <ReplaceRule>[]
-          : await replaceDao.getEnabledForBook(book.name, book.origin);
+          : await replaceDao.getEnabledForBookUrl(
+              book.name,
+              book.origin,
+              book.bookUrl,
+            );
       final expiredRuleIds = <int>{};
       final stage = raw == null
           ? null
@@ -757,9 +761,10 @@ class ReaderPageCoordinator {
         book: book,
         chapter: chapter,
         rawContent: raw,
-        enabledRules: await replaceDao.getEnabledForBook(
+        enabledRules: await replaceDao.getEnabledForBookUrl(
           book.name,
           book.origin,
+          book.bookUrl,
         ),
         chineseConvertType: convertType,
         onRuleTimedOut: runtime.repository.disableTimedOutRule,

@@ -31,6 +31,7 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
 import 'package:night_reader/core/di/injection.dart';
 
 class StorageDownloadQueueResult {
@@ -184,6 +185,7 @@ class BookDetailProvider extends ChangeNotifier {
   final ChapterDao _chapterDao;
   final BookSourceDao _sourceDao;
   final ReaderChapterContentDao? _chapterContentDao;
+  final ChapterIntegrityService? _integrity;
   final BookSourceService _service;
   final BookCoverStorageService _coverStorage;
   late final SourceSwitchService _sourceSwitchService;
@@ -231,6 +233,36 @@ class BookDetailProvider extends ChangeNotifier {
 
   BookDetailCacheStatus _cacheStatus = BookDetailCacheStatus.empty;
   final Set<BookDetailAction> _running = {};
+
+  BookQualityOverview? _qualityOverview;
+  bool _qualityLoading = false;
+  ChapterIntegrityService? get integrityService => _integrity;
+  BookQualityOverview? get qualityOverview => _qualityOverview;
+  bool get qualityLoading => _qualityLoading;
+
+  /// 掃描這本書已存章節的正文品質（不發網路請求）；書詳情用。
+  Future<void> loadQualityOverview({bool force = false}) async {
+    final integrity = _integrity;
+    if (integrity == null || _book.isLocal) {
+      if (_qualityOverview != null) {
+        _qualityOverview = null;
+        notifyListeners();
+      }
+      return;
+    }
+    if (_qualityLoading) return;
+    if (!force && _qualityOverview != null) return;
+    _qualityLoading = true;
+    notifyListeners();
+    try {
+      _qualityOverview = await integrity.scanBook(_book);
+    } catch (error, stackTrace) {
+      AppLog.e('正文品質掃描失敗: $error', error: error, stackTrace: stackTrace);
+    } finally {
+      _qualityLoading = false;
+      notifyListeners();
+    }
+  }
 
   Book get book => _book;
 
@@ -301,7 +333,13 @@ class BookDetailProvider extends ChangeNotifier {
     BookStorageService? bookStorageService,
     BookUpdateService? updates,
     ReadRecordDao? readRecordDao,
-  }) : _bookDao = bookDao ?? getIt<BookDao>(),
+    ChapterIntegrityService? integrity,
+  }) : _integrity =
+           integrity ??
+           (getIt.isRegistered<ChapterIntegrityService>()
+               ? getIt<ChapterIntegrityService>()
+               : null),
+       _bookDao = bookDao ?? getIt<BookDao>(),
        _readRecordDao =
            readRecordDao ??
            (getIt.isRegistered<ReadRecordDao>()
@@ -492,6 +530,7 @@ class BookDetailProvider extends ChangeNotifier {
       }
       _worldState = BookDetailWorldState.ready;
       unawaited(_storeDisplayCover());
+      unawaited(loadQualityOverview(force: true));
     } catch (error, stackTrace) {
       AppLog.e('載入書籍詳情失敗: $error', error: error, stackTrace: stackTrace);
       _worldState = BookDetailWorldState.unavailable;

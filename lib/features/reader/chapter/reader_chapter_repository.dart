@@ -9,6 +9,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -20,6 +21,9 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
+import 'package:night_reader/core/content_quality/safe_text_cleanup.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -71,7 +75,9 @@ class ReaderChapterRepository {
     bool Function()? currentShowIllustrations,
     this.onReplaceRuleDisabled,
     this.contentLoader,
-  }) : bookDao = bookDao ?? getIt<BookDao>(),
+    ChapterIntegrityService? integrityService,
+  }) : _integrityOverride = integrityService,
+       bookDao = bookDao ?? getIt<BookDao>(),
        chapterDao = chapterDao ?? getIt<ChapterDao>(),
        replaceDao =
            replaceDao ??
@@ -127,8 +133,28 @@ class ReaderChapterRepository {
   /// unchanged. A supplied loader may hold a chapter future to reproduce a
   /// deterministic in-flight state without changing rendering behaviour.
   final ReaderTestContentLoader? contentLoader;
+  final ChapterIntegrityService? _integrityOverride;
+  ChapterIntegrityService? _integrity;
   final ReaderContentTransformer _contentTransformer =
       const ReaderContentTransformer();
+
+  /// 正文品質／串書檢查服務。本地書、沒有正文儲存或測試用 contentLoader
+  /// 時為 null。
+  ChapterIntegrityService? get integrityService {
+    if (_integrityOverride != null) return _integrityOverride;
+    final dao = contentDao;
+    if (dao == null || book.isLocal || book.origin.isEmpty) return null;
+    if (contentLoader != null) return null;
+    return _integrity ??= ChapterIntegrityService(
+      dao: ContentQualityDao(dao.attachedDatabase),
+      contentDao: dao,
+      sourceDao: sourceDao,
+      service: service,
+    );
+  }
+
+  ChapterQualitySummary? qualityFor(int chapterIndex) =>
+      _contentCache[chapterIndex]?.quality;
 
   List<BookChapter> _chapters;
 
@@ -636,7 +662,11 @@ class ReaderChapterRepository {
     late final Future<List<ReplaceRule>> task;
     task = () async {
       try {
-        final rules = await dao.getEnabledForBook(book.name, book.origin);
+        final rules = await dao.getEnabledForBookUrl(
+          book.name,
+          book.origin,
+          book.bookUrl,
+        );
         if (cacheGeneration == _contentCacheGeneration &&
             rulesRevision == _rulesRevision) {
           _enabledRules = rules;
@@ -670,6 +700,18 @@ class ReaderChapterRepository {
     final chapter = chapterAt(chapterIndex);
     final storage = _contentStorage(cacheGeneration);
     if (chapter == null || storage == null) return;
+    final integrity = integrityService;
+    if (integrity != null) {
+      try {
+        await integrity.preserveCurrentVersion(
+          book: book,
+          chapter: chapter,
+          chapterIndex: chapterIndex,
+        );
+      } catch (error, stackTrace) {
+        AppLog.e('重抓前保存舊版本失敗', error: error, stackTrace: stackTrace);
+      }
+    }
     final fetched = await storage.read(
       chapterIndex: chapterIndex,
       chapter: chapter,
@@ -732,13 +774,34 @@ class ReaderChapterRepository {
         (prepared.failureMessage ?? prepared.content).trim(),
       );
     }
+    var rawContent = prepared.content;
+    ChapterQualitySummary? quality;
+    final integrity = integrityService;
+    if (integrity != null) {
+      try {
+        final outcome = await integrity.inspectChapter(
+          book: book,
+          chapter: chapter,
+          chapterIndex: chapterIndex,
+          chapterCount: chapterCount,
+          content: prepared.content,
+          rawSnapshot: prepared.rawSnapshot,
+          allowAutoRepair: true,
+          enableCrossSource: true,
+        );
+        rawContent = outcome.content;
+        quality = outcome.summary;
+      } catch (error, stackTrace) {
+        AppLog.e('正文品質檢查失敗', error: error, stackTrace: stackTrace);
+      }
+    }
     final enabledRules = await _ensureEnabledReplaceRules();
     try {
       final content = await _contentTransformer.process(
         chapterIndex: chapterIndex,
         book: book,
         chapter: chapter,
-        rawContent: prepared.content,
+        rawContent: rawContent,
         enabledRules: enabledRules,
         chineseConvertType: currentChineseConvert(),
         illustrationsDir: currentShowIllustrations()
@@ -746,7 +809,7 @@ class ReaderChapterRepository {
             : null,
         onRuleTimedOut: disableTimedOutRule,
       );
-      return (content: content, raw: prepared.content);
+      return (content: content.withQuality(quality), raw: rawContent);
     } on ReaderContentTransformException catch (error) {
       throw ReaderContentUnavailableException(error.message);
     }
@@ -817,6 +880,127 @@ class ReaderChapterRepository {
       );
     }
     onReplaceRuleDisabled?.call(rule);
+  }
+
+  ChapterIntegrityService _requireIntegrity() {
+    final service = integrityService;
+    if (service == null) {
+      throw const ReaderContentUnavailableException('找不到內容檢查服務');
+    }
+    return service;
+  }
+
+  Future<String?> _storedChapterContent(int chapterIndex) async {
+    final chapter = chapterAt(chapterIndex);
+    final dao = contentDao;
+    if (chapter == null || dao == null) return null;
+    return dao.getContent(
+      contentKey: ReaderChapterContentDao.contentKey(
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterUrl: chapter.url,
+      ),
+    );
+  }
+
+  Future<ChapterInspectionOutcome> refetchCurrentChapter(
+    int chapterIndex,
+  ) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    final service = _requireIntegrity();
+    final previous = await _storedChapterContent(chapterIndex);
+    return service.refetchFromCurrentSource(
+      book: book,
+      chapter: chapter,
+      chapterIndex: chapterIndex,
+      chapterCount: chapterCount,
+      previousContent: previous,
+    );
+  }
+
+  Future<ChapterInspectionOutcome> fetchAlternativeForChapter(
+    int chapterIndex,
+  ) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    final service = _requireIntegrity();
+    final current =
+        await _storedChapterContent(chapterIndex) ??
+        _rawContents[chapterIndex]?.raw ??
+        '';
+    return service.fetchFromAlternative(
+      book: book,
+      chapter: chapter,
+      chapterIndex: chapterIndex,
+      chapterCount: chapterCount,
+      currentContent: current,
+    );
+  }
+
+  Future<SafeCleanupPlan> previewCleanupForChapter(int chapterIndex) async {
+    final current =
+        await _storedChapterContent(chapterIndex) ??
+        _rawContents[chapterIndex]?.raw ??
+        '';
+    return previewSafeCleanup(current);
+  }
+
+  Future<ChapterInspectionOutcome> applySafeCleanupForChapter(
+    int chapterIndex,
+    SafeCleanupPlan plan,
+  ) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    return _requireIntegrity().applySafeCleanup(
+      book: book,
+      chapter: chapter,
+      chapterIndex: chapterIndex,
+      plan: plan,
+    );
+  }
+
+  Future<ChapterInspectionOutcome> undoSafeCleanupForChapter(
+    int chapterIndex,
+  ) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    return _requireIntegrity().undoSafeCleanup(
+      book: book,
+      chapter: chapter,
+      chapterIndex: chapterIndex,
+    );
+  }
+
+  Future<String?> originalContentForChapter(int chapterIndex) {
+    final service = _requireIntegrity();
+    return service.getOriginalContent(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterIndex: chapterIndex,
+    );
+  }
+
+  Future<ChapterInspectionOutcome> restoreOriginalForChapter(
+    int chapterIndex,
+  ) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    return _requireIntegrity().restoreOriginal(
+      book: book,
+      chapter: chapter,
+      chapterIndex: chapterIndex,
+    );
   }
 
   bool _isValidChapterIndex(int chapterIndex) {
