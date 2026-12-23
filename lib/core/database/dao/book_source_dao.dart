@@ -8,6 +8,7 @@ import '../../diagnostics/app_log_service.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
 import 'book_dao.dart';
+import 'content_quality_dao.dart';
 import 'reader_chapter_content_dao.dart';
 import 'search_book_dao.dart';
 
@@ -122,6 +123,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
           .moveOrigin(previousUrl, to, toName: name);
       await ReaderChapterContentDao(attachedDatabase)
           .moveOrigin(previousUrl, to);
+      await ContentQualityDao(attachedDatabase).moveOrigin(previousUrl, to);
       // 原網址的書搬過來了才跟著新類型：存書源時它們還記著原網址。
       await _followKinds([source]);
       // 舊網址存的登入資訊與變數已經搬到新網址（存檔成功後才刪舊的），這裡
@@ -162,6 +164,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         await SearchBookDao(attachedDatabase)
             .moveOrigin(url, into, toName: name);
         await ReaderChapterContentDao(attachedDatabase).moveOrigin(url, into);
+        await ContentQualityDao(attachedDatabase).moveOrigin(url, into);
       }
       if (done.isEmpty) return done;
       await upsert(target);

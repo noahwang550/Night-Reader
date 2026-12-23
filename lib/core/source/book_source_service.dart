@@ -18,6 +18,7 @@ import 'package:night_reader/core/engine/rule_data_fields.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
 import 'package:night_reader/core/engine/web_book/complete_content_fetcher.dart';
+import 'package:night_reader/core/engine/web_book/content_fetch_snapshot.dart';
 import 'package:night_reader/core/engine/web_book/cover_fetcher.dart';
 import 'package:night_reader/core/engine/web_book/illustration_fetcher.dart';
 import 'package:night_reader/core/engine/web_book/web_book_service.dart';
@@ -99,7 +100,7 @@ class BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) => _runOnSource(
-    _contentTask(
+    _contentPlainTask(
       source,
       book,
       chapter,
@@ -111,6 +112,43 @@ class BookSourceService {
     chapter: chapter,
     cancelToken: cancelToken,
   );
+
+  /// 同 [getContent]，另外帶回原始頁面（給異常章節保存原始 HTML）。
+  /// 子類別（測試替身）可能只覆寫 [getContent]，此時照舊走它。
+  Future<ContentFetchSnapshot> getContentWithSnapshot(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
+    if (runtimeType != BookSourceService) {
+      return ContentFetchSnapshot(
+        content: await getContent(
+          source,
+          book,
+          chapter,
+          nextChapterUrl: nextChapterUrl,
+          pageConcurrency: pageConcurrency,
+          cancelToken: cancelToken,
+        ),
+      );
+    }
+    return _runOnSource(
+      _contentSnapshotTask(
+        source,
+        book,
+        chapter,
+        nextChapterUrl: nextChapterUrl,
+        pageConcurrency: pageConcurrency,
+      ),
+      source: source,
+      book: book,
+      chapter: chapter,
+      cancelToken: cancelToken,
+    );
+  }
 
   /// [content]（一章的正文）裡還沒存的插圖抓進 [dir]，回傳還沒抓到、也還
   /// 不能確定抓不到的張數（[IllustrationFetcher]，ADR 0050）。
@@ -448,7 +486,7 @@ _Work<List<BookChapter>> _chapterListTask(
       requireComplete: requireComplete,
     );
 
-_Work<String> _contentTask(
+_Work<String> _contentPlainTask(
   BookSource source,
   Book book,
   BookChapter chapter, {
@@ -456,6 +494,22 @@ _Work<String> _contentTask(
   required int? pageConcurrency,
 }) =>
     (cancelToken) => CompleteContentFetcher.fetch(
+      source,
+      book,
+      chapter,
+      nextChapterUrl: nextChapterUrl,
+      pageConcurrency: pageConcurrency,
+      cancelToken: cancelToken,
+    );
+
+_Work<ContentFetchSnapshot> _contentSnapshotTask(
+  BookSource source,
+  Book book,
+  BookChapter chapter, {
+  required String? nextChapterUrl,
+  required int? pageConcurrency,
+}) =>
+    (cancelToken) => CompleteContentFetcher.fetchWithSnapshot(
       source,
       book,
       chapter,

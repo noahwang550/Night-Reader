@@ -31,6 +31,8 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/content_quality_dao.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
@@ -64,6 +66,7 @@ void main() {
       ..registerSingleton<HighlightDao>(HighlightDao(db))
       ..registerSingleton<AiFindDao>(AiFindDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
+      ..registerSingleton<ContentQualityDao>(ContentQualityDao(db))
       ..registerSingleton<CacheDao>(CacheDao(db))
       ..registerSingleton<CookieDao>(CookieDao(db));
     tempDir = await Directory.systemTemp.createTemp('restore_test');
@@ -772,6 +775,48 @@ void main() {
     expect((await DownloadDao(db).getAll()).map((task) => task.bookUrl), [
       'theirs',
     ]);
+  });
+
+  test('restores chapter quality records from backup', () async {
+    final zip = await writeZip('quality_backup.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookshelf.json': jsonEncode([
+        {
+          'bookUrl': 'https://q.example/b',
+          'origin': 'https://q.example',
+          'name': '有異常',
+          'isInBookshelf': 1,
+        },
+      ]),
+      'chapterQuality.json': jsonEncode([
+        {
+          'origin': 'https://q.example',
+          'bookUrl': 'https://q.example/b',
+          'chapterIndex': 9,
+          'chapterUrl': 'c9',
+          'contentHash': 'h9',
+          'kind': 'wrongBook',
+          'confidence': 'high',
+          'flags': ['wrongBookOverlap'],
+          'reasons': ['疑似串書'],
+          'metrics': {},
+          'repaired': 1,
+          'displayedSourceName': '好書源',
+          'detectedAt': 1,
+          'updatedAt': 2,
+        },
+      ]),
+    });
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+    final record = await ContentQualityDao(db).getQualityRecord(
+      origin: 'https://q.example',
+      bookUrl: 'https://q.example/b',
+      chapterIndex: 9,
+    );
+    expect(record?.kind, ContentQualityKind.wrongBook);
+    expect(record?.repaired, isTrue);
+    expect(record?.displayedSourceName, '好書源');
   });
 
   test('cover files that are not on this phone fall back to the cover '
