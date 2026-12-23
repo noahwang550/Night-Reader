@@ -80,6 +80,7 @@ class BookInfoHeader extends StatelessWidget {
           },
           child: BookCoverWidget(
             coverUrl: coverUrl,
+            fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(book),
             origin: book.origin,
             bookName: context.zh(book.name),
             bookUrl: book.bookUrl,

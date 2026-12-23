@@ -62,6 +62,15 @@ extension BookExtensions on BookBase {
     return coverUrl;
   }
 
+  /// [getDisplayCover] 是本機檔時，檔不見了改試的遠端封面：自訂封面的
+  /// 遠端網址優先，其次書源封面；沒有就回 null（改畫預設封面）。
+  String? getDisplayCoverFallback() {
+    final custom = customCoverUrl?.trim() ?? '';
+    if (custom.isNotEmpty && !custom.startsWith('file://')) return custom;
+    final source = coverUrl?.trim() ?? '';
+    return source.isEmpty ? null : source;
+  }
+
   String? getDisplayIntro() =>
       (customIntro == null || customIntro!.isEmpty) ? intro : customIntro;
 

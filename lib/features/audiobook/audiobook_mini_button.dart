@@ -243,6 +243,7 @@ class _MiniFace extends StatelessWidget {
                 child: cover != null && cover.trim().isNotEmpty
                     ? BookCoverWidget(
                         coverUrl: cover,
+                        fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(book),
                         origin: book.origin,
                         bookName: context.zh(book.name),
                         bookUrl: book.bookUrl,

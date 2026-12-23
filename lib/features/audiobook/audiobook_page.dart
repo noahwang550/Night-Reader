@@ -725,6 +725,7 @@ class _BookHeader extends StatelessWidget {
               child: switch (UnifiedCovers.coverOf(book)) {
                 final cover? when cover.trim().isNotEmpty => BookCoverWidget(
                   coverUrl: cover,
+                  fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(book),
                   origin: book.origin,
                   bookName: context.zh(book.name),
                   bookUrl: book.bookUrl,

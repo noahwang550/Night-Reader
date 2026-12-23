@@ -11,8 +11,9 @@ import 'package:night_reader/shared/shelf_look.dart';
 /// 不用書源的封面（搜尋與發現的結果照舊）。值存在書架設定，由
 /// `BookshelfProvider` 載入與變更時同步；書籍詳情從這裡讀。
 abstract final class UnifiedCovers {
-  /// 沒設定過時開著（維護者自己讀書用的設定，2026-11-06）。
-  static const bool defaultEnabled = true;
+  /// 沒設定過時關著：書架照書源封面顯示（2026-12-23 起；之前預設開著，
+  /// 新安裝的書架只看得到預設封面）。
+  static const bool defaultEnabled = false;
 
   static final ValueNotifier<bool> enabled = ValueNotifier<bool>(
     defaultEnabled,
@@ -21,6 +22,12 @@ abstract final class UnifiedCovers {
   /// 這本書要畫的封面：統一封面開著、而且書在書架上時為 null，畫預設封面。
   static String? coverOf(Book book) =>
       enabled.value && book.isInBookshelf ? null : book.getDisplayCover();
+
+  /// 本機封面檔不見了時改試的封面；統一封面開著時為 null。
+  static String? fallbackCoverOf(Book book) =>
+      enabled.value && book.isInBookshelf
+      ? null
+      : book.getDisplayCoverFallback();
 }
 
 /// 沒有封面（或封面載不到）時的預設封面：深色是夜空，淺色是白天。月亮

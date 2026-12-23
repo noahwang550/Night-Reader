@@ -16,6 +16,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -366,7 +367,12 @@ class BookshelfListCard extends StatelessWidget {
     // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）書卡的字和封面
     // 分在不同幀建。
     Widget cover = CoverRevealSlot(
-      placeholder: const SizedBox(width: coverWidth, height: coverHeight),
+      placeholderBuilder: (context) => SizedBox(
+        key: const ValueKey('bookshelf-list-cover-placeholder'),
+        width: coverWidth,
+        height: coverHeight,
+        child: ColoredBox(color: Skeleton.colorOf(context)),
+      ),
       child: ValueListenableBuilder<bool>(
         valueListenable: UnifiedCovers.enabled,
         builder: (context, _, _) => BookCoverWidget(
@@ -375,6 +381,7 @@ class BookshelfListCard extends StatelessWidget {
           kind: book.bookKind,
           author: book.author,
           coverUrl: UnifiedCovers.coverOf(book),
+          fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(book),
           origin: book.origin,
           width: coverWidth,
           height: coverHeight,
@@ -431,8 +438,13 @@ class BookshelfListCard extends StatelessWidget {
           Expanded(
             // 書名、作者與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
             // 和書卡外框、封面分在不同幀建。卡片高度由封面撐，
-            // 還沒建時不佔高度也不會跳。
+            // 還沒建時佔位和封面同高，不會留一個透明空洞。
             child: CoverRevealSlot(
+              placeholderBuilder: (context) => SizedBox(
+                width: double.infinity,
+                height: coverHeight,
+                child: ColoredBox(color: Skeleton.colorOf(context)),
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -802,6 +814,12 @@ class BookshelfGridTile extends StatelessWidget {
                         // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
                         // 書卡的字和封面分在不同幀建。
                         child: CoverRevealSlot(
+                          placeholderBuilder: (context) => SizedBox.expand(
+                            key: const ValueKey(
+                              'bookshelf-grid-cover-placeholder',
+                            ),
+                            child: ColoredBox(color: Skeleton.colorOf(context)),
+                          ),
                           child: ValueListenableBuilder<bool>(
                             valueListenable: UnifiedCovers.enabled,
                             builder: (context, _, _) => BookCoverWidget(
@@ -810,6 +828,9 @@ class BookshelfGridTile extends StatelessWidget {
                               kind: book.bookKind,
                               author: book.author,
                               coverUrl: UnifiedCovers.coverOf(book),
+                              fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(
+                                book,
+                              ),
                               origin: book.origin,
                               width: double.infinity,
                               height: double.infinity,
@@ -823,6 +844,7 @@ class BookshelfGridTile extends StatelessWidget {
                     // 檢查更新、不在選取中），一幀建一塊時
                     // （[CoverReveal.paced]）和書卡外框分在不同幀建。
                     CoverRevealSlot(
+                      placeholder: const SizedBox.expand(),
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -856,11 +878,12 @@ class BookshelfGridTile extends StatelessWidget {
               // 和書卡外框、封面分在不同幀建。還沒建時照樣佔住
               // 同樣的高度。
               CoverRevealSlot(
-                placeholder: SizedBox(
+                placeholderBuilder: (context) => SizedBox(
                   height:
                       titleHeightFor(MediaQuery.textScalerOf(context)) +
                       AppSpacing.sm +
                       BookshelfProgressLine.height,
+                  child: ColoredBox(color: Skeleton.colorOf(context)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
