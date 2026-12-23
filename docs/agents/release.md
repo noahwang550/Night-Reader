@@ -22,4 +22,19 @@
 
 `v*` tag 只由 CI 建，本機不建也不推。`channel=test` 的手動執行與 `internal-test/**` 分支只建測試 APK，不打 tag、不發布。
 
+## 簽章與一次性遷移
+
+為什麼與完整規則見 ADR 0101。
+
+- **Secrets**：GitHub 倉庫 Secrets 要同時設好 `ANDROID_KEYSTORE_BASE64`（keystore 檔 base64）、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四個；缺一個 CI 會在解碼前失敗，Gradle 沒有簽章設定時也會拒絕建 release，不再用 debug 金鑰簽。本機要驗證 release 可在 `android/key.properties` 寫 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`，或以同名 `ANDROID_KEYSTORE_PATH`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 環境變數提供；這些檔案與值不進版控，也不要貼到對話或 log。
+- **金鑰保管**：keystore 檔與密碼由倉庫擁有者保管，離線備份一份（金鑰與密碼分開放）。每台已安裝正式版的手機都靠這把簽章才能覆蓋更新；遺失或換金鑰後只能解除安裝重裝再還原備份，資料會經過一次匯出與還原。
+- **舊 debug 簽章版的一次性遷移**（只做一次，不由程式自動做）：
+  1. 舊 App：「我的 → 備份與同步 → 建立備份」，維持預設「包含登入資料與 AI 金鑰」，把產生的 ZIP 分享或存到手機外。
+  2. 解除安裝舊 App（簽章不同不能覆蓋）。
+  3. 安裝正式簽章的 APK。
+  4. 新 App：備份與同步 → 還原，選那份 ZIP，勾「設定也還原」，重開後檢查 AI 服務、書源、書架、本地書、字型與對話。
+  5. 確認後刪掉那份備份（含 API 金鑰與 Cookie）。
+- **更新前備份**：App 內更新按「安裝」前會先建完整備份、驗證 ZIP，再存到手機「下載/NightReader/」；備份失敗就不開安裝程式。Android 10 以下第一次可能問儲存權限。
+- **本機 Gradle 檢查**：有 Android SDK 與 Gradle 快取時可跑 `sh tool/android_build_config_test.sh`，實際驗證 versionCode 取提交數、沒有簽章設定時 release 會失敗、debug 不受影響；不設定簽章金鑰也能跑。
+
 IPA 要先過 iPhone 模擬器上的檢查（ADR 0003）。沒過時那一版只有 APK：看發版紀錄裡 `iOS simulator smoke test` 那一項，它印出卡在哪一步與當時畫面上的字，失敗時另存一張模擬器截圖（artifact `ios-smoke-screenshot`）。

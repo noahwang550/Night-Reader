@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 以上的自動備份與換機移轉規則，範圍和 backup_rules.xml 相同：
+     資料庫、偏好設定、書源登入資料、本地書、字型與 AI 對話留著；
+     快取、重算得出的排版快取與更新下載不回備份。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="root" path="app_flutter/" />
+        <include domain="file" path="." />
+        <include domain="sharedpref" path="." />
+
+        <exclude domain="file" path="hybrid_metrics/" />
+        <exclude domain="file" path="hybrid_plans/" />
+        <exclude domain="file" path="paused_work/" />
+        <exclude domain="file" path="resource_cache/" />
+        <exclude domain="file" path="ai_repair_previous.json" />
+        <exclude domain="root" path="app_flutter/book_assets/" />
+        <exclude domain="root" path="app_flutter/book_cache/" />
+        <exclude domain="file" path="updates/" />
+        <exclude domain="file" path="tmp/" />
+        <exclude domain="root" path="cache/" />
+        <exclude domain="root" path="code_cache/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="root" path="app_flutter/" />
+        <include domain="file" path="." />
+        <include domain="sharedpref" path="." />
+
+        <exclude domain="file" path="hybrid_metrics/" />
+        <exclude domain="file" path="hybrid_plans/" />
+        <exclude domain="file" path="paused_work/" />
+        <exclude domain="file" path="resource_cache/" />
+        <exclude domain="file" path="ai_repair_previous.json" />
+        <exclude domain="root" path="app_flutter/book_assets/" />
+        <exclude domain="root" path="app_flutter/book_cache/" />
+        <exclude domain="file" path="updates/" />
+        <exclude domain="file" path="tmp/" />
+        <exclude domain="root" path="cache/" />
+        <exclude domain="root" path="code_cache/" />
+    </device-transfer>
+</data-extraction-rules>

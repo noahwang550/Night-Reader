@@ -10,7 +10,9 @@ import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
+import 'package:night_reader/core/backup/backup_format.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
@@ -46,18 +48,26 @@ import 'package:path/path.dart' as p;
 typedef _BackupFile = ({String entryName, String fileName});
 typedef _DecodedFile = ({String fileName, Object? decoded, Object? error});
 
-/// 第一階段讀到的東西：目錄、manifest，以及讀 manifest 用掉的位元組。
+/// 第一階段讀到的東西：目錄、manifest、附帶的原檔，以及讀 manifest 用掉的
+/// 位元組。
 typedef _BackupOutline = ({
   Map<String, dynamic>? manifest,
   Object? manifestError,
   Object? archiveError,
   List<_BackupFile> files,
+  List<BackupAsset> assets,
   int bytesRead,
 });
 
 /// 背景 isolate 解一個檔案後交回的內容，連同整次還原現在解開了多少。
 typedef _FileRead = ({
   _DecodedFile file,
+  int bytesRead,
+  Set<Object> countedEntries,
+});
+
+typedef _AssetRead = ({
+  Object? error,
   int bytesRead,
   Set<Object> countedEntries,
 });
@@ -171,6 +181,63 @@ class RestoreService {
     }
   }
 
+  /// 更新前備份用：只讀目錄與 manifest，確認這份備份檔完整、版本認得、
+  /// 必要資料都在，而且 manifest 記的附帶原檔數量對得上。不動任何資料。
+  Future<({bool ok, String? reason})> verifyBackupZip(
+    File zipFile, {
+    ArchiveLimit limits = ArchiveLimits.backup,
+  }) async {
+    final path = zipFile.path;
+    final _BackupOutline? outline;
+    try {
+      outline = await Isolate.run(() => _readOutline(path, limits));
+    } on FileSystemException {
+      return (ok: false, reason: '讀不到備份檔');
+    } catch (error) {
+      AppLog.e('Verify backup failed: $error', error: error);
+      return (ok: false, reason: '備份檔讀不完');
+    }
+    if (outline == null) {
+      return (ok: false, reason: '備份檔是空的');
+    }
+    if (outline.archiveError != null) {
+      return (ok: false, reason: '備份檔無法解開');
+    }
+    if (outline.manifestError != null) {
+      return (ok: false, reason: '備份檔的 manifest 損壞');
+    }
+    final manifest = outline.manifest;
+    if (manifest == null) {
+      return (ok: false, reason: '備份檔缺少 manifest');
+    }
+    if (!_isManifestCompatible(manifest)) {
+      return (ok: false, reason: '備份格式或資料庫版本不相容');
+    }
+    final names = {for (final file in outline.files) file.fileName};
+    const required = {'bookshelf.json', 'bookSource.json', 'config.json'};
+    if (!required.every(names.contains)) {
+      return (ok: false, reason: '備份檔缺少必要資料');
+    }
+    final format = manifest[backupFormatKey];
+    if (format is int && format >= 2) {
+      final expected = manifest[extraFilesKey];
+      if (expected is! Map || expected.isEmpty) {
+        return (ok: false, reason: '備份檔缺少附帶原檔的清單');
+      }
+      for (final kind in BackupAssetKind.values) {
+        final category = BackupFormat.manifestCategoryOf(kind);
+        final declared = expected[category];
+        final actual = outline.assets
+            .where((asset) => asset.kind == kind)
+            .length;
+        if (declared != actual) {
+          return (ok: false, reason: '備份檔的附帶原檔不完整');
+        }
+      }
+    }
+    return (ok: true, reason: null);
+  }
+
   static const Set<String> _downloadTaskFiles = {
     'downloadTask.json',
     'downloadTasks.json',
@@ -184,6 +251,14 @@ class RestoreService {
   }) async {
     var restoredAny = false;
     final failedFiles = <String>[];
+    // 本地書原檔、字型與 AI 對話先還原，匯入書架時才能把本地書的網址換到
+    // 這台的位置。
+    final localBookPaths = <String, String>{};
+    if (!fromLegado && backup.assets.isNotEmpty) {
+      final assets = await _restoreAssets(backup.assets, reader, failedFiles);
+      restoredAny = restoredAny || assets.restoredAny;
+      localBookPaths.addAll(assets.localBookPaths);
+    }
     // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
     // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
     final tocDirections = <(String, String), bool>{};
@@ -234,6 +309,7 @@ class RestoreService {
             decoded,
             fromLegado: fromLegado,
             tocDirections: tocDirections,
+            localBookPaths: localBookPaths,
           );
           restoredAny = restoredAny || restored;
         } else if (fileName == _settingsFile &&
@@ -292,6 +368,51 @@ class RestoreService {
       }
     }
     return RestoreResult(restoredAny: restoredAny, failedFiles: failedFiles);
+  }
+
+  /// 還原備份裡的本地書原檔、字型與 AI 對話。路徑都先在目錄裡組出來、確認
+  /// 沒有跳出去；單一檔案壞掉只記那個檔失敗。
+  Future<({bool restoredAny, Map<String, String> localBookPaths})>
+  _restoreAssets(
+    List<BackupAsset> assets,
+    _BackupReader reader,
+    List<String> failedFiles,
+  ) async {
+    final roots = {
+      BackupAssetKind.localBooks: await AppStoragePaths.localBooksDir(
+        ensureExists: true,
+      ),
+      BackupAssetKind.fonts: await AppStoragePaths.fontsDir(ensureExists: true),
+      BackupAssetKind.aiConversations: await AppStoragePaths.aiConversationsDir(
+        ensureExists: true,
+      ),
+    };
+    var restoredAny = false;
+    final localBookPaths = <String, String>{};
+    for (final asset in assets) {
+      final root = roots[asset.kind]!;
+      final targetPath = p.joinAll([
+        root.path,
+        ...asset.relativePath.split('/'),
+      ]);
+      if (!p.isWithin(root.path, targetPath)) {
+        AppLog.w('Restore: skip unsafe asset path ${asset.entryName}');
+        failedFiles.add(asset.entryName);
+        continue;
+      }
+      try {
+        final error = await reader.extract(asset, targetPath);
+        if (error != null) throw error;
+        restoredAny = true;
+        if (asset.kind == BackupAssetKind.localBooks) {
+          localBookPaths[p.basename(asset.relativePath)] = targetPath;
+        }
+      } catch (e) {
+        AppLog.e('Restore failed for ${asset.entryName}: $e', error: e);
+        failedFiles.add(asset.entryName);
+      }
+    }
+    return (restoredAny: restoredAny, localBookPaths: localBookPaths);
   }
 
   /// Legado 備份 ZIP 裡的檔（`Backup.kt` 的 `backupFileNames`，夜讀讀得懂的
@@ -395,6 +516,7 @@ class RestoreService {
         manifestError: null,
         archiveError: error,
         files: const <_BackupFile>[],
+        assets: const <BackupAsset>[],
         bytesRead: 0,
       );
     }
@@ -409,6 +531,7 @@ class RestoreService {
         manifestError: null,
         archiveError: error,
         files: const <_BackupFile>[],
+        assets: const <BackupAsset>[],
         bytesRead: 0,
       );
     }
@@ -419,8 +542,14 @@ class RestoreService {
       Map<String, dynamic>? manifest;
       Object? manifestError;
       final backupFiles = <_BackupFile>[];
+      final assets = <BackupAsset>[];
       var manifestSeen = false;
       for (final file in files) {
+        if (BackupFormat.isAssetEntry(file.name)) {
+          final asset = BackupFormat.parseAsset(file.name);
+          if (asset != null) assets.add(asset);
+          continue;
+        }
         final fileName = p.basename(file.name);
         if (fileName == 'manifest.json') {
           // 只看第一個 manifest。
@@ -443,7 +572,62 @@ class RestoreService {
         manifestError: manifestError,
         archiveError: null,
         files: backupFiles,
+        assets: assets,
         bytesRead: budget.bytes,
+      );
+    } finally {
+      archive.close();
+    }
+  }
+
+  /// 在背景 isolate 把一個附帶原檔（本地書、字型、AI 對話）解到 [targetPath]：
+  /// 先寫 `.restore.tmp` 再換過去，解了一半不會蓋掉舊檔。
+  static Future<_AssetRead> _extractAsset(
+    String path,
+    String entryName,
+    String targetPath,
+    ArchiveLimit limits,
+    int usedBytes,
+    Set<Object> countedEntries,
+  ) async {
+    final budget = ArchiveReadBudget(
+      limits,
+      usedBytes: usedBytes,
+      countedEntries: countedEntries,
+    );
+    final BoundedZipArchive archive;
+    try {
+      archive = BoundedZipArchive.open(path, limits: limits, budget: budget);
+    } on FileSystemException {
+      rethrow;
+    } catch (error) {
+      return (
+        error: error,
+        bytesRead: budget.bytes,
+        countedEntries: budget.countedEntries,
+      );
+    }
+    try {
+      Object? error;
+      try {
+        final entry = archive.entry(entryName);
+        if (entry == null) {
+          throw FormatException('ZIP 裡沒有這個項目', entryName);
+        }
+        final bytes = entry.read();
+        final target = File(targetPath);
+        await target.parent.create(recursive: true);
+        final temp = File('$targetPath.restore.tmp');
+        await temp.writeAsBytes(bytes, flush: true);
+        if (await target.exists()) await target.delete();
+        await temp.rename(targetPath);
+      } catch (e) {
+        error = e;
+      }
+      return (
+        error: error,
+        bytesRead: budget.bytes,
+        countedEntries: budget.countedEntries,
       );
     } finally {
       archive.close();
@@ -576,6 +760,7 @@ class RestoreService {
     List<dynamic> list, {
     required bool fromLegado,
     required Map<(String, String), bool> tocDirections,
+    required Map<String, String> localBookPaths,
   }) async {
     if (!_listFiles.contains(fileName)) return false;
 
@@ -589,6 +774,7 @@ class RestoreService {
         list,
         fromLegado: fromLegado,
         tocDirections: tocDirections,
+        localBookPaths: localBookPaths,
       );
     });
     return list.isEmpty || importedAny;
@@ -599,6 +785,7 @@ class RestoreService {
     List<dynamic> list, {
     required bool fromLegado,
     required Map<(String, String), bool> tocDirections,
+    required Map<String, String> localBookPaths,
   }) async {
     bool? tocReversedOf(String bookName, String bookAuthor) =>
         tocDirections[(bookName, bookAuthor)];
@@ -617,6 +804,15 @@ class RestoreService {
             final book = Book.fromJson(
               fromLegado ? _fromLegadoBook(item) : item,
             );
+            // 本地書的網址記的是絕對路徑；換一台或重裝後資料夾路徑可能不同，
+            // 照這份備份還原出來的原檔換成這台的路徑。
+            if (book.bookUrl.startsWith('local://')) {
+              final oldPath = book.bookUrl.substring('local://'.length);
+              final restoredPath = localBookPaths[p.basename(oldPath)];
+              if (restoredPath != null && restoredPath != oldPath) {
+                book.bookUrl = 'local://$restoredPath';
+              }
+            }
             if (book.isInBookshelf) {
               // 書本資料夾不在備份裡（`BookChapterFiles`）：新手機上沒有
               // 存好的封面檔，改用網址。
@@ -787,6 +983,13 @@ class RestoreService {
     if (manifest == null) return false;
     final schemaVersion = manifest['schemaVersion'];
     if (schemaVersion is! int) return false;
+    final format = manifest[backupFormatKey];
+    if (format != null &&
+        (format is! int ||
+            format < backupFormatLegacy ||
+            format > backupFormatVersion)) {
+      return false;
+    }
     return schemaVersion <= getIt<AppDatabase>().schemaVersion;
   }
 }
@@ -820,5 +1023,25 @@ final class _BackupReader {
     _usedBytes = result.bytesRead;
     _countedEntries = result.countedEntries;
     return result.file;
+  }
+
+  Future<Object?> extract(BackupAsset asset, String targetPath) async {
+    final path = _path;
+    final limits = _limits;
+    final usedBytes = _usedBytes;
+    final countedEntries = _countedEntries;
+    final result = await Isolate.run(
+      () => RestoreService._extractAsset(
+        path,
+        asset.entryName,
+        targetPath,
+        limits,
+        usedBytes,
+        countedEntries,
+      ),
+    );
+    _usedBytes = result.bytesRead;
+    _countedEntries = result.countedEntries;
+    return result.error;
   }
 }

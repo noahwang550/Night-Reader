@@ -111,9 +111,10 @@
 | [0094](0094-resource-limits.md) | 壓縮檔、本地書、同步檔、書源程式與網路回應都有上限：數字取實測最大值約十倍（讀進來還要膨脹的取小一點），碰到上限只讓那一件失敗並寫原因 |
 | [0095](0095-image-book-search-does-not-auto-download.md) | 搜書（圖片或文字）自動加入書架，但這批書不整本自動下載：ADR 0008 的例外，只限這條路徑加入的書；其他入口照舊；手動下載可用 |
 | [0096](0096-ai-agent-floating-entry.md) | AI Agent 用全 App 浮動按鈕，把既有 AI 能力整合成一個 Agent；核心閱讀不經模型、寫入先確認 |
-| [0097](0097-ai-agent-p0-conversation-budget-and-storage.md) | Agent P0 底座：對話本機存 30 天、不同步、不進備份、可手動刪；對話 24 輪、技能任務維持 36 輪，上限沿用既有旋鈕 |
+| [0097](0097-ai-agent-p0-conversation-budget-and-storage.md) | Agent P0 底座：對話本機存 30 天、不同步、可手動刪（備份範圍由 0101 改寫）；對話 24 輪、技能任務維持 36 輪，上限沿用既有旋鈕 |
 | [0098](0098-ai-agent-write-confirmation-and-animation-rhythm.md) | D1–D7 定案：寫入每次一張確認卡、差異很大才全部允許；動畫節奏沿用既有標準只補交叉引用 |
 | [0099](0099-image-book-search-batch-search-limits.md) | 以圖／文字搜書批次搜尋：全局 24 並發、每本 8 秒硬預算、單源 1.5–4 秒逾時（第 1 波 3 秒）、前 40 快源 + 後 160 源分批、源熔斷、手動徹底搜 40 秒；自動加入與不自動下載不變 |
+| [0101](0101-release-signing-full-backup-and-pre-update-backup.md) | 發布與備份硬化：release 沒簽章設定就失敗、本機 versionCode 取提交數、簽章切換的一次性遷移與金鑰保管；備份格式第 2 版含本地書原檔／字型／AI 對話，預設帶金鑰與 Cookie 可關掉；更新前自動備份到「下載」並驗證，失敗不更新；Android 系統備份規則明列 |
 
 ## 工程與流程
 

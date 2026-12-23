@@ -6,6 +6,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/app_update/app_update_installer.dart';
 import 'package:night_reader/core/app_update/app_update_service.dart';
+import 'package:night_reader/core/app_update/update_backup.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -56,6 +57,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
   /// 是否已開過系統安裝程式；背景下載好、還沒按過「安裝」時仍可忽略此版。
   bool _installerOpened = false;
 
+  /// 更新前備份存到哪裡；安裝前備份失敗時 _failureMessage 寫原因。
+  String? _backupLocation;
+  String? _failureMessage;
+  bool _preparingBackup = false;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +106,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
       _received = 0;
       _total = widget.info.assetSize;
       _cancelToken = cancelToken;
+      _failureMessage = null;
+      _backupLocation = null;
+      _preparingBackup = false;
     });
     try {
       final apk = await widget.installer.download(
@@ -122,7 +131,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
         return;
       }
       AppLog.e('Update download failed: $e', error: e, stackTrace: stack);
-      if (mounted) setState(() => _phase = _Phase.failed);
+      if (mounted) {
+        setState(() {
+          _phase = _Phase.failed;
+          _failureMessage = null;
+        });
+      }
     } finally {
       _cancelToken = null;
     }
@@ -134,12 +148,29 @@ class _UpdateDialogState extends State<UpdateDialog> {
     setState(() {
       _phase = _Phase.ready;
       _installerOpened = true;
+      _failureMessage = null;
+      _backupLocation = null;
+      _preparingBackup = true;
     });
     try {
       await widget.installer.install(apk);
+      if (!mounted) return;
+      setState(() {
+        _preparingBackup = false;
+        _backupLocation = widget.installer.lastBackupLocation;
+      });
     } catch (e, stack) {
       AppLog.e('Opening installer failed: $e', error: e, stackTrace: stack);
-      if (mounted) setState(() => _phase = _Phase.failed);
+      if (!mounted) return;
+      setState(() {
+        _preparingBackup = false;
+        _phase = _Phase.failed;
+        _failureMessage = e is UpdateBackupException
+            ? e.message
+            : widget.installer.lastBackupLocation == null
+            ? null
+            : '已備份到 ${widget.installer.lastBackupLocation}，但無法開啟系統安裝程式，請重試或改到下載頁下載。';
+      });
     }
   }
 
@@ -264,14 +295,22 @@ class _UpdateDialogState extends State<UpdateDialog> {
           ],
         );
       case _Phase.ready:
+        final location = _backupLocation;
         return UiText(
-          _installerOpened ? '下載完成，請在系統畫面確認安裝。' : '新版已下載完成，可直接安裝。',
+          !_installerOpened
+              ? '新版已下載完成，可直接安裝。'
+              : _preparingBackup
+              ? '正在建立更新前備份，完成後會開啟安裝程式。'
+              : location == null
+              ? '下載完成，請在系統畫面確認安裝。'
+              : '已備份到 $location，請在系統畫面確認安裝。',
           textAlign: TextAlign.center,
           style: style,
         );
       case _Phase.failed:
         return UiText(
-          _apk == null ? '下載失敗，請重試或改到下載頁下載。' : '無法開啟系統安裝程式，請重試或改到下載頁下載。',
+          _failureMessage ??
+              (_apk == null ? '下載失敗，請重試或改到下載頁下載。' : '無法開啟系統安裝程式，請重試或改到下載頁下載。'),
           textAlign: TextAlign.center,
           style: style,
         );
