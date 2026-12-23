@@ -1,16 +1,21 @@
 package com.inkpage.reader
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.icu.text.BreakIterator
 import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.RoundedCorner
 import android.view.WindowInsets
@@ -24,6 +29,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Locale
 
 // 系統的辨識框（local_auth）要 FragmentActivity；audio_service 兩種都有提供。
@@ -37,6 +44,15 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var comicFolder: MethodChannel? = null
     private var comicFolderResult: MethodChannel.Result? = null
     private var comicFolderDest: String? = null
+
+    // 更新前備份：Android 9 以下要先問儲存權限，等系統回覆再繼續存檔。
+    private data class PendingBackupSave(
+        val source: File,
+        val fileName: String,
+        val result: MethodChannel.Result,
+    )
+    private var pendingBackupSave: PendingBackupSave? = null
+    private val requestBackupStorage = 31801
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 系統選字選單（PROCESS_TEXT）交給夜讀：先換成一次文字分享，分享套件
@@ -224,6 +240,44 @@ class MainActivity : AudioServiceFragmentActivity() {
                 result.error("install_failed", e.message, null)
             }
         }
+        MethodChannel(messenger, "night_reader/backup_export").setMethodCallHandler { call, result ->
+            if (call.method != "saveToDownloads") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val path = call.argument<String>("path")
+            val rawName = call.argument<String>("fileName")
+            if (path == null || rawName == null) {
+                result.error("bad_args", "path and fileName are required", null)
+                return@setMethodCallHandler
+            }
+            val source = File(path)
+            if (!isInside(cacheDir, source) && !isInside(filesDir, source)) {
+                result.error("invalid_path", "backup must be inside app storage", null)
+                return@setMethodCallHandler
+            }
+            if (!source.isFile) {
+                result.error("missing_file", "backup file not found", null)
+                return@setMethodCallHandler
+            }
+            val fileName = rawName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+                ?: "night-reader-backup.zip"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveBackupToMediaStore(source, fileName, result)
+            } else if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                saveBackupLegacy(source, fileName, result)
+            } else {
+                pendingBackupSave = PendingBackupSave(source, fileName, result)
+                requestPermissions(
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    requestBackupStorage,
+                )
+            }
+        }
         MethodChannel(messenger, "night_reader/launch_screen").setMethodCallHandler { call, result ->
             if (call.method != "setTheme") {
                 result.notImplemented()
@@ -339,6 +393,125 @@ class MainActivity : AudioServiceFragmentActivity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             },
         )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != requestBackupStorage) return
+        val pending = pendingBackupSave ?: return
+        pendingBackupSave = null
+        if (grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            saveBackupLegacy(pending.source, pending.fileName, pending.result)
+        } else {
+            pending.result.error(
+                "storage_permission_denied",
+                "需要儲存空間權限才能把更新前備份存到下載資料夾",
+                null,
+            )
+        }
+    }
+
+    // 更新前備份：Android 10 起用 MediaStore 寫進公開的 Download/NightReader，
+    // 不要求權限，卸載 App 也還在；寫入時先標記 pending，大小對了才完成。
+    private fun saveBackupToMediaStore(
+        source: File,
+        fileName: String,
+        result: MethodChannel.Result,
+    ) {
+        Thread {
+            val resolver = contentResolver
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/NightReader"
+            var uri: Uri? = null
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                    put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val created = resolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    values,
+                ) ?: throw IllegalStateException("無法建立下載檔案")
+                uri = created
+                val expected = source.length()
+                var copied = 0L
+                resolver.openOutputStream(created)?.use { out ->
+                    FileInputStream(source).use { input ->
+                        copied = copyStream(input, out)
+                    }
+                    out.flush()
+                } ?: throw IllegalStateException("無法寫入下載檔案")
+                if (copied != expected) {
+                    throw IllegalStateException("備份檔寫入大小不符")
+                }
+                val done = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(created, done, null, null)
+                val location = "$relativePath/$fileName"
+                runOnUiThread { result.success(location) }
+            } catch (e: Exception) {
+                if (uri != null) runCatching { resolver.delete(uri, null, null) }
+                runOnUiThread { result.error("save_failed", e.message, null) }
+            }
+        }.start()
+    }
+
+    // Android 9 以下：公開 Downloads 需要 WRITE_EXTERNAL_STORAGE（已先請求）。
+    private fun saveBackupLegacy(
+        source: File,
+        fileName: String,
+        result: MethodChannel.Result,
+    ) {
+        Thread {
+            try {
+                val downloads =
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val dir = File(downloads, "NightReader")
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw IllegalStateException("無法建立下載資料夾")
+                }
+                val target = File(dir, fileName)
+                if (!isInside(downloads, target)) {
+                    throw IllegalStateException("備份檔名不合法")
+                }
+                val expected = source.length()
+                var copied = 0L
+                FileOutputStream(target).use { out ->
+                    FileInputStream(source).use { input ->
+                        copied = copyStream(input, out)
+                    }
+                    out.flush()
+                }
+                if (copied != expected) {
+                    target.delete()
+                    throw IllegalStateException("備份檔寫入大小不符")
+                }
+                val location = "${Environment.DIRECTORY_DOWNLOADS}/NightReader/$fileName"
+                runOnUiThread { result.success(location) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("save_failed", e.message, null) }
+            }
+        }.start()
+    }
+
+    private fun copyStream(input: FileInputStream, out: java.io.OutputStream): Long {
+        val buffer = ByteArray(64 * 1024)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            copied += read
+        }
+        return copied
     }
 
     // App 內更新：只在不計流量的網路（多半是 Wi-Fi）先在背景下載新版。

@@ -270,8 +270,7 @@ class FontLibrary {
     () => sha256.convert(File(path).readAsBytesSync()).toString(),
   );
 
-  static Future<Directory> _defaultDirectory() async =>
-      Directory(p.join((await AppStoragePaths.supportDir()).path, 'fonts'));
+  static Future<Directory> _defaultDirectory() => AppStoragePaths.fontsDir();
 
   static Future<void> _registerFont(String family, Uint8List bytes) =>
       (FontLoader(

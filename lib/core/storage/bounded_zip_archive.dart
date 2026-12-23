@@ -55,9 +55,10 @@ abstract final class ArchiveLimits {
     maxEntryBytes: 128 * 1024 * 1024,
   );
 
-  /// 備份 ZIP（整包 700 MiB、單一檔案 128 MiB）。
+  /// 備份 ZIP（整包 2 GiB、單一檔案 128 MiB）：除資料庫匯出的 JSON，也含
+  /// 本地書原檔、字型與 AI 對話。
   static const ArchiveLimit backup = ArchiveLimit(
-    maxTotalBytes: 700 * 1024 * 1024,
+    maxTotalBytes: 2 * 1024 * 1024 * 1024,
     maxEntryBytes: 128 * 1024 * 1024,
   );
 }

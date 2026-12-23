@@ -10,6 +10,7 @@ import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
+import 'package:night_reader/features/settings/backup_options_dialog.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart';
 import 'package:night_reader/features/settings/restore_confirm_dialog.dart';
@@ -150,7 +151,14 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                       '本地書的原檔按「同步本地書」才同步',
                     ],
                   ),
-                  (heading: '備份', items: ['備份檔含登入資料']),
+                  (
+                    heading: '備份',
+                    items: [
+                      '備份含本地書原檔、字型與 AI 對話',
+                      '預設含登入 Cookie 與 AI 金鑰，可關掉',
+                      '更新前會自動備份一份到下載資料夾',
+                    ],
+                  ),
                 ],
               ),
             ],
@@ -189,9 +197,11 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   }
 
   Future<void> _handleManualBackup() async {
+    final options = await confirmBackup(context);
+    if (options == null || !mounted) return;
     setState(() => _running = _ArchiveAction.backup);
     try {
-      final file = await BackupService().createBackupZip();
+      final file = await BackupService().createBackupZip(options: options);
       if (!mounted) return;
       if (file != null && await file.exists()) {
         await SharePlus.instance.share(
