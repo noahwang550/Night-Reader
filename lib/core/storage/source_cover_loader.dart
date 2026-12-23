@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -47,17 +49,59 @@ abstract final class SourceCoverLoader {
   static String sourceKey(String origin, String url) =>
       'source\u0000$origin\u0000$url';
 
+  /// 畫面上的封面最多等多久；逾時算失敗，呼叫端改畫預設封面
+  /// （`BookCoverWidget` 的計時器；解碼也用這個上限）。
+  static const Duration fetchTimeout = Duration(seconds: 20);
+
   /// [url] 這張封面的位元組；[origin] 是書的書源網址，[book] 交給書源的解密
   /// 程式（`coverDecodeJs` 的 `book`；Legado 畫面上的封面不傳，存封面時才
-  /// 有）。
+  /// 有）。[timeout] 有給才限時；畫面上的封面由 `BookCoverWidget` 的計時器
+  /// 收尾。
   static Future<Uint8List> load(
     String url,
     String? origin, {
     Book? book,
-  }) async => (await file(url, origin, book: book)).readAsBytes();
+    Duration? timeout,
+  }) async {
+    final fetched = await file(url, origin, book: book, timeout: timeout);
+    if (timeout == null) return fetched.readAsBytes();
+    try {
+      return await fetched.readAsBytes().timeout(timeout);
+    } on TimeoutException {
+      AppLog.w(
+        '封面讀檔逾時（${timeout.inSeconds} 秒）：host=${_hostOf(url)} '
+        'origin=${_hostOf(origin)}',
+      );
+      rethrow;
+    }
+  }
 
   /// 同 [load]，交回快取裡的檔案（系統播放資訊要檔案）。
-  static Future<File> file(String url, String? origin, {Book? book}) async {
+  static Future<File> file(
+    String url,
+    String? origin, {
+    Book? book,
+    Duration? timeout,
+  }) async {
+    try {
+      final future = _file(url, origin, book: book);
+      return timeout == null ? await future : await future.timeout(timeout);
+    } on TimeoutException {
+      AppLog.w(
+        '封面抓取逾時（${timeout?.inSeconds} 秒）：host=${_hostOf(url)} '
+        'origin=${_hostOf(origin)}',
+      );
+      rethrow;
+    } catch (error) {
+      AppLog.w(
+        '封面抓取失敗：host=${_hostOf(url)} origin=${_hostOf(origin)}：'
+        '${error.runtimeType}',
+      );
+      rethrow;
+    }
+  }
+
+  static Future<File> _file(String url, String? origin, {Book? book}) async {
     final cache = CachedNetworkImageProvider.defaultCacheManager;
     if (origin == null || origin.isEmpty) return cache.getSingleFile(url);
     final source = await _sourceOf(origin);
@@ -70,10 +114,25 @@ abstract final class SourceCoverLoader {
     }
     final key = sourceKey(origin, url);
     final cached = await cache.getFileFromCache(key);
-    if (cached != null) return cached.file;
+    if (cached != null) {
+      AppLog.d('封面快取命中：host=${_hostOf(url)} origin=${_hostOf(origin)}');
+      return cached.file;
+    }
     final bytes = CoverFetcher.needsScript(source, url)
         ? await BookSourceService().fetchCover(source, url, book: book)
         : await CoverFetcher.fetch(source, book, url);
     return cache.putFile(key, bytes, key: key);
+  }
+
+  /// 日誌只用主機或 scheme，不記路徑、查詢字串，免得太低階的網址帶著權杖。
+  static String _hostOf(String? value) {
+    if (value == null || value.isEmpty) return '無';
+    final uri = Uri.tryParse(value);
+    final scheme = uri?.scheme.toLowerCase() ?? '';
+    if (scheme == 'http' || scheme == 'https') {
+      final host = uri?.host ?? '';
+      return host.isEmpty ? scheme : host;
+    }
+    return scheme.isNotEmpty ? scheme : '本地';
   }
 }

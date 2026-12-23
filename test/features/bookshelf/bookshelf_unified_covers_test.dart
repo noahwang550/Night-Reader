@@ -78,12 +78,13 @@ void main() {
   String? tileCover(WidgetTester tester) =>
       tester.widget<BookCoverWidget>(find.byType(BookCoverWidget)).coverUrl;
 
-  testWidgets('沒設定過時統一封面開著', (tester) async {
+  testWidgets('沒設定過時統一封面關著，書架照書的封面顯示', (tester) async {
     await setUpShelf({});
     await pumpShelf(tester);
 
-    expect(provider.unifiedCovers, isTrue);
-    expect(tileCover(tester), isNull);
+    expect(UnifiedCovers.defaultEnabled, isFalse);
+    expect(provider.unifiedCovers, isFalse);
+    expect(tileCover(tester), cover);
   });
 
   testWidgets('統一封面打勾後書架改畫預設封面，取消後換回書的封面', (tester) async {
@@ -131,7 +132,7 @@ void main() {
     expect(ShelfLook.mergedList.value, isFalse);
   });
 
-  testWidgets('重開 App 時沿用上次的統一封面設定', (tester) async {
+  testWidgets('明確打開統一封面時沿用設定、書架改畫預設封面', (tester) async {
     await setUpShelf({'bookshelf_unified_covers': true});
     await pumpShelf(tester);
 

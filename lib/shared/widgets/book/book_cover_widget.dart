@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
@@ -21,6 +22,10 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 /// 解碼好才以 [AppMotion.fade] 淡入蓋過去；不會先空一下或一幀換掉。
 class BookCoverWidget extends StatefulWidget {
   final String? coverUrl;
+
+  /// [coverUrl] 是本機檔而不存在時改試的遠端封面（見
+  /// `Book.getDisplayCoverFallback`）；沒有就畫預設封面。
+  final String? fallbackCoverUrl;
   final String bookName;
 
   /// 書的網址：預設封面用它找書在書架上的位置（[DefaultBookCover.bookUrl]）。
@@ -40,6 +45,7 @@ class BookCoverWidget extends StatefulWidget {
   const BookCoverWidget({
     super.key,
     this.coverUrl,
+    this.fallbackCoverUrl,
     required this.bookName,
     this.bookUrl,
     this.origin,
@@ -76,6 +82,22 @@ String _coverCacheKey(String source, String? origin) {
     return source;
   }
   return SourceCoverLoader.sourceKey(origin, source);
+}
+
+/// 進場與網路服務最多等多久；逾時就照常開始載封面，不讓書架一直停在
+/// 載入底。
+const Duration _entranceGateTimeout = Duration(seconds: 8);
+
+/// 日誌用的主機或 scheme，不記路徑與查詢字串，免得太低階的網址帶著權杖。
+String _hostOfUrl(String? value) {
+  if (value == null || value.isEmpty) return '無';
+  final uri = Uri.tryParse(value);
+  final scheme = uri?.scheme.toLowerCase() ?? '';
+  if (scheme == 'http' || scheme == 'https') {
+    final host = uri?.host ?? '';
+    return host.isEmpty ? scheme : host;
+  }
+  return scheme.isNotEmpty ? scheme : '本地';
 }
 
 class _BookCoverWidgetState extends State<BookCoverWidget>
@@ -240,6 +262,7 @@ class _BookCoverWidgetState extends State<BookCoverWidget>
                           opacity: layer.opacity,
                           child: _CoverImage(
                             source: layer.source,
+                            fallbackSource: _sourceOf(widget.fallbackCoverUrl),
                             bookName: widget.bookName,
                             bookUrl: widget.bookUrl,
                             origin: widget.origin,
@@ -297,6 +320,7 @@ class _LayerOpacity extends Animation<double>
 class _CoverImage extends StatefulWidget {
   const _CoverImage({
     required this.source,
+    required this.fallbackSource,
     required this.bookName,
     required this.bookUrl,
     required this.origin,
@@ -309,6 +333,7 @@ class _CoverImage extends StatefulWidget {
   });
 
   final String? source;
+  final String? fallbackSource;
   final String bookName;
   final String? bookUrl;
   final String? origin;
@@ -334,6 +359,9 @@ class _CoverImageState extends State<_CoverImage> {
 
   Set<String> get _failed => BookCoverWidget._failedCoverSources;
 
+  /// 這張封面這次實際要畫的來源；本機檔不見時改成 [fallbackSource]。
+  String? _source;
+
   /// 這張封面登記在哪一次等待裡（[CoverReveal]），畫得出來、失敗或拆掉時
   /// 拿掉。
   CoverReveal? _waitingOn;
@@ -346,11 +374,127 @@ class _CoverImageState extends State<_CoverImage> {
   /// 開 App 的進場期間等快取查詢完再決定畫不畫（查到在手機裡就畫）。
   bool _waitingForOnDeviceCheck = false;
   bool _watchingEntrance = false;
+  bool _entranceWaitDone = false;
+  Timer? _entranceTimer;
+  Timer? _onDeviceTimer;
+  Timer? _loadTimer;
+  String? _loadTimeoutSource;
+  bool _switchingFallback = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _source = _initialSource(widget.source);
+  }
+
+  @override
+  void didUpdateWidget(_CoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.source == oldWidget.source) return;
+    _cancelLoadTimeout();
+    _cancelEntranceTimer();
+    _cancelOnDeviceTimer();
+    _source = _initialSource(widget.source);
+    _onDevice = null;
+    _checking = false;
+    _waitingForOnDeviceCheck = false;
+    _watchingEntrance = false;
+    _entranceWaitDone = false;
+    _switchingFallback = false;
+  }
 
   @override
   void dispose() {
+    _cancelLoadTimeout();
+    _cancelEntranceTimer();
+    _cancelOnDeviceTimer();
     _unregister();
     super.dispose();
+  }
+
+  /// 之前失敗過的本機封面不再重試，直接從它後面的遠端封面開始。
+  String? _initialSource(String? source) {
+    if (source == null) return null;
+    if (!_failed.contains(_coverCacheKey(source, widget.origin))) return source;
+    return _fallbackFor(source) ?? source;
+  }
+
+  /// 這個來源載不到時改試的下一張封面；沒有、或也失敗過就 null（畫預設）。
+  String? _fallbackFor(String source) {
+    final fallback = widget.fallbackSource;
+    if (fallback == null || fallback == source) return null;
+    if (_failed.contains(_coverCacheKey(fallback, widget.origin))) return null;
+    return fallback;
+  }
+
+  void _cancelEntranceTimer() {
+    _entranceTimer?.cancel();
+    _entranceTimer = null;
+  }
+
+  void _cancelOnDeviceTimer() {
+    _onDeviceTimer?.cancel();
+    _onDeviceTimer = null;
+  }
+
+  void _cancelLoadTimeout() {
+    _loadTimer?.cancel();
+    _loadTimer = null;
+    _loadTimeoutSource = null;
+  }
+
+  /// 封面開始解碼後最多等多久；逾時記成失敗，換備用封面或畫預設封面，
+  /// 不讓卡片一直停在載入底。
+  void _armLoadTimeout(String source) {
+    if (_loadTimer != null && _loadTimeoutSource == source) return;
+    _cancelLoadTimeout();
+    _loadTimeoutSource = source;
+    _loadTimer = Timer(
+      SourceCoverLoader.fetchTimeout,
+      () => _onLoadTimeout(source),
+    );
+  }
+
+  void _onLoadTimeout(String source) {
+    _loadTimer = null;
+    _loadTimeoutSource = null;
+    if (!mounted || _source != source) return;
+    AppLog.w(
+      '封面載入逾時（${SourceCoverLoader.fetchTimeout.inSeconds} 秒）：'
+      'host=${_hostOfUrl(source)} origin=${_hostOfUrl(widget.origin)} '
+      'cacheHit=${_onDevice == true}',
+    );
+    final fallback = _fallbackFor(source);
+    _failed.add(_coverCacheKey(source, widget.origin));
+    if (fallback != null) {
+      _applyFallback(fallback);
+      return;
+    }
+    setState(() {});
+  }
+
+  void _scheduleFallback(String fallback) {
+    if (_switchingFallback) return;
+    _switchingFallback = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _switchingFallback = false;
+      _applyFallback(fallback);
+    });
+  }
+
+  void _applyFallback(String fallback) {
+    if (!mounted || _source == fallback) return;
+    _cancelLoadTimeout();
+    _cancelEntranceTimer();
+    _cancelOnDeviceTimer();
+    setState(() {
+      _source = fallback;
+      _onDevice = null;
+      _checking = false;
+      _waitingForOnDeviceCheck = false;
+      _watchingEntrance = false;
+      _entranceWaitDone = false;
+    });
   }
 
   /// 這張封面還畫不出來，換場要等它。[network] 的封面在
@@ -359,7 +503,7 @@ class _CoverImageState extends State<_CoverImage> {
     if (reveal == null) return;
     if (network && reveal.wait == CoverWait.onDevice) {
       if (_onDevice == false) return;
-      _checkOnDevice(widget.source!);
+      _checkOnDevice(_source!);
     }
     if (identical(_waitingOn, reveal)) return;
     _unregister();
@@ -376,7 +520,7 @@ class _CoverImageState extends State<_CoverImage> {
 
   /// 查一次這張網路封面是不是已經在手機裡（`CachedNetworkImageProvider`
   /// 用的同一個磁碟快取，照書源抓的在 [SourceCoverLoader.sourceKey]）；查不到
-  /// 或出錯都算不在。
+  /// 或出錯都算不在，查詢太久也當作不在，免得住址一直不回來。
   void _checkOnDevice(String source) {
     if (_checking || _onDevice != null) return;
     _checking = true;
@@ -390,17 +534,44 @@ class _CoverImageState extends State<_CoverImage> {
                   SourceCoverLoader.sourceKey(origin, source),
                 ) !=
                 null);
+    _cancelOnDeviceTimer();
+    _onDeviceTimer = Timer(SourceCoverLoader.fetchTimeout, () {
+      _onDeviceTimer = null;
+      if (!mounted || _source != source) return;
+      AppLog.w(
+        '封面快取查詢逾時（${SourceCoverLoader.fetchTimeout.inSeconds} 秒）：'
+        'host=${_hostOfUrl(source)} origin=${_hostOfUrl(origin)}',
+      );
+      _onDeviceChecked(source, false);
+    });
     inCache().then(
-      _onDeviceChecked,
-      onError: (Object _) => _onDeviceChecked(false),
+      (onDevice) {
+        if (_source != source) return;
+        _cancelOnDeviceTimer();
+        _onDeviceChecked(source, onDevice);
+      },
+      onError: (Object error) {
+        if (_source != source) return;
+        _cancelOnDeviceTimer();
+        _onDeviceChecked(source, false);
+      },
     );
   }
 
-  void _onDeviceChecked(bool onDevice) {
+  void _onDeviceChecked(String source, bool onDevice) {
+    if (_source != source) return;
+    _cancelOnDeviceTimer();
     _checking = false;
     if (!mounted) return;
     _onDevice = onDevice;
-    if (!onDevice) _unregister();
+    if (onDevice) {
+      AppLog.d(
+        '封面快取命中：host=${_hostOfUrl(source)} '
+        'origin=${_hostOfUrl(widget.origin)}',
+      );
+    } else {
+      _unregister();
+    }
     if (_waitingForOnDeviceCheck) {
       _waitingForOnDeviceCheck = false;
       setState(() {});
@@ -408,15 +579,31 @@ class _CoverImageState extends State<_CoverImage> {
   }
 
   /// 進場播完、網路服務準備好後重畫一次：這時才開始抓不在手機裡的網路封面。
+  /// 進場或網路服務卡住也有上限，逾時記一筆就照常開始載，不讓封面一直空白。
   void _watchEntrance(LaunchEntranceMotion entrance) {
     if (_watchingEntrance) return;
     _watchingEntrance = true;
-    unawaited(
-      entrance.finished.then((_) async {
-        await NetworkService().ready.catchError((Object _) {});
-        if (mounted) setState(() {});
-      }),
-    );
+    final source = _source!;
+    _cancelEntranceTimer();
+    _entranceTimer = Timer(_entranceGateTimeout, () {
+      _entranceTimer = null;
+      if (!mounted || _entranceWaitDone) return;
+      AppLog.w(
+        '封面進場等待逾時（${_entranceGateTimeout.inSeconds} 秒），先開始載入：'
+        'host=${_hostOfUrl(source)} origin=${_hostOfUrl(widget.origin)} '
+        'cacheHit=${_onDevice == true}',
+      );
+      _entranceWaitDone = true;
+      setState(() {});
+    });
+    unawaited(() async {
+      await entrance.finished;
+      await NetworkService().ready.catchError((Object _) {});
+      if (!mounted || _entranceWaitDone) return;
+      _cancelEntranceTimer();
+      _entranceWaitDone = true;
+      setState(() {});
+    }());
   }
 
   String get bookName => widget.bookName;
@@ -428,17 +615,19 @@ class _CoverImageState extends State<_CoverImage> {
 
   @override
   Widget build(BuildContext context) {
-    final source = widget.source;
+    final source = _source;
     if (source == null) {
+      _cancelLoadTimeout();
       _unregister();
-      onReady(null);
+      onReady(widget.source);
       return _buildDefaultCover();
     }
     if (_failed.contains(_coverCacheKey(source, widget.origin))) {
       // 失敗過的不再重抓。剛才在這裡失敗、還在淡入的照原本的淡入接著播；
       // 之前就記下失敗的（新建的封面）直接畫。
+      _cancelLoadTimeout();
       _unregister();
-      onReady(source);
+      onReady(widget.source);
       return _FadeInOnce(
         key: _fallbackKey,
         instant: true,
@@ -465,11 +654,13 @@ class _CoverImageState extends State<_CoverImage> {
           final reveal = CoverRevealScope.waitingOf(context);
           if (bytes == null || bytes.isEmpty) {
             if (snapshot.connectionState == ConnectionState.waiting) {
+              _armLoadTimeout(source);
               _register(reveal);
               return _buildPlaceholder(context);
             }
-            return _buildFailedCover(context, source);
+            return _buildImageError(context, source, StateError('記憶體封面不存在'));
           }
+          _armLoadTimeout(source);
           return Image.memory(
             bytes,
             fit: BoxFit.cover,
@@ -480,7 +671,7 @@ class _CoverImageState extends State<_CoverImage> {
             frameBuilder: (context, child, frame, sync) =>
                 _fadeInFrame(context, source, child, frame, sync),
             errorBuilder: (context, error, stackTrace) =>
-                _buildFailedCover(context, source),
+                _buildImageError(context, source, error),
           );
         },
       );
@@ -490,6 +681,7 @@ class _CoverImageState extends State<_CoverImage> {
       final file = source.startsWith('local://')
           ? File(source.replaceFirst('local://', ''))
           : File(Uri.parse(source).toFilePath());
+      _armLoadTimeout(source);
       return Image.file(
         file,
         fit: BoxFit.cover,
@@ -500,16 +692,16 @@ class _CoverImageState extends State<_CoverImage> {
         frameBuilder: (context, child, frame, sync) =>
             _fadeInFrame(context, source, child, frame, sync),
         errorBuilder: (context, error, stackTrace) =>
-            _buildFailedCover(context, source),
+            _buildImageError(context, source, error),
       );
     }
 
     // 開 App 的進場期間不連網抓封面（ADR 0023）：進場只做本地讀庫與首屏
     // 必需的工作，封面等進場播完才抓；手機裡已經有的照常畫。CachedNetwork
     // ImageProvider 與書源封面（SourceCoverLoader）都會在 build 時發請求，
-    // 所以在建 Image 之前就擋下。
+    // 所以在建 Image 之前就擋下。進場或網路服務卡住有逾時，時間到照常載。
     final entrance = LaunchEntrance.maybeOf(context);
-    if (entrance != null && !entrance.isFinished) {
+    if (entrance != null && !entrance.isFinished && !_entranceWaitDone) {
       _watchEntrance(entrance);
       _checkOnDevice(source);
       if (_onDevice != true) {
@@ -522,6 +714,7 @@ class _CoverImageState extends State<_CoverImage> {
 
     // 與檔案、記憶體封面走同一條淡入（[_fadeInFrame]）；磁碟快取照舊由
     // CachedNetworkImageProvider 負責。
+    _armLoadTimeout(source);
     return Image(
       image: ResizeImage.resizeIfNeeded(
         cacheWidth,
@@ -540,7 +733,7 @@ class _CoverImageState extends State<_CoverImage> {
       frameBuilder: (context, child, frame, sync) =>
           _fadeInFrame(context, source, child, frame, sync, network: true),
       errorBuilder: (context, error, stackTrace) =>
-          _buildFailedCover(context, source),
+          _buildImageError(context, source, error),
     );
   }
 
@@ -567,12 +760,14 @@ class _CoverImageState extends State<_CoverImage> {
     bool wasSynchronouslyLoaded, {
     bool network = false,
   }) {
+    if (source != _source) return child;
     final reveal = CoverRevealScope.waitingOf(context);
     if (frame == null) {
       _register(reveal, network: network);
     } else {
+      _cancelLoadTimeout();
       _unregister();
-      onReady(source);
+      onReady(widget.source);
     }
     if (wasSynchronouslyLoaded) return child;
     return Stack(
@@ -591,13 +786,32 @@ class _CoverImageState extends State<_CoverImage> {
     );
   }
 
+  /// 圖片失敗：記下這張來源，有備用封面就換過去，不然改畫預設封面。
+  Widget _buildImageError(BuildContext context, String source, Object error) {
+    _cancelLoadTimeout();
+    if (source != _source) return _buildPlaceholder(context);
+    AppLog.w(
+      '封面載入失敗：host=${_hostOfUrl(source)} '
+      'origin=${_hostOfUrl(widget.origin)} '
+      'cacheHit=${_onDevice == true}：${error.runtimeType}',
+    );
+    final fallback = _fallbackFor(source);
+    if (fallback != null) {
+      _failed.add(_coverCacheKey(source, widget.origin));
+      _scheduleFallback(fallback);
+      return _buildPlaceholder(context);
+    }
+    return _buildFailedCover(context, source);
+  }
+
   /// 載不到的封面記下來、不再讓一次淡入等它，改畫預設封面：鋪在載入底上
   /// 以 [AppMotion.fade] 淡入，不在載入底上一幀冒出來。
   Widget _buildFailedCover(BuildContext context, String source) {
     final reveal = CoverRevealScope.waitingOf(context);
+    _cancelLoadTimeout();
     _unregister();
     _failed.add(_coverCacheKey(source, widget.origin));
-    onReady(source);
+    onReady(widget.source);
     return _FadeInOnce(
       key: _fallbackKey,
       instant: _instantIn(context, reveal),

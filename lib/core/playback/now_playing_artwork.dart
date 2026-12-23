@@ -54,7 +54,11 @@ class NowPlayingArtwork {
   /// 看過的封面不再下載。有書源網址 [origin] 時照書源抓（[SourceCoverLoader]，
   /// 帶書源標頭、Cookie 與解密），抓好的在同一個快取裡。
   static Future<File> _downloadToCoverCache(String url, String? origin) =>
-      SourceCoverLoader.file(url, origin);
+      SourceCoverLoader.file(
+        url,
+        origin,
+        timeout: SourceCoverLoader.fetchTimeout,
+      );
 
   static Future<Directory> _defaultDirectory() async {
     final temp = await getTemporaryDirectory();

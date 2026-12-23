@@ -53,9 +53,14 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Widget cover(String? url, {String? origin}) => MaterialApp(
+  Widget cover(String? url, {String? origin, String? fallback}) => MaterialApp(
     home: Center(
-      child: BookCoverWidget(bookName: '書', coverUrl: url, origin: origin),
+      child: BookCoverWidget(
+        bookName: '書',
+        coverUrl: url,
+        fallbackCoverUrl: fallback,
+        origin: origin,
+      ),
     ),
   );
 
@@ -125,6 +130,46 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(opacityAbove(tester, find.byType(DefaultBookCover)), 1);
+  });
+
+  testWidgets('a stale local cover falls through to the remote fallback', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      cover('local://${dir.path}/missing.png', fallback: otherUrl),
+    );
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DefaultBookCover), findsNothing);
+    expect(find.byType(RawImage), findsOneWidget);
+  });
+
+  testWidgets('a stalled source cover times out to the default cover', (
+    tester,
+  ) async {
+    GetIt.instance.registerSingleton<BookSourceDao>(_EmptySourceDao());
+    addTearDown(() {
+      if (GetIt.instance.isRegistered<BookSourceDao>()) {
+        GetIt.instance.unregister<BookSourceDao>();
+      }
+    });
+    CachedNetworkImageProvider.defaultCacheManager = _StallingCache();
+    await tester.pumpWidget(
+      cover(
+        'https://covers.example/slow.jpg',
+        origin: 'https://slow-source.example',
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+
+    await tester.pump(
+      SourceCoverLoader.fetchTimeout + const Duration(seconds: 1),
+    );
+    await tester.pump();
+    expect(find.byType(DefaultBookCover), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
   });
 
   testWidgets('the same cover url from another source is tried again', (
@@ -484,8 +529,10 @@ void main() {
 
     Widget page({
       required LaunchEntranceMotion Function(LaunchEntranceMotion) on,
+      Future<void> Function()? prepared,
     }) => MaterialApp(
       home: LaunchEntrance(
+        prepared: prepared,
         child: Builder(
           builder: (context) {
             final motion = LaunchEntrance.maybeOf(context)!;
@@ -531,6 +578,27 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 1));
     });
+
+    testWidgets('a stalled launch gate times out and still loads the cover', (
+      tester,
+    ) async {
+      final stuck = Completer<void>();
+      late LaunchEntranceMotion motion;
+      await tester.pumpWidget(
+        page(on: (m) => motion = m, prepared: () => stuck.future),
+      );
+      await tester.pump();
+      expect(motion.isFinished, isFalse);
+      expect(find.byType(Image), findsNothing, reason: '進場還沒結束先不建 Image');
+
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget, reason: '進場等待逾時仍要載封面');
+      expect(find.byType(DefaultBookCover), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
   });
 }
 
@@ -557,6 +625,33 @@ class _FakeSourceDao extends Fake implements BookSourceDao {
   @override
   Future<BookSource?> getByUrl(String url) async =>
       url == source.bookSourceUrl ? source : null;
+}
+
+/// 找不到任何書源（測試逾時：一般快取會一直不回）。
+class _EmptySourceDao extends Fake implements BookSourceDao {
+  @override
+  Future<BookSource?> getByUrl(String url) async => null;
+}
+
+/// 一般圖片快取一直不完成，模擬卡住的抓取。
+class _StallingCache implements BaseCacheManager {
+  final Completer<pkgfile.File> _never = Completer<pkgfile.File>();
+
+  @override
+  Future<pkgfile.File> getSingleFile(
+    String url, {
+    String? key,
+    Map<String, String>? headers,
+  }) => _never.future;
+
+  @override
+  Future<FileInfo?> getFileFromCache(
+    String key, {
+    bool ignoreMemCache = false,
+  }) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 網路封面的磁碟快取：[onDevice] 裡的網址算已經存在手機裡；讀取（不論

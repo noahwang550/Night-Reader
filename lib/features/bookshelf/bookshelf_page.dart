@@ -848,7 +848,8 @@ class _BookshelfPageState extends State<BookshelfPage>
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
           child: CoverRevealSlot(
-            placeholder: const SizedBox.expand(),
+            placeholderBuilder: (context) =>
+                ColoredBox(color: Skeleton.colorOf(context)),
             child: grid
                 ? _buildGridView(provider, books, insets.top, bottom)
                 : _buildListView(provider, books, insets.top, bottom),
@@ -1270,11 +1271,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
-      placeholder: SizedBox(
+      placeholderBuilder: (context) => SizedBox(
+        width: double.infinity,
         height:
             BookshelfListCard.coverHeight +
             AppSpacing.md * 2 +
             (merged ? 0 : AppSpacing.sm),
+        child: ColoredBox(color: Skeleton.colorOf(context)),
       ),
       child: BookshelfMotionItem(
         id: shown.bookUrl,
@@ -1319,6 +1322,8 @@ class _BookshelfPageState extends State<BookshelfPage>
         // 一幀建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，
         // 跟書卡一起輪到時才建。
         return CoverRevealSlot(
+          placeholderBuilder: (context) =>
+              ColoredBox(color: Skeleton.colorOf(context)),
           child: BookshelfMotionItem(
             id: shown.bookUrl,
             motion: _motion,
@@ -1370,6 +1375,7 @@ class _BookshelfPageState extends State<BookshelfPage>
             kind: book.bookKind,
             author: book.author,
             coverUrl: UnifiedCovers.coverOf(book),
+            fallbackCoverUrl: UnifiedCovers.fallbackCoverOf(book),
             origin: book.origin,
             width: sourceRect.width,
             height: sourceRect.height,

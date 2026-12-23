@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -28,6 +29,8 @@ class _SourceDao extends Fake implements BookSourceDao {
 /// 網路）。
 class _FakeHttpClientAdapter implements HttpClientAdapter {
   final List<(String?, String)> requests = [];
+  bool stall = false;
+  final Completer<ResponseBody> _never = Completer<ResponseBody>();
 
   @override
   Future<ResponseBody> fetch(
@@ -35,6 +38,7 @@ class _FakeHttpClientAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (stall) return _never.future;
     String? header(String name) {
       for (final entry in options.headers.entries) {
         if (entry.key.toLowerCase() == name) return entry.value?.toString();
@@ -194,5 +198,18 @@ void main() {
     expect(bytes, [1, 2, 3, 4]);
     expect(adapter.requests, [(null, '$baseUrl/2.png')]);
     expect(cache.generalReads, isEmpty, reason: '不能照字面當一般圖片抓');
+  }, skip: skip);
+
+  test('抓封面逾時會丟出 TimeoutException，不會一直等', () async {
+    adapter.stall = true;
+    await expectLater(
+      SourceCoverLoader.load(
+        '$baseUrl/slow.png',
+        originA,
+        timeout: const Duration(milliseconds: 50),
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(cache.stored, isEmpty);
   }, skip: skip);
 }
