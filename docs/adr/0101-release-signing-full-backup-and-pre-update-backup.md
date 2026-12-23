@@ -47,7 +47,7 @@
 ### Android 系統備份規則
 
 - Manifest 明寫 `android:allowBackup="true"`、`android:fullBackupContent="@xml/backup_rules"`、`android:dataExtractionRules="@xml/data_extraction_rules"`（Android 12+）與 `android:hasFragileUserData="true"`（解除安裝時請系統讓使用者選擇保留資料）。
-- 雲端備份與換機傳輸都包含 `app_flutter/`（本地書、`.cookies` 等）、`files/`（資料庫、字型、AI 對話、同步基底等）與 `sharedpref/`；排除 `app_flutter/book_assets/`、`app_flutter/book_cache/`、`hybrid_metrics/`、`hybrid_plans/`、`paused_work/`、`resource_cache/`、`ai_repair_previous.json`、`updates/`、`tmp/`、`cache/`、`code_cache/` 這些快取、可重抓內容與單次復原檔。系統備份不取代上面的一次性遷移，因為換簽章仍要先解除安裝。
+- 雲端備份與換機傳輸都包含 `app_flutter/`（本地書、`.cookies` 等）、`files/`（資料庫、字型、AI 對話、同步基底等）與 `sharedpref/`；排除 `app_flutter/book_assets/`、`app_flutter/book_cache/`、`hybrid_metrics/`、`hybrid_plans/`、`paused_work/`、`resource_cache/`、`ai_repair_previous.json`、`updates/`、`tmp/` 這些快取、可重抓內容與單次復原檔；`cache/` 與 `code_cache/` 不在 include 路徑內，Android 預設就不備份，不另寫無效的 exclude。系統備份不取代上面的一次性遷移，因為換簽章仍要先解除安裝。
 
 ## 為什麼
 

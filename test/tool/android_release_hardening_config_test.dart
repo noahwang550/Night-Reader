@@ -55,7 +55,10 @@ void main() {
     expect(rules, contains('domain="file" path="."'));
     expect(rules, contains('domain="sharedpref" path="."'));
     expect(rules, contains('<exclude domain="file" path="hybrid_metrics/"'));
-    expect(rules, contains('<exclude domain="root" path="cache/"'));
+    // cache/ 與 code_cache/ 不在 include 路徑內，Android 預設就不備份；
+    // 寫 exclude 會被 lintVitalRelease 當成無效規則報錯。
+    expect(rules, isNot(contains('domain="root" path="cache/"')));
+    expect(rules, isNot(contains('domain="root" path="code_cache/"')));
 
     final extraction = _read(
       'android/app/src/main/res/xml/data_extraction_rules.xml',
@@ -63,5 +66,7 @@ void main() {
     expect(extraction, contains('<cloud-backup>'));
     expect(extraction, contains('<device-transfer>'));
     expect(extraction, contains('domain="file" path="paused_work/"'));
+    expect(extraction, isNot(contains('domain="root" path="cache/"')));
+    expect(extraction, isNot(contains('domain="root" path="code_cache/"')));
   });
 }
