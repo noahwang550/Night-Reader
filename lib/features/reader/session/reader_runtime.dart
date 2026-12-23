@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
@@ -68,7 +67,6 @@ class ReaderRuntime extends ChangeNotifier {
          ),
        ) {
     viewportBridge = ReaderViewportBridge(this);
-    stateMachine.visibleChapterIndex.addListener(_syncVisibleChapterQuality);
   }
 
   final ReaderChapterRepository repository;
@@ -135,32 +133,6 @@ class ReaderRuntime extends ChangeNotifier {
   /// 畫面上這一章，見 [ReaderStateMachine.visibleChapterIndex]。
   ValueListenable<int> get visibleChapterIndex =>
       stateMachine.visibleChapterIndex;
-
-  /// 畫面上這一章的正文品質摘要（異常警告、已修復來源等），給讀者頁上方
-  /// 橫幅用。
-  ValueListenable<ChapterQualitySummary?> get chapterQuality => _chapterQuality;
-  final ValueNotifier<ChapterQualitySummary?> _chapterQuality =
-      ValueNotifier<ChapterQualitySummary?>(null);
-
-  void _syncVisibleChapterQuality() {
-    if (disposed) return;
-    final index = stateMachine.visibleChapterIndex.value;
-    final next = repository.qualityFor(index);
-    final current = _chapterQuality.value;
-    if (current == next) return;
-    if (current != null &&
-        next != null &&
-        current.chapterIndex == next.chapterIndex &&
-        current.contentHash == next.contentHash &&
-        current.kind == next.kind &&
-        current.confidence == next.confidence &&
-        current.repaired == next.repaired &&
-        current.displayedSourceName == next.displayedSourceName &&
-        current.reasons.join('|') == next.reasons.join('|')) {
-      return;
-    }
-    _chapterQuality.value = next;
-  }
 
   int get chapterCount => repository.chapterCount;
   List<BookChapter> get chapters => repository.chapters;
@@ -491,7 +463,6 @@ class ReaderRuntime extends ChangeNotifier {
       );
       if (!isCurrentOperationToken(token)) return true;
       await _positionViewport(location: remappedLocation, token: token);
-      _syncVisibleChapterQuality();
       return true;
     } on ReaderContentUnavailableException catch (error) {
       await _finishContentUnavailable(token, error);
@@ -507,7 +478,6 @@ class ReaderRuntime extends ChangeNotifier {
   /// [ReaderContentUnavailableException]，閱讀器手上的維持原樣。
   Future<void> rereadStoredContent(int chapterIndex) async {
     await repository.reloadContent(chapterIndex);
-    _syncVisibleChapterQuality();
   }
 
   Future<ReaderLocation> _remapReloadLocation({
@@ -698,7 +668,6 @@ class ReaderRuntime extends ChangeNotifier {
       // that semantic generation before a caller can consume newly loaded
       // coordinates, so the text view and TTS never need to infer invalidation.
       _publishRepositoryContentGeneration(materializedContent: content);
-      _syncVisibleChapterQuality();
     }
   }
 
@@ -893,10 +862,8 @@ class ReaderRuntime extends ChangeNotifier {
     if (!_openFinished.isCompleted) _openFinished.complete();
     repository.dispose();
     progressController.dispose();
-    stateMachine.visibleChapterIndex.removeListener(_syncVisibleChapterQuality);
     _viewportGeometryNotifier.dispose();
     _chapterShares.dispose();
-    _chapterQuality.dispose();
     stateMachine.dispose();
     super.dispose();
   }

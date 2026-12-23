@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
-import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
 import 'package:night_reader/features/reader/screen/reader_quality_banner.dart';
@@ -601,19 +600,7 @@ class _ReaderPageState extends State<ReaderPage>
         progressListenable: _progress,
         navigation: navigation,
         menuStatus: _menuStatus,
-        qualityBanner: runtime == null
-            ? null
-            : ValueListenableBuilder<ChapterQualitySummary?>(
-                valueListenable: runtime.chapterQuality,
-                builder: (_, quality, _) => ReaderQualityBanner(
-                  summary: quality,
-                  onOpenRepair: () => unawaited(_showRepairPanelForCurrent()),
-                  onViewOriginal: () => unawaited(_previewOriginalForCurrent()),
-                  onRefetch: () => unawaited(_quickRefetchCurrent()),
-                  onFetchAlternative: () =>
-                      unawaited(_quickFetchAlternativeCurrent()),
-                ),
-              ),
+        qualityBanner: _buildQualityBanner(runtime),
         hideStatusBar: input.hideStatusBar,
         headerInfo: input.headerInfo,
         footerInfo: input.footerInfo,
@@ -1061,6 +1048,20 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   /// 點書源膠囊：用瀏覽器開正在讀的這一章（同 Legado 點章節網址）。
+  Widget? _buildQualityBanner(ReaderRuntime? runtime) {
+    if (runtime == null) return null;
+    final index = runtime.state.visibleLocation.chapterIndex;
+    final summary = runtime.repository.qualityFor(index);
+    if (summary == null || !summary.isAbnormal) return null;
+    return ReaderQualityBanner(
+      summary: summary,
+      onOpenRepair: () => unawaited(_showRepairPanelForCurrent()),
+      onViewOriginal: () => unawaited(_previewOriginalForCurrent()),
+      onRefetch: () => unawaited(_quickRefetchCurrent()),
+      onFetchAlternative: () => unawaited(_quickFetchAlternativeCurrent()),
+    );
+  }
+
   Future<void> _reloadAfterContentRepair() async {
     final runtime = _host.runtime;
     if (runtime == null) return;
@@ -1076,8 +1077,7 @@ class _ReaderPageState extends State<ReaderPage>
     if (runtime == null) return;
     final index = _chapterInfo.currentChapterIndex(runtime);
     final chapter = _chapterInfo.chapterAt(index);
-    final summary =
-        runtime.chapterQuality.value ?? runtime.repository.qualityFor(index);
+    final summary = runtime.repository.qualityFor(index);
     final integrity = runtime.repository.integrityService;
     if (chapter == null || summary == null || integrity == null) {
       _showNotice('目前章節沒有可處理的異常');
