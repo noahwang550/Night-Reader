@@ -231,9 +231,21 @@ class Taxonomy:
 
     def validate(self) -> list[str]:
         problems: list[str] = []
+        seen_ids: set[str] = set()
+        for node in self.nodes:
+            if not node.id:
+                problems.append(f"category without id: {node.path}")
+            elif node.id in seen_ids:
+                problems.append(f"duplicate category id: {node.id}")
+            seen_ids.add(node.id)
+        seen_rule_ids: set[str] = set()
         for rule in self.rules:
+            rule_id = rule.get("id")
+            if rule_id in seen_rule_ids:
+                problems.append(f"duplicate rule id: {rule_id}")
+            seen_rule_ids.add(rule_id)
             if rule.get("category") not in self.valid_paths:
-                problems.append(f"rule {rule.get('id')} unknown category {rule.get('category')}")
+                problems.append(f"rule {rule_id} unknown category {rule.get('category')}")
         if not self.categories:
             problems.append("no categories")
         return problems

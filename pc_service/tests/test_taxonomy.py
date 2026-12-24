@@ -40,6 +40,27 @@ def test_canonical_taxonomy_file_is_valid_and_detailed():
     assert tax.resolve_category("不存在的分类") is None
 
 
+def test_category_and_rule_ids_are_unique():
+    data = json.loads(TAXONOMY_PATH.read_text(encoding="utf-8"))
+    ids: list[str] = []
+    named: dict[str, str] = {}
+
+    def walk(nodes: list[dict]) -> None:
+        for node in nodes:
+            ids.append(node["id"])
+            named[node["name"]] = node["id"]
+            walk(node.get("children", []))
+
+    walk(data["categories"])
+    assert len(ids) == len(set(ids)), "duplicate category id in canonical taxonomy"
+    assert named["日轻"] == "qingxiaoshuo-riqing"
+    assert named["校园日常"] == "qingxiaoshuo-xiaoyuan"
+    rule_ids = [rule["id"] for rule in data["rules"]]
+    assert len(rule_ids) == len(set(rule_ids)), "duplicate rule id in canonical taxonomy"
+    tax = _taxonomy()
+    assert tax.validate() == []
+
+
 def test_keyword_classification_and_tags():
     tax = _taxonomy()
     result = tax.classify("斗破苍穹", "天蚕土豆", "少年萧炎一路升级", [], [])
