@@ -122,6 +122,25 @@ void main() {
       expect(diverged.newEntityRatio, greaterThan(0.5));
     });
 
+    test('網站頁尾等固定雜訊不會讓串書章節互相符合', () {
+      const footer =
+          '\nhttp://www.example.com/1/2.html\n'
+          '请记住本书首发域名：www.example.com。本站小说手机版阅读网址：m.example.com';
+      final fingerprint = buildBookFingerprint(
+        name: '文豪1879：独行法兰西',
+        author: '青山',
+        intro: '1879年的巴黎，年輕作家在法蘭西文壇奮鬥，與雨果、左拉相遇。',
+        goodChapters: [
+          (contentHash: 'c1', content: '$goodChapterOne$footer'),
+          (contentHash: 'c2', content: '$goodChapterTwo$footer'),
+        ],
+      );
+      final diverged = fingerprint.compare('$wrongBookChapter$footer');
+      expect(diverged.aligned, isFalse);
+      expect(diverged.diverged, isTrue);
+      expect(fingerprint.compare('$goodChapterOne$footer').aligned, isTrue);
+    });
+
     test('早期章節沒有舊章時以書名／簡介弱指紋判斷', () {
       final early = buildBookFingerprint(
         name: '文豪1879：独行法兰西',

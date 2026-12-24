@@ -194,6 +194,7 @@ class _ReaderPageState extends State<ReaderPage>
   /// 需要重建（開書、換目錄）；跳章與改設定都各自聽自己的值。
   ReaderRuntime? _builtRuntime;
   int? _builtChapterRevision;
+  int? _builtQualityRevision;
 
   /// 上一次排版用的版面與尺寸；runtime 換章或重載後照它再對一次排版與
   /// 內容設定，不必為此整頁重建。
@@ -457,11 +458,12 @@ class _ReaderPageState extends State<ReaderPage>
     _host.syncRuntimeConfiguration(runtime, size, style);
   }
 
-  /// runtime 或目錄換了才整頁重建：跳章、捲動與改設定都只更新各自的小訊號。
+  /// runtime、目錄或背景正文品質摘要更新了才整頁重建：跳章、捲動與改設定都只更新各自的小訊號。
   void _syncPageStructure() {
     final runtime = _host.runtime;
     if (identical(runtime, _builtRuntime) &&
-        runtime?.chapterRevision == _builtChapterRevision) {
+        runtime?.chapterRevision == _builtChapterRevision &&
+        runtime?.repository.qualityRevision == _builtQualityRevision) {
       return;
     }
     _scheduleRebuild();
@@ -530,6 +532,7 @@ class _ReaderPageState extends State<ReaderPage>
     _viewportWidth = width;
     _builtRuntime = runtime;
     _builtChapterRevision = runtime?.chapterRevision;
+    _builtQualityRevision = runtime?.repository.qualityRevision;
 
     final chapters = runtime?.chapters ?? widget.initialChapters;
     final navigation = ReaderChapterNavigationState(

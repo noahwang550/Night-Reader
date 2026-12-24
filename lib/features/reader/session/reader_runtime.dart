@@ -67,6 +67,19 @@ class ReaderRuntime extends ChangeNotifier {
          ),
        ) {
     viewportBridge = ReaderViewportBridge(this);
+    repository.qualityUpdates.addListener(_onQualityUpdate);
+  }
+
+  void _onQualityUpdate() {
+    if (disposed) return;
+    final update = repository.lastQualityUpdate;
+    if (update == null) return;
+    if (update.repaired &&
+        update.chapterIndex == state.visibleLocation.chapterIndex) {
+      unawaited(reloadContentPreservingLocation());
+      return;
+    }
+    notifyListeners();
   }
 
   final ReaderChapterRepository repository;
@@ -783,6 +796,7 @@ class ReaderRuntime extends ChangeNotifier {
     final chapterIndex = location.chapterIndex
         .clamp(0, chapterCount - 1)
         .toInt();
+    repository.setActiveChapter(chapterIndex);
 
     while (isCurrentOperationToken(token)) {
       final content = await _loadContentAt(chapterIndex);
@@ -860,6 +874,7 @@ class ReaderRuntime extends ChangeNotifier {
   void dispose() {
     disposed = true;
     if (!_openFinished.isCompleted) _openFinished.complete();
+    repository.qualityUpdates.removeListener(_onQualityUpdate);
     repository.dispose();
     progressController.dispose();
     _viewportGeometryNotifier.dispose();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -30,8 +31,11 @@ class CrossSourceVerifier {
     required this.qualityDao,
     DateTime Function()? clock,
     this.cacheTtl = const Duration(hours: 24),
+    this.shortCacheTtl = const Duration(minutes: 10),
     this.sourceTimeout = const Duration(seconds: 10),
+    this.totalTimeout = const Duration(seconds: 6),
     this.maxAlternatives = 2,
+    this.maxConcurrentSources = 2,
   }) : _clock = clock ?? DateTime.now;
 
   final BookSourceService service;
@@ -39,8 +43,13 @@ class CrossSourceVerifier {
   final ContentQualityDao qualityDao;
   final DateTime Function() _clock;
   final Duration cacheTtl;
+  final Duration shortCacheTtl;
   final Duration sourceTimeout;
+
+  /// 整次跨書源驗證（含所有候選書源）的總預算，避免背景驗證拖太久。
+  final Duration totalTimeout;
   final int maxAlternatives;
+  final int maxConcurrentSources;
   final ContentQualityDetector _detector = const ContentQualityDetector();
 
   static String cacheKeyFor({
@@ -62,8 +71,12 @@ class CrossSourceVerifier {
     required BookFingerprint fingerprint,
     required ContentQualityAssessment currentAssessment,
     bool bypassCache = false,
+    CancelToken? cancelToken,
   }) async {
     final now = _clock();
+    if (cancelToken?.isCancelled ?? false) {
+      return _cancelledResult(now, currentContent, fingerprint);
+    }
     final cacheKey = cacheKeyFor(
       origin: book.origin,
       bookUrl: book.bookUrl,
@@ -83,24 +96,124 @@ class CrossSourceVerifier {
     final currentMatch = fingerprint.compare(currentContent);
     final sources = await _candidateSources(book: book, now: now);
     final alternatives = <AlternativeChapterMatch>[];
+    var duplicatesCurrent = false;
+    var anyTimedOut = false;
+    var anyCancelled = false;
+
     if (sources.isNotEmpty) {
-      for (final source in sources) {
-        if (alternatives.length >= maxAlternatives) break;
-        final match = await _fetchAlternative(
-          book: book,
-          source: source,
-          chapterIndex: chapterIndex,
-          chapterTitle: chapterTitle,
-          chapterCount: chapterCount,
-          fingerprint: fingerprint,
-          currentContent: currentContent,
-        );
-        if (match != null) {
-          alternatives.add(match);
-          // 已經找到對得上、乾淨的替代來源，不用再抓第二個。
-          if (match.alignedWithBook && match.clean) break;
+      final deadline = DateTime.now().add(totalTimeout);
+      final sessionToken = CancelToken();
+      final stop = Completer<void>();
+      var stopped = false;
+      var nextIndex = 0;
+
+      void signalStop() {
+        if (!stop.isCompleted) stop.complete();
+      }
+
+      if (cancelToken != null) {
+        if (cancelToken.isCancelled) {
+          sessionToken.cancel('cross-source verify cancelled');
+          signalStop();
+        } else {
+          unawaited(
+            cancelToken.whenCancel.then((_) {
+              if (!sessionToken.isCancelled) {
+                sessionToken.cancel('cross-source verify cancelled');
+              }
+              signalStop();
+            }),
+          );
         }
       }
+
+      Future<void> worker() async {
+        while (true) {
+          if (stopped) return;
+          if (sessionToken.isCancelled) {
+            if (cancelToken?.isCancelled ?? false) {
+              anyCancelled = true;
+              signalStop();
+            }
+            return;
+          }
+          if (alternatives.length >= maxAlternatives) return;
+          if (!deadline.isAfter(DateTime.now())) {
+            anyTimedOut = true;
+            return;
+          }
+          if (nextIndex >= sources.length) return;
+          final source = sources[nextIndex++];
+          final fetched = await _fetchAlternative(
+            book: book,
+            source: source,
+            chapterIndex: chapterIndex,
+            chapterTitle: chapterTitle,
+            chapterCount: chapterCount,
+            fingerprint: fingerprint,
+            currentContent: currentContent,
+            deadline: deadline,
+            sessionToken: sessionToken,
+            cancelToken: cancelToken,
+          );
+          if (fetched.cancelled || sessionToken.isCancelled) {
+            if (cancelToken?.isCancelled ?? false) {
+              anyCancelled = true;
+              signalStop();
+            }
+            return;
+          }
+          if (fetched.timedOut) anyTimedOut = true;
+          if (fetched.duplicatesCurrent) {
+            // 弱指紋的本地警告較容易是誤判；只要其他書源同一章是乾淨的相同
+            // 正文，就足以證明目前內容正常，不用再花時間找替代章。
+            if (!fingerprint.hasStrongSamples &&
+                currentAssessment.confidence != ContentQualityConfidence.high) {
+              duplicatesCurrent = true;
+              stopped = true;
+              if (!sessionToken.isCancelled) {
+                sessionToken.cancel('cross-source duplicate confirmed');
+              }
+              signalStop();
+              return;
+            }
+          }
+          final match = fetched.match;
+          if (match != null) {
+            alternatives.add(match);
+            // 已經找到對得上、乾淨的替代來源，就不用再抓第二個。
+            if (match.alignedWithBook && match.clean) {
+              stopped = true;
+              if (!sessionToken.isCancelled) {
+                sessionToken.cancel('cross-source verify found');
+              }
+              signalStop();
+              return;
+            }
+            if (alternatives.length >= maxAlternatives) return;
+          }
+        }
+      }
+
+      final workerCount = math.min(
+        math.max(1, maxConcurrentSources),
+        sources.length,
+      );
+      final workersFuture =
+          Future.wait(<Future<void>>[
+            for (var i = 0; i < workerCount; i++) worker(),
+          ]).catchError((Object error) {
+            AppLog.w('跨書源驗證背景工作失敗：$error');
+            return const <void>[];
+          });
+      await Future.any<void>([workersFuture, stop.future]);
+      if (!sessionToken.isCancelled) {
+        sessionToken.cancel('cross-source verify done');
+      }
+    }
+
+    if (anyCancelled || (cancelToken?.isCancelled ?? false)) {
+      return _cancelledResult(now, currentContent, fingerprint);
     }
 
     final currentAligned = currentMatch.aligned;
@@ -118,15 +231,22 @@ class CrossSourceVerifier {
 
     final reasons = <String>[];
     final status = switch ((
-      currentAligned,
       currentDiverged,
       alignedAlternatives.isNotEmpty,
-      alternatives.isNotEmpty,
+      duplicatesCurrent,
+      currentAligned,
     )) {
-      (_, true, true, _) => ChapterVerificationStatus.confirmedWrongBook,
-      (true, _, _, _) => ChapterVerificationStatus.currentLikelyGood,
-      (_, _, _, false) => ChapterVerificationStatus.noAlternative,
-      _ => ChapterVerificationStatus.inconclusive,
+      (true, true, _, _) => ChapterVerificationStatus.confirmedWrongBook,
+      (_, _, true, _) => ChapterVerificationStatus.currentLikelyGood,
+      (true, _, _, _) =>
+        alternatives.isEmpty
+            ? ChapterVerificationStatus.noAlternative
+            : ChapterVerificationStatus.inconclusive,
+      (_, _, _, true) => ChapterVerificationStatus.currentLikelyGood,
+      (_, _, _, _) =>
+        alternatives.isEmpty
+            ? ChapterVerificationStatus.noAlternative
+            : ChapterVerificationStatus.inconclusive,
     };
     if (status == ChapterVerificationStatus.confirmedWrongBook) {
       reasons.add(
@@ -134,9 +254,9 @@ class CrossSourceVerifier {
         '的同一章符合本書指紋，目前書源不符合',
       );
     } else if (status == ChapterVerificationStatus.currentLikelyGood) {
-      reasons.add('目前內容符合本書指紋');
+      reasons.add(duplicatesCurrent ? '其他書源同一章內容與目前內容一致' : '目前內容符合本書指紋');
     } else if (status == ChapterVerificationStatus.noAlternative) {
-      reasons.add('找不到可用的替代書源或章節');
+      reasons.add(anyTimedOut ? '跨書源驗證逾時，找不到可用的替代書源或章節' : '找不到可用的替代書源或章節');
     } else {
       reasons.add('替代書源內容不足以判斷哪一邊正確');
     }
@@ -148,14 +268,31 @@ class CrossSourceVerifier {
       reasons: reasons,
       currentOverlap: currentMatch.bigramOverlap,
     );
+    final cacheFor =
+        anyTimedOut && alignedAlternatives.isEmpty && !duplicatesCurrent
+        ? shortCacheTtl
+        : cacheTtl;
     await qualityDao.putVerificationCache(
       cacheKey: cacheKey,
       bookUrl: book.bookUrl,
       chapterIndex: chapterIndex,
       result: result,
-      expiresAt: now.add(cacheTtl),
+      expiresAt: now.add(cacheFor),
     );
     return result;
+  }
+
+  ChapterVerificationResult _cancelledResult(
+    DateTime now,
+    String currentContent,
+    BookFingerprint fingerprint,
+  ) {
+    return ChapterVerificationResult(
+      status: ChapterVerificationStatus.skipped,
+      checkedAt: now,
+      reasons: const <String>['跨書源驗證已取消'],
+      currentOverlap: fingerprint.compare(currentContent).bigramOverlap,
+    );
   }
 
   Future<List<BookSource>> _candidateSources({
@@ -193,7 +330,15 @@ class CrossSourceVerifier {
     return [for (final item in candidates) item.source];
   }
 
-  Future<AlternativeChapterMatch?> _fetchAlternative({
+  Future<
+    ({
+      AlternativeChapterMatch? match,
+      bool duplicatesCurrent,
+      bool timedOut,
+      bool cancelled,
+    })
+  >
+  _fetchAlternative({
     required Book book,
     required BookSource source,
     required int chapterIndex,
@@ -201,29 +346,86 @@ class CrossSourceVerifier {
     required int chapterCount,
     required BookFingerprint fingerprint,
     required String currentContent,
+    required DateTime deadline,
+    required CancelToken sessionToken,
+    required CancelToken? cancelToken,
   }) async {
-    final token = CancelToken();
+    final callToken = CancelToken();
+    void cancelCall(String reason) {
+      if (!callToken.isCancelled) callToken.cancel(reason);
+    }
+
+    bool isCancelled() =>
+        callToken.isCancelled ||
+        sessionToken.isCancelled ||
+        (cancelToken?.isCancelled ?? false);
+    bool isExternallyCancelled() =>
+        sessionToken.isCancelled || (cancelToken?.isCancelled ?? false);
+    var localTimedOut = false;
+
+    if (isCancelled()) cancelCall('cancelled');
+    unawaited(
+      sessionToken.whenCancel.then((_) => cancelCall('session cancelled')),
+    );
+    if (cancelToken != null) {
+      unawaited(cancelToken.whenCancel.then((_) => cancelCall('cancelled')));
+    }
+
+    final sourceDeadline = DateTime.now().add(sourceTimeout);
+    final effectiveDeadline = sourceDeadline.isBefore(deadline)
+        ? sourceDeadline
+        : deadline;
     try {
-      final deadline = DateTime.now().add(sourceTimeout);
       Future<T> bounded<T>(Future<T> future) {
-        final remaining = deadline.difference(DateTime.now());
+        final remaining = effectiveDeadline.difference(DateTime.now());
         return future.timeout(
           remaining.isNegative ? Duration.zero : remaining,
           onTimeout: () {
-            token.cancel('cross-source verify timeout');
+            localTimedOut = true;
+            cancelCall('cross-source verify timeout');
             throw TimeoutException('書源 ${source.bookSourceName} 逾時');
           },
         );
       }
 
       final candidate = await bounded(
-        _findSameBook(source: source, book: book, cancelToken: token),
+        _findSameBook(source: source, book: book, cancelToken: callToken),
       );
-      if (candidate == null) return null;
+      if (isCancelled()) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
+      }
+      if (candidate == null) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: false,
+        );
+      }
       final toc = await bounded(
-        loadSourceToc(service, source, candidate, cancelToken: token),
+        loadSourceToc(service, source, candidate, cancelToken: callToken),
       );
-      if (toc.chapters.isEmpty) return null;
+      if (isCancelled()) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
+      }
+      if (toc.chapters.isEmpty) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: false,
+        );
+      }
       final aligned = alignChapter(
         oldIndex: chapterIndex,
         oldTitle: chapterTitle,
@@ -232,7 +434,14 @@ class CrossSourceVerifier {
       );
       final targetIndex = aligned.index.clamp(0, toc.chapters.length - 1);
       final targetChapter = toc.chapters[targetIndex];
-      if (targetChapter.isVolume || targetChapter.url.isEmpty) return null;
+      if (targetChapter.isVolume || targetChapter.url.isEmpty) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: false,
+        );
+      }
       final nextChapterUrl = targetIndex + 1 < toc.chapters.length
           ? toc.chapters[targetIndex + 1].url
           : null;
@@ -242,29 +451,108 @@ class CrossSourceVerifier {
           toc.book,
           targetChapter,
           nextChapterUrl: nextChapterUrl,
-          cancelToken: token,
+          cancelToken: callToken,
         ),
       );
-      return _assessAlternative(
+      if (isCancelled()) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
+      }
+      if (!chapterContentUsable(toc.book.bookKind, fetched.content)) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: false,
+        );
+      }
+      final assessment = _detector.detect(
+        fetched.content,
+        chapterTitle: targetChapter.title,
+      );
+      final clean =
+          !assessment.isAbnormal ||
+          assessment.kind == ContentQualityKind.lengthOutlier;
+      if (isNearDuplicateText(currentContent, fetched.content)) {
+        return (
+          match: null,
+          duplicatesCurrent: clean,
+          timedOut: false,
+          cancelled: false,
+        );
+      }
+      final match = _assessAlternative(
         source: source,
         tocBook: toc.book,
         chapter: targetChapter,
         chapterIndex: targetIndex,
         content: fetched.content,
         fingerprint: fingerprint,
-        currentContent: currentContent,
+        assessment: assessment,
+        clean: clean,
         titleMatched: aligned.matched,
       );
+      return (
+        match: match,
+        duplicatesCurrent: false,
+        timedOut: false,
+        cancelled: false,
+      );
     } on TimeoutException catch (error) {
-      AppLog.w('跨書源驗證逾時（${source.bookSourceName}）：$error');
-      return null;
-    } on Exception catch (error) {
-      AppLog.w('跨書源驗證失敗（${source.bookSourceName}）：$error');
-      return null;
-    } finally {
-      if (!token.isCancelled) {
-        token.cancel('done');
+      if (isExternallyCancelled()) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
       }
+      AppLog.w('跨書源驗證逾時（${source.bookSourceName}）：$error');
+      return (
+        match: null,
+        duplicatesCurrent: false,
+        timedOut: true,
+        cancelled: false,
+      );
+    } on DioException catch (error) {
+      if (isExternallyCancelled() ||
+          (!localTimedOut && CancelToken.isCancel(error))) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
+      }
+      AppLog.w('跨書源驗證失敗（${source.bookSourceName}）：$error');
+      return (
+        match: null,
+        duplicatesCurrent: false,
+        timedOut: false,
+        cancelled: false,
+      );
+    } on Exception catch (error) {
+      if (isCancelled()) {
+        return (
+          match: null,
+          duplicatesCurrent: false,
+          timedOut: false,
+          cancelled: true,
+        );
+      }
+      AppLog.w('跨書源驗證失敗（${source.bookSourceName}）：$error');
+      return (
+        match: null,
+        duplicatesCurrent: false,
+        timedOut: false,
+        cancelled: false,
+      );
+    } finally {
+      if (!callToken.isCancelled) callToken.cancel('done');
     }
   }
 
@@ -275,24 +563,16 @@ class CrossSourceVerifier {
     required int chapterIndex,
     required String content,
     required BookFingerprint fingerprint,
-    required String currentContent,
+    required ContentQualityAssessment assessment,
+    required bool clean,
     required bool titleMatched,
   }) {
-    if (!chapterContentUsable(tocBook.bookKind, content)) return null;
-    if (isNearDuplicateText(currentContent, content)) {
-      return null;
-    }
-    final assessment = _detector.detect(content, chapterTitle: chapter.title);
-    final clean =
-        !assessment.isAbnormal ||
-        assessment.kind == ContentQualityKind.lengthOutlier;
     final match = fingerprint.compare(content);
     final alignedWithBook =
         titleMatched &&
-        match.aligned &&
-        (fingerprint.hasStrongSamples ||
-            match.metadataOverlap >= 0.16 ||
-            fingerprint.entities.isEmpty);
+        (fingerprint.hasStrongSamples
+            ? match.aligned
+            : (match.aligned || match.metadataOverlap >= 0.16));
     final reasons = <String>[
       if (titleMatched) '章節對齊成功' else '章節只照序號估計',
       if (match.aligned) '內容符合本書指紋' else '內容與本書指紋不符',

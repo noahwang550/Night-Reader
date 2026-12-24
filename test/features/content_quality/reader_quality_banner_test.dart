@@ -96,4 +96,29 @@ void main() {
     );
     expect(find.textContaining('本章'), findsNothing);
   });
+
+  testWidgets('背景跨書源確認後推回摘要，橫幅即時更新', (tester) async {
+    final summary = ValueNotifier<ChapterQualitySummary?>(
+      _summary(confidence: ContentQualityConfidence.medium),
+    );
+    addTearDown(summary.dispose);
+    await tester.pumpWidget(
+      _wrap(
+        ValueListenableBuilder<ChapterQualitySummary?>(
+          valueListenable: summary,
+          builder: (context, value, _) => ReaderQualityBanner(
+            summary: value,
+            onOpenRepair: () {},
+            onFetchAlternative: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('本章疑似串書'), findsOneWidget);
+    expect(find.text('換源取得本章'), findsOneWidget);
+
+    summary.value = _summary(repaired: true, hasOriginal: true, source: '好書源');
+    await tester.pump();
+    expect(find.text('本章疑似串書，已從 好書源 書源取得'), findsOneWidget);
+  });
 }

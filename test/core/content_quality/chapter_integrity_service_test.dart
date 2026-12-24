@@ -14,6 +14,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/engine/web_book/content_fetch_snapshot.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -177,6 +178,21 @@ void main() {
       content: content,
       updatedAt: now.millisecondsSinceEpoch,
     );
+    // 模擬已讀過並檢查過的章節（強指紋只採用有品質紀錄的樣本）。
+    await db.contentQualityDao.upsertQualityRecord(
+      ChapterQualityRecord(
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterIndex: index,
+        chapterUrl: chapter.url,
+        contentHash: sha256.convert(utf8.encode(content)).toString(),
+        kind: ContentQualityKind.clean,
+        confidence: ContentQualityConfidence.none,
+        simhash: computeSimhash(content),
+        detectedAt: now.millisecondsSinceEpoch,
+        updatedAt: now.millisecondsSinceEpoch,
+      ),
+    );
   }
 
   test('高信心串書：跨書源驗證後自動換源、保留原文與原始 HTML、記下來源品質', () async {
@@ -261,9 +277,10 @@ void main() {
     expect(restored.summary.kind.isWrongBookLike, isTrue);
   });
 
-  test('中等信心（早期弱指紋）不自動覆蓋，仍保留警示與替代內容', () async {
+  test('弱指紋（早期章節）經跨書源確認有乾淨替代章時自動換用並保留原文', () async {
     final book = _book();
     final chapter = _chapter(book, 0);
+    // 尚未快取任何正常章節，指紋只有書名／作者／簡介。
     final outcome = await service.inspectChapter(
       book: book,
       chapter: chapter,
@@ -273,11 +290,13 @@ void main() {
       rawSnapshot: null,
     );
 
-    expect(outcome.repairedNow, isFalse);
-    expect(outcome.content, wrongBookChapter);
-    expect(outcome.summary.isAbnormal, isTrue);
-    expect(outcome.summary.repaired, isFalse);
     expect(outcome.verification?.confirmed, isTrue);
+    expect(outcome.repairedNow, isTrue);
+    expect(outcome.content, goodChapterTwo);
+    expect(outcome.summary.kind, ContentQualityKind.wrongBook);
+    expect(outcome.summary.isAbnormal, isTrue);
+    expect(outcome.summary.repaired, isTrue);
+    expect(outcome.summary.displayedSourceName, '好書源');
     final stored = await db.readerChapterContentDao.getContent(
       contentKey: ReaderChapterContentDao.contentKey(
         origin: book.origin,
@@ -285,17 +304,17 @@ void main() {
         chapterUrl: chapter.url,
       ),
     );
-    // 沒存內容時不會被測試寫入，確認服務沒有寫入替代內容。
-    expect(stored, isNull);
+    expect(stored, goodChapterTwo);
+    final versions = await db.contentQualityDao.getContentVersions(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterIndex: 0,
+    );
     expect(
-      await db.readerChapterContentDao.getContent(
-        contentKey: ReaderChapterContentDao.contentKey(
-          origin: book.origin,
-          bookUrl: book.bookUrl,
-          chapterUrl: chapter.url,
-        ),
+      versions.any(
+        (v) => v.role == 'original' && v.content == wrongBookChapter,
       ),
-      isNull,
+      isTrue,
     );
   });
 
@@ -638,4 +657,197 @@ void main() {
     );
     expect(a, isNot(b));
   });
+
+  test('弱指紋下，流暢的混合串書正文仍標成疑似串書，沒有替代源也不靜默', () async {
+    final book = _book();
+    sites.returnAlternative = false;
+    final outcome = await service.inspectChapter(
+      book: book,
+      chapter: _chapter(book, 5),
+      chapterIndex: 5,
+      chapterCount: 10,
+      content: mixedContaminationChapter,
+    );
+    expect(outcome.summary.kind, ContentQualityKind.wrongBook);
+    expect(outcome.summary.isHighConfidence, isFalse);
+    expect(outcome.summary.isAbnormal, isTrue);
+    expect(outcome.repairedNow, isFalse);
+    expect(outcome.content, mixedContaminationChapter);
+    expect(outcome.summary.reasons.join('；'), contains('江未寒'));
+  });
+
+  test('跨書源驗證逾時仍保留本機的串書警告，且不會拖過總預算', () async {
+    final book = _book();
+    sites.gate = Completer<void>();
+    final quick = ChapterIntegrityService(
+      dao: db.contentQualityDao,
+      contentDao: db.readerChapterContentDao,
+      sourceDao: db.bookSourceDao,
+      service: sites,
+      clock: () => now,
+      verifier: CrossSourceVerifier(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+        qualityDao: db.contentQualityDao,
+        clock: () => now,
+        totalTimeout: const Duration(milliseconds: 120),
+        sourceTimeout: const Duration(milliseconds: 120),
+      ),
+    );
+    final watch = Stopwatch()..start();
+    final outcome = await quick.inspectChapter(
+      book: book,
+      chapter: _chapter(book, 5),
+      chapterIndex: 5,
+      chapterCount: 10,
+      content: mixedContaminationChapter,
+    );
+    watch.stop();
+    sites.gate!.complete();
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    expect(outcome.summary.kind, ContentQualityKind.wrongBook);
+    expect(outcome.summary.isAbnormal, isTrue);
+    expect(outcome.summary.confidence, ContentQualityConfidence.medium);
+    expect(outcome.repairedNow, isFalse);
+    expect(outcome.verification?.confirmed ?? false, isFalse);
+  });
+
+  test('正常章節、短章節與本地書不會被指紋誤判成串書', () async {
+    final book = _book();
+    final normal = await service.inspectChapter(
+      book: book,
+      chapter: _chapter(book, 5),
+      chapterIndex: 5,
+      chapterCount: 10,
+      content: goodChapterOne,
+      enableCrossSource: false,
+      allowAutoRepair: false,
+    );
+    expect(normal.summary.isWrongBookLike, isFalse);
+
+    final short = await service.inspectChapter(
+      book: book,
+      chapter: _chapter(book, 6),
+      chapterIndex: 6,
+      chapterCount: 10,
+      content: mixedContaminationChapter.substring(0, 120),
+      enableCrossSource: false,
+      allowAutoRepair: false,
+    );
+    expect(short.summary.isWrongBookLike, isFalse);
+
+    final localBook = Book(
+      bookUrl: 'local:///book.txt',
+      origin: 'local',
+      originName: '本地書',
+      name: '文豪1879：独行法兰西',
+      author: '青山',
+      intro: '1879年的巴黎，年輕作家在法蘭西文壇奮鬥，與雨果、左拉相遇。',
+      totalChapterNum: 10,
+    );
+    final local = await service.inspectChapter(
+      book: localBook,
+      chapter: _chapter(localBook, 5),
+      chapterIndex: 5,
+      chapterCount: 10,
+      content: mixedContaminationChapter,
+      enableCrossSource: false,
+      allowAutoRepair: false,
+    );
+    expect(local.summary.isWrongBookLike, isFalse);
+    expect(local.summary.isAbnormal, isFalse);
+  });
+
+  test('指紋只讀有限章節並快取，不會每次開書全量掃描快取章節', () async {
+    final book = _book();
+    for (var i = 0; i < 60; i++) {
+      await store(book, i, goodChapterOne);
+    }
+    final spy = _SpyContentDao(db);
+    final spyService = ChapterIntegrityService(
+      dao: db.contentQualityDao,
+      contentDao: spy,
+      sourceDao: db.bookSourceDao,
+      service: sites,
+      clock: () => now,
+    );
+    now = now.add(const Duration(seconds: 1));
+    final first = await spyService.fingerprintFor(book, excludeChapterIndex: 5);
+    final scanCount = spy.boundedReadyQueries + spy.unboundedReadyQueries;
+    expect(first.hasStrongSamples, isTrue);
+    expect(spy.unboundedReadyQueries, 0);
+    expect(spy.boundedReadyQueries, greaterThan(0));
+
+    final second = await spyService.fingerprintFor(
+      book,
+      excludeChapterIndex: 5,
+    );
+    expect(second.sampleCount, first.sampleCount);
+    expect(spy.boundedReadyQueries + spy.unboundedReadyQueries, scanCount);
+    expect(spy.unboundedReadyQueries, 0);
+  });
+
+  test('沒對上書名或簡介的舊 clean 章節不會互相污染指紋', () async {
+    final book = _book();
+    final variantA = mixedContaminationChapter
+        .replaceAll('江未寒', '沈青崖')
+        .replaceAll('林初夏', '顾白露')
+        .replaceAll('云弈峰', '陆长歌')
+        .replaceAll('苏若雪', '谢寒衣')
+        .replaceAll('叶辰', '萧远山')
+        .replaceAll('庄天', '韩牧野');
+    final variantB = mixedContaminationChapter
+        .replaceAll('江未寒', '程砚秋')
+        .replaceAll('林初夏', '温如晦')
+        .replaceAll('云弈峰', '霍去尘')
+        .replaceAll('苏若雪', '柳寒烟')
+        .replaceAll('叶辰', '裴照野')
+        .replaceAll('庄天', '顾长风');
+    // 這些章節雖然有舊的 clean 紀錄，但完全沒出現書名／簡介裡的詞，
+    // 不能拿來當強指紋樣本，否則同源的串書章節會互相認證成正常。
+    await store(book, 3, variantA);
+    await store(book, 4, variantB);
+    final outcome = await service.inspectChapter(
+      book: book,
+      chapter: _chapter(book, 5),
+      chapterIndex: 5,
+      chapterCount: 10,
+      content: mixedContaminationChapter,
+      enableCrossSource: false,
+      allowAutoRepair: false,
+    );
+    expect(outcome.summary.kind, ContentQualityKind.wrongBook);
+    expect(outcome.summary.confidence, ContentQualityConfidence.medium);
+  });
+}
+
+class _SpyContentDao extends ReaderChapterContentDao {
+  _SpyContentDao(super.db);
+
+  int unboundedReadyQueries = 0;
+  int boundedReadyQueries = 0;
+
+  @override
+  Future<List<ReaderChapterContentEntry>> getReadyEntriesByBook({
+    required String origin,
+    required String bookUrl,
+    int? minChapterIndex,
+    int? maxChapterIndex,
+    int? limit,
+    bool newestFirst = false,
+  }) {
+    if (minChapterIndex == null && maxChapterIndex == null && limit == null) {
+      unboundedReadyQueries += 1;
+    } else {
+      boundedReadyQueries += 1;
+    }
+    return super.getReadyEntriesByBook(
+      origin: origin,
+      bookUrl: bookUrl,
+      minChapterIndex: minChapterIndex,
+      maxChapterIndex: maxChapterIndex,
+      limit: limit,
+      newestFirst: newestFirst,
+    );
+  }
 }
