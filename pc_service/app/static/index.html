@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>夜读 · PC 本地书库</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">夜</div>
+        <div class="brand-text">
+          <strong>夜读</strong>
+          <span>PC 本地书库</span>
+        </div>
+      </div>
+      <nav class="nav" aria-label="主导航">
+        <button class="nav-btn active" data-view="library"><span class="nav-ico">▤</span>书库</button>
+        <button class="nav-btn" data-view="duplicates"><span class="nav-ico">⧉</span>重复管理<em id="nav-dup-count" class="nav-count hidden"></em></button>
+        <button class="nav-btn" data-view="scans"><span class="nav-ico">◷</span>扫描报告</button>
+        <button class="nav-btn" data-view="folders"><span class="nav-ico">▸</span>文件夹</button>
+        <button class="nav-btn" data-view="settings"><span class="nav-ico">⚙</span>设置</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="sidebar-stats" class="sidebar-stats">正在读取书库…</div>
+        <div class="tip-box">手机与电脑连接同一 WiFi，在书库点「发送到手机」，用手机扫描二维码即可传给夜读 App。</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="search-wrap">
+          <span class="search-ico">⌕</span>
+          <input id="search-input" type="search" placeholder="搜索书名、作者、简介、标签…" autocomplete="off">
+        </div>
+        <div class="top-actions">
+          <button id="btn-scan" class="btn primary">扫描书库</button>
+        </div>
+      </header>
+
+      <section id="view-library" class="view active">
+        <div class="library-layout">
+          <aside class="filters card">
+            <div class="filter-head">
+              <h3>分类</h3>
+              <button id="clear-filters" class="link-btn">重置</button>
+            </div>
+            <div id="category-tree" class="category-tree"></div>
+            <h3>状态</h3>
+            <select id="filter-status">
+              <option value="">全部状态</option>
+              <option value="serializing">连载中</option>
+              <option value="completed">已完结</option>
+              <option value="unknown">未知</option>
+            </select>
+            <h3>格式</h3>
+            <select id="filter-format">
+              <option value="">全部格式</option>
+              <option value="epub">EPUB</option>
+              <option value="txt">TXT</option>
+              <option value="cbz">CBZ / 漫画</option>
+              <option value="mobi">MOBI</option>
+              <option value="azw3">AZW3</option>
+              <option value="docx">DOCX</option>
+              <option value="fb2">FB2</option>
+              <option value="pdf">PDF</option>
+            </select>
+            <h3>重复</h3>
+            <select id="filter-duplicate">
+              <option value="">全部图书</option>
+              <option value="only">仅重复组</option>
+              <option value="duplicates">仅重复副本</option>
+              <option value="unique">仅无重复</option>
+            </select>
+            <h3>标签</h3>
+            <div id="tag-filter" class="tag-filter"></div>
+          </aside>
+
+          <div class="results">
+            <div class="results-bar">
+              <div id="results-count" class="results-count">加载中…</div>
+              <div class="results-tools">
+                <select id="sort-select" aria-label="排序">
+                  <option value="updated_at">最近更新</option>
+                  <option value="added_at">最近入库</option>
+                  <option value="title">书名</option>
+                  <option value="author">作者</option>
+                  <option value="word_count">字数</option>
+                </select>
+                <div class="segmented">
+                  <button id="view-grid-btn" class="active" title="卡片视图">▦</button>
+                  <button id="view-list-btn" title="列表视图">☰</button>
+                </div>
+              </div>
+            </div>
+            <div id="active-filter-chips" class="chips"></div>
+            <div id="scan-progress" class="scan-progress hidden"></div>
+            <div id="book-container" class="book-grid"></div>
+            <div id="pagination" class="pagination"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-duplicates" class="view">
+        <div class="page-head">
+          <div>
+            <h2>重复管理</h2>
+            <p class="muted">按 SHA-256 精确文件、规范化文本指纹、规范化书名与作者识别重复。不会删除任何源文件，可手动指定保留版本。</p>
+          </div>
+          <button id="btn-reload-dup" class="btn">刷新</button>
+        </div>
+        <div id="duplicates-container"></div>
+      </section>
+
+      <section id="view-scans" class="view">
+        <div class="page-head">
+          <div>
+            <h2>扫描报告</h2>
+            <p class="muted">记录每次扫描导入、重复、压缩包跳过与错误情况。</p>
+          </div>
+          <button id="btn-reload-scans" class="btn">刷新</button>
+        </div>
+        <div id="scan-current"></div>
+        <div id="scans-container"></div>
+      </section>
+
+      <section id="view-folders" class="view">
+        <div class="page-head">
+          <div>
+            <h2>书库文件夹</h2>
+            <p class="muted">可添加多个本地文件夹，递归扫描其中的 TXT、EPUB、CBZ、压缩包及可转换文档。</p>
+          </div>
+          <button id="btn-scan-folder-page" class="btn primary">扫描全部文件夹</button>
+        </div>
+        <div class="card add-folder-card">
+          <input id="folder-path-input" type="text" placeholder="例如 D:\Books 或 C:\Users\你\Documents\小说">
+          <button id="btn-add-folder" class="btn primary">添加文件夹</button>
+        </div>
+        <div id="folders-container"></div>
+        <div class="note-card">
+          <strong>压缩包与旧格式</strong>
+          <p>ZIP / RAR / 7Z / TAR 会自动解压到服务管理的目录（处理中文文件名，嵌套深度默认 2 层，加密包跳过并在报告列出）。RAR 解压需要本机有 UnRAR、7-Zip 或 bsdtar。MOBI / AZW3 / DOCX / FB2 / PDF 先收录元数据；若本机安装 Calibre（ebook-convert）可转换为 EPUB 后发送到手机，否则标记为「需转换/不可上传」。</p>
+        </div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <div class="page-head">
+          <div>
+            <h2>设置</h2>
+            <p class="muted">AI 辅助分类默认关闭。启用后只发送书名、作者、简介与元数据，绝不发送全文；未配置服务时不启用。</p>
+          </div>
+        </div>
+        <div class="settings-grid">
+          <div class="card settings-card">
+            <h3>AI 分类（可选）</h3>
+            <label class="check-row"><input type="checkbox" id="ai-enabled"> 启用 AI 分类</label>
+            <label>API Base URL<input id="ai-base-url" type="text" placeholder="https://api.example.com/v1"></label>
+            <label>模型<input id="ai-model" type="text" placeholder="例如 deepseek-chat"></label>
+            <label>API Key<input id="ai-api-key" type="password" placeholder="留空表示保持现有密钥不变"></label>
+            <div class="check-group">
+              <label class="check-row"><input type="checkbox" id="ai-send-intro"> 发送简介（截断至 1500 字）</label>
+              <label class="check-row"><input type="checkbox" id="ai-send-metadata"> 发送元数据（标签、主题、系列等）</label>
+            </div>
+            <div id="ai-config-status" class="muted small"></div>
+            <div class="form-actions">
+              <button id="btn-save-ai" class="btn primary">保存 AI 设置</button>
+            </div>
+          </div>
+          <div class="card settings-card wide">
+            <h3>本地书库容器 · 单文件便携</h3>
+            <div id="storage-info" class="storage-info"><div class="muted small">正在读取容器信息…</div></div>
+            <div class="form-actions">
+              <button id="btn-compact" class="btn">合并压缩（VACUUM）</button>
+              <button id="btn-snapshot" class="btn">导出快照</button>
+            </div>
+            <p class="muted small">所有书籍内容、封面和转换结果都按内容寻址存在单个 <code>.nrlib</code> 容器里（文本用 xz 高压缩，EPUB/ZIP/CBZ/PDF 等已压缩格式直接存储；无 WAL 残留）。拷贝这一个文件到新电脑或移动硬盘，用 <code>--library</code> 指向它即可直接打开；也可用 <code>manage.py import</code> 导入。</p>
+          </div>
+          <div class="card settings-card">
+            <h3>局域网传书与防火墙</h3>
+            <p>服务默认监听 <code>0.0.0.0</code>（覆盖局域网与本机），端口默认 <code>8765</code>。二维码与深链使用本机局域网 IP；可在启动时用 <code>--public-base-url</code> 覆盖。</p>
+            <p>首次启动 Windows 会弹出防火墙提示，请允许 <strong>专用网络</strong> 入站；若没有弹窗，请以管理员身份在 PowerShell 执行：</p>
+            <pre class="code-block">New-NetFirewallRule -DisplayName "Night Reader PC Service" -Direction Inbound -Protocol TCP -LocalPort 8765 -Profile Private -Action Allow</pre>
+            <p class="warning-text">传书 token 为一次性 128-bit 随机值，默认 5 分钟过期且仅对一本书有效。Web 管理界面本身无登录保护，请只在可信局域网使用。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root"></div>
+  <script src="/static/core.js" defer></script>
+  <script src="/static/detail.js" defer></script>
+  <script src="/static/views.js" defer></script>
+  <script src="/static/init.js" defer></script>
+</body>
+</html>

@@ -342,3 +342,29 @@ jobs:
       - name: Verify validation did not modify tracked source
         if: always()
         run: git diff --exit-code
+
+  pc-service:
+    name: PC Service (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}-pc-service
+      cancel-in-progress: ${{ !inputs.ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            pc_service/requirements.txt
+            pc_service/requirements-dev.txt
+      - name: Install PC service dependencies
+        run: pip install -r pc_service/requirements-dev.txt
+      - name: Run PC service tests
+        run: python -m pytest pc_service/tests -q
+      - name: Verify tests did not modify tracked source
+        if: always()
+        run: git diff --exit-code
