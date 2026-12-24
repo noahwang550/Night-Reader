@@ -1,0 +1,343 @@
+{
+  "version": 1,
+  "name": "夜读共享分类体系",
+  "description": "夜读 App 与 PC 本地书库服务共用的 canonical 分类与标签体系。分类路径以「/」连接各级 name；规则先按关键词匹配，AI 分类仅作可选补充。",
+  "updated": "2026-12-24",
+  "categories": [
+    {
+      "id": "xuanhuan",
+      "name": "玄幻",
+      "children": [
+        {"id": "xuanhuan-dongfang", "name": "东方玄幻"},
+        {"id": "xuanhuan-yishi", "name": "异世大陆"},
+        {"id": "xuanhuan-wangchao", "name": "王朝争霸"},
+        {"id": "xuanhuan-gaowu", "name": "高武世界"},
+        {
+          "id": "xuanhuan-xifang",
+          "name": "西方奇幻",
+          "children": [
+            {"id": "xuanhuan-xifang-jianyu", "name": "剑与魔法"},
+            {"id": "xuanhuan-xifang-lingzhu", "name": "领主种田"},
+            {"id": "xuanhuan-xifang-heian", "name": "黑暗奇幻"}
+          ]
+        },
+        {"id": "xuanhuan-shenhua", "name": "神话洪荒"},
+        {"id": "xuanhuan-kesulu", "name": "克苏鲁奇幻"}
+      ]
+    },
+    {
+      "id": "xianxia",
+      "name": "仙侠",
+      "children": [
+        {"id": "xianxia-huanxiang", "name": "幻想修仙"},
+        {"id": "xianxia-xiandai", "name": "现代修真"},
+        {"id": "xianxia-gudian", "name": "古典仙侠"},
+        {"id": "xianxia-honghuang", "name": "洪荒封神"},
+        {"id": "xianxia-wenming", "name": "修真文明"},
+        {"id": "xianxia-dandao", "name": "丹道符箓"}
+      ]
+    },
+    {
+      "id": "wuxia",
+      "name": "武侠",
+      "children": [
+        {"id": "wuxia-chuantong", "name": "传统武侠"},
+        {"id": "wuxia-xinpai", "name": "新派武侠"},
+        {"id": "wuxia-gudian", "name": "古典武侠"},
+        {"id": "wuxia-guoshu", "name": "国术武侠"},
+        {"id": "wuxia-jianghu", "name": "江湖恩怨"}
+      ]
+    },
+    {
+      "id": "dushi",
+      "name": "都市",
+      "children": [
+        {"id": "dushi-shenghuo", "name": "都市生活"},
+        {"id": "dushi-yineng", "name": "都市异能"},
+        {"id": "dushi-yishu", "name": "异术超能"},
+        {"id": "dushi-xiaoyuan", "name": "青春校园"},
+        {"id": "dushi-yule", "name": "娱乐明星"},
+        {"id": "dushi-shangzhan", "name": "商战职场"},
+        {"id": "dushi-haomen", "name": "豪门世家"},
+        {"id": "dushi-xiuxian", "name": "都市修仙"}
+      ]
+    },
+    {
+      "id": "lishi",
+      "name": "历史",
+      "children": [
+        {"id": "lishi-jiakong", "name": "架空历史"},
+        {"id": "lishi-chuanyue", "name": "穿越历史"},
+        {"id": "lishi-songyuan", "name": "两宋元明"},
+        {"id": "lishi-qinhan", "name": "秦汉三国"},
+        {"id": "lishi-shanggu", "name": "上古先秦"},
+        {"id": "lishi-waiguo", "name": "外国历史"},
+        {"id": "lishi-zhuanji", "name": "历史传记"},
+        {"id": "lishi-huanxiang", "name": "历史幻想"}
+      ]
+    },
+    {
+      "id": "kehuan",
+      "name": "科幻",
+      "children": [
+        {"id": "kehuan-moshi", "name": "科幻末世"},
+        {"id": "kehuan-xingji", "name": "星际文明"},
+        {"id": "kehuan-shikong", "name": "时空穿梭"},
+        {"id": "kehuan-keji", "name": "超级科技"},
+        {"id": "kehuan-weilai", "name": "未来世界"},
+        {"id": "kehuan-saibo", "name": "赛博朋克"},
+        {"id": "kehuan-yingke", "name": "硬科幻"},
+        {"id": "kehuan-taikong", "name": "太空歌剧"},
+        {"id": "kehuan-jijia", "name": "古武机甲"}
+      ]
+    },
+    {
+      "id": "xuanyi",
+      "name": "悬疑",
+      "children": [
+        {"id": "xuanyi-tuili", "name": "悬疑推理"},
+        {"id": "xuanyi-guimi", "name": "诡秘悬疑"},
+        {"id": "xuanyi-tanxian", "name": "探险解密"},
+        {"id": "xuanyi-lingyi", "name": "灵异鬼怪"},
+        {"id": "xuanyi-xingzhen", "name": "刑事侦查"},
+        {"id": "xuanyi-minsu", "name": "民俗恐怖"},
+        {"id": "xuanyi-jingsong", "name": "惊悚乐园"},
+        {"id": "xuanyi-kesulu", "name": "克苏鲁"}
+      ]
+    },
+    {
+      "id": "yanqing",
+      "name": "言情",
+      "children": [
+        {"id": "yanqing-gudai", "name": "古代言情"},
+        {"id": "yanqing-xiandai", "name": "现代言情"},
+        {"id": "yanqing-huanxiang", "name": "幻想言情"},
+        {"id": "yanqing-tianchong", "name": "青春甜宠"},
+        {"id": "yanqing-haomen", "name": "豪门总裁"},
+        {"id": "yanqing-gongdou", "name": "宫斗宅斗"},
+        {"id": "yanqing-chuanyue", "name": "穿越重生"},
+        {"id": "yanqing-nvpinn", "name": "女频仙侠"},
+        {"id": "yanqing-chunai", "name": "纯爱"},
+        {"id": "yanqing-baihe", "name": "百合"}
+      ]
+    },
+    {
+      "id": "youxi",
+      "name": "游戏",
+      "children": [
+        {"id": "youxi-wangyou", "name": "虚拟网游"},
+        {"id": "youxi-yijie", "name": "游戏异界"},
+        {"id": "youxi-dianjing", "name": "电子竞技"},
+        {"id": "youxi-zhubo", "name": "游戏主播"},
+        {"id": "youxi-danji", "name": "单机游戏"},
+        {"id": "youxi-xitong", "name": "游戏系统"}
+      ]
+    },
+    {
+      "id": "tiyu",
+      "name": "体育",
+      "children": [
+        {"id": "tiyu-lanqiu", "name": "篮球"},
+        {"id": "tiyu-zuqiu", "name": "足球"},
+        {"id": "tiyu-wangqiu", "name": "网球"},
+        {"id": "tiyu-tianjing", "name": "田径"},
+        {"id": "tiyu-zonghe", "name": "综合体育"},
+        {"id": "tiyu-bingxue", "name": "冰雪运动"}
+      ]
+    },
+    {
+      "id": "junshi",
+      "name": "军事",
+      "children": [
+        {"id": "junshi-junlv", "name": "军旅生涯"},
+        {"id": "junshi-keji", "name": "军事科技"},
+        {"id": "junshi-zhanzheng", "name": "战争幻想"},
+        {"id": "junshi-kangzhan", "name": "抗战烽火"},
+        {"id": "junshi-tezhong", "name": "特种兵王"},
+        {"id": "junshi-lishi", "name": "历史军事"},
+        {"id": "junshi-xiandai", "name": "现代战争"}
+      ]
+    },
+    {
+      "id": "zhutian",
+      "name": "诸天无限",
+      "children": [
+        {"id": "zhutian-wanjie", "name": "诸天万界"},
+        {"id": "zhutian-wuxian", "name": "无限流"},
+        {"id": "zhutian-ciyuan", "name": "次元穿梭"},
+        {"id": "zhutian-weimian", "name": "位面系统"},
+        {"id": "zhutian-zongman", "name": "综漫"},
+        {"id": "zhutian-yingshi", "name": "影视世界"}
+      ]
+    },
+    {
+      "id": "qingxiaoshuo",
+      "name": "轻小说",
+      "children": [
+        {"id": "qingxiaoshuo-riqing", "name": "日轻"},
+        {"id": "qingxiaoshuo-guoqing", "name": "国轻"},
+        {"id": "qingxiaoshuo-erciyuan", "name": "二次元"},
+        {"id": "qingxiaoshuo-riqing", "name": "校园日常"},
+        {"id": "qingxiaoshuo-yishijie", "name": "异世界"},
+        {"id": "qingxiaoshuo-lianai", "name": "恋爱喜剧"},
+        {"id": "qingxiaoshuo-tongren", "name": "同人创作"},
+        {"id": "qingxiaoshuo-bianshen", "name": "变身"}
+      ]
+    },
+    {
+      "id": "xianshi",
+      "name": "现实",
+      "children": [
+        {"id": "xianshi-shehui", "name": "社会现实"},
+        {"id": "xianshi-shenghuo", "name": "生活百态"},
+        {"id": "xianshi-qingchun", "name": "青春文学"},
+        {"id": "xianshi-jishi", "name": "纪实文学"},
+        {"id": "xianshi-zhichang", "name": "职场励志"},
+        {"id": "xianshi-hunyin", "name": "婚姻家庭"}
+      ]
+    },
+    {
+      "id": "qita",
+      "name": "其他",
+      "children": [
+        {"id": "qita-mingzhu", "name": "文学名著"},
+        {"id": "qita-sanwen", "name": "散文随笔"},
+        {"id": "qita-shige", "name": "诗歌"},
+        {"id": "qita-zhuanji", "name": "传记"},
+        {"id": "qita-zhexue", "name": "哲学宗教"},
+        {"id": "qita-kepu", "name": "科普读物"},
+        {"id": "qita-ertong", "name": "儿童文学"},
+        {"id": "qita-gongju", "name": "工具书"}
+      ]
+    }
+  ],
+  "tags": [
+    "系统", "穿越", "重生", "空间", "金手指", "升级流", "无敌流", "爽文", "扮猪吃虎", "群像",
+    "宗门", "学院", "废柴逆袭", "天才", "丹药", "炼器", "灵兽", "争霸", "权谋", "种田",
+    "经营", "基建", "克苏鲁", "无限流", "诸天", "综漫", "同人", "二次元", "日轻", "国轻",
+    "恋爱", "甜宠", "虐恋", "相爱相杀", "追妻火葬场", "先婚后爱", "破镜重圆", "暗恋", "双向暗恋", "慢热",
+    "1v1", "双洁", "HE", "BE", "悬疑", "推理", "破案", "法医", "刑侦", "盗墓",
+    "灵异", "恐怖", "末世", "丧尸", "天灾", "囤货", "星际", "机甲", "赛博朋克", "修仙",
+    "洪荒", "封神", "西游", "三国", "红楼", "穿越历史", "架空", "系统流", "签到", "直播",
+    "网购", "娱乐圈", "美食", "医疗", "校园", "电竞", "网游", "篮球", "足球", "特种兵",
+    "抗战", "军事", "历史", "科幻", "玄幻", "仙侠", "武侠", "都市", "言情", "轻小说",
+    "精校版", "校对", "插图", "漫画", "合集", "外传", "番外", "无CP", "纯爱", "百合"
+  ],
+  "rules": [
+    {"id": "r-xuanhuan-dongfang", "category": "玄幻/东方玄幻", "keywords": ["玄幻", "东方玄幻", "斗气", "斗破", "异火", "魂环", "武魂", "灵气复苏"], "tags": ["玄幻", "升级流"]},
+    {"id": "r-xuanhuan-yishi", "category": "玄幻/异世大陆", "keywords": ["异世大陆", "异世", "异界大陆", "异世界", "转生异界"], "tags": ["异世界"]},
+    {"id": "r-xuanhuan-wangchao", "category": "玄幻/王朝争霸", "keywords": ["王朝争霸", "争霸", "帝国", "皇朝", "领主争霸"], "tags": ["争霸"]},
+    {"id": "r-xuanhuan-gaowu", "category": "玄幻/高武世界", "keywords": ["高武", "高武世界", "武道", "气血", "武者等级"], "tags": ["升级流"]},
+    {"id": "r-xuanhuan-xifang", "category": "玄幻/西方奇幻", "keywords": ["西方奇幻", "西幻", "奇幻", "魔法", "巫师", "骑士", "精灵", "矮人", "龙族"], "tags": ["西幻"]},
+    {"id": "r-xuanhuan-xifang-jianyu", "category": "玄幻/西方奇幻/剑与魔法", "keywords": ["剑与魔法", "魔法师", "咒语", "魔导", "剑士"], "tags": ["剑与魔法"]},
+    {"id": "r-xuanhuan-xifang-lingzhu", "category": "玄幻/西方奇幻/领主种田", "keywords": ["领主种田", "领主", "领地", "种田流"], "tags": ["领主", "种田"]},
+    {"id": "r-xuanhuan-xifang-heian", "category": "玄幻/西方奇幻/黑暗奇幻", "keywords": ["黑暗奇幻", "暗黑", "深渊", "恶魔", "邪神"], "tags": ["黑暗奇幻"]},
+    {"id": "r-xuanhuan-shenhua", "category": "玄幻/神话洪荒", "keywords": ["神话", "洪荒", "封神", "盘古", "女娲", "山海经", "西游"], "tags": ["洪荒", "神话"]},
+    {"id": "r-xuanhuan-kesulu", "category": "玄幻/克苏鲁奇幻", "keywords": ["克苏鲁奇幻", "旧日支配者", "外神", "诡秘奇幻"], "tags": ["克苏鲁"]},
+    {"id": "r-xianxia-huanxiang", "category": "仙侠/幻想修仙", "keywords": ["仙侠", "修仙", "修真", "飞升", "元婴", "化神", "练气", "筑基", "金丹", "渡劫"], "tags": ["仙侠", "修仙", "升级流"]},
+    {"id": "r-xianxia-xiandai", "category": "仙侠/现代修真", "keywords": ["现代修真", "都市修真", "修真归来", "灵气复苏修真", "末法时代"], "tags": ["现代修真"]},
+    {"id": "r-xianxia-gudian", "category": "仙侠/古典仙侠", "keywords": ["古典仙侠", "蜀山", "剑仙", "仙剑", "御剑", "问道"], "tags": ["古典仙侠"]},
+    {"id": "r-xianxia-honghuang", "category": "仙侠/洪荒封神", "keywords": ["洪荒封神", "封神榜", "截教", "阐教", "洪荒流"], "tags": ["洪荒", "封神"]},
+    {"id": "r-xianxia-wenming", "category": "仙侠/修真文明", "keywords": ["修真文明", "修真帝国", "修真科技", "修仙文明"], "tags": ["修真文明"]},
+    {"id": "r-xianxia-dandao", "category": "仙侠/丹道符箓", "keywords": ["丹道", "炼丹", "炼器", "符箓", "阵法", "丹药"], "tags": ["丹药", "炼器"]},
+    {"id": "r-wuxia-chuantong", "category": "武侠/传统武侠", "keywords": ["武侠", "武林", "江湖", "门派", "侠客", "内力", "轻功"], "tags": ["武侠", "江湖"]},
+    {"id": "r-wuxia-xinpai", "category": "武侠/新派武侠", "keywords": ["新派武侠", "武侠小说", "刀剑", "侠义"], "tags": ["武侠"]},
+    {"id": "r-wuxia-gudian", "category": "武侠/古典武侠", "keywords": ["古典武侠", "侠客行", "剑气", "江湖恩怨"], "tags": ["古典武侠"]},
+    {"id": "r-wuxia-guoshu", "category": "武侠/国术武侠", "keywords": ["国术", "武术", "宗师", "拳法", "内家拳", "形意", "太极"], "tags": ["国术"]},
+    {"id": "r-wuxia-jianghu", "category": "武侠/江湖恩怨", "keywords": ["江湖恩怨", "仇杀", "帮派", "镖局"], "tags": ["江湖"]},
+    {"id": "r-dushi-shenghuo", "category": "都市/都市生活", "keywords": ["都市生活", "都市", "神豪", "赘婿", "校花", "日常文"], "tags": ["都市"]},
+    {"id": "r-dushi-yineng", "category": "都市/都市异能", "keywords": ["都市异能", "异能", "超能力", "觉醒", "透视", "鉴宝"], "tags": ["都市", "异能"]},
+    {"id": "r-dushi-yishu", "category": "都市/异术超能", "keywords": ["异术超能", "超能", "异常能力", "神秘复苏"], "tags": ["超能"]},
+    {"id": "r-dushi-xiaoyuan", "category": "都市/青春校园", "keywords": ["青春校园", "校园", "同桌", "高中", "大学", "青春"], "tags": ["校园"]},
+    {"id": "r-dushi-yule", "category": "都市/娱乐明星", "keywords": ["娱乐明星", "娱乐圈", "明星", "导演", "演员", "歌手", "影帝", "选秀"], "tags": ["娱乐圈"]},
+    {"id": "r-dushi-shangzhan", "category": "都市/商战职场", "keywords": ["商战", "职场", "创业", "投资", "金融", "公司", "老板"], "tags": ["商战"]},
+    {"id": "r-dushi-haomen", "category": "都市/豪门世家", "keywords": ["豪门世家", "豪门", "世家", "财阀", "千金", "继承人"], "tags": ["豪门"]},
+    {"id": "r-dushi-xiuxian", "category": "都市/都市修仙", "keywords": ["都市修仙", "都市修真", "修真在都市", "修仙归来"], "tags": ["都市", "修仙"]},
+    {"id": "r-lishi-jiakong", "category": "历史/架空历史", "keywords": ["架空历史", "历史架空", "架空王朝", "虚构王朝"], "tags": ["架空", "历史"]},
+    {"id": "r-lishi-chuanyue", "category": "历史/穿越历史", "keywords": ["穿越历史", "穿越古代", "回到明朝", "回到宋朝", "回到唐朝", "回到古代", "辅佐", "权臣"], "tags": ["穿越历史", "历史"]},
+    {"id": "r-lishi-songyuan", "category": "历史/两宋元明", "keywords": ["宋朝", "北宋", "南宋", "明朝", "大明", "元朝", "大宋"], "tags": ["历史"]},
+    {"id": "r-lishi-qinhan", "category": "历史/秦汉三国", "keywords": ["秦朝", "大秦", "汉朝", "大汉", "三国", "东汉", "西汉"], "tags": ["历史", "三国"]},
+    {"id": "r-lishi-shanggu", "category": "历史/上古先秦", "keywords": ["先秦", "春秋", "战国", "商朝", "周朝"], "tags": ["历史"]},
+    {"id": "r-lishi-waiguo", "category": "历史/外国历史", "keywords": ["外国历史", "罗马", "中世纪", "欧洲历史", "拿破仑", "波斯"], "tags": ["历史"]},
+    {"id": "r-lishi-zhuanji", "category": "历史/历史传记", "keywords": ["历史传记", "人物传记", "帝王传记"], "tags": ["传记"]},
+    {"id": "r-lishi-huanxiang", "category": "历史/历史幻想", "keywords": ["历史幻想", "历史穿越", "历史脑洞"], "tags": ["历史"]},
+    {"id": "r-kehuan-moshi", "category": "科幻/科幻末世", "keywords": ["末世", "末日", "丧尸", "废土", "天灾", "冰河时代", "灾变"], "tags": ["末世", "丧尸", "天灾"]},
+    {"id": "r-kehuan-xingji", "category": "科幻/星际文明", "keywords": ["星际", "星海", "宇宙", "舰队", "太空", "殖民星", "虫族"], "tags": ["星际"]},
+    {"id": "r-kehuan-shikong", "category": "科幻/时空穿梭", "keywords": ["时空穿梭", "时间旅行", "时间循环", "平行世界", "维度穿越"], "tags": ["时空穿梭"]},
+    {"id": "r-kehuan-keji", "category": "科幻/超级科技", "keywords": ["超级科技", "黑科技", "科技树", "科技帝国", "工业革命", "芯片", "人工智能"], "tags": ["科技"]},
+    {"id": "r-kehuan-weilai", "category": "科幻/未来世界", "keywords": ["未来世界", "未来都市", "赛博都市", "反乌托邦"], "tags": ["未来世界"]},
+    {"id": "r-kehuan-saibo", "category": "科幻/赛博朋克", "keywords": ["赛博朋克", "赛博", "义体", "霓虹", "黑客", "机械改造"], "tags": ["赛博朋克"]},
+    {"id": "r-kehuan-yingke", "category": "科幻/硬科幻", "keywords": ["硬科幻", "物理", "相对论", "量子", "科学幻想"], "tags": ["硬科幻"]},
+    {"id": "r-kehuan-taikong", "category": "科幻/太空歌剧", "keywords": ["太空歌剧", "银河帝国", "星舰", "星系帝国"], "tags": ["太空歌剧"]},
+    {"id": "r-kehuan-jijia", "category": "科幻/古武机甲", "keywords": ["机甲", "高达", "古武机甲", "机甲战士"], "tags": ["机甲"]},
+    {"id": "r-xuanyi-tuili", "category": "悬疑/悬疑推理", "keywords": ["悬疑", "推理", "侦探", "密室", "诡计", "凶手", "不在场证明"], "tags": ["悬疑", "推理"]},
+    {"id": "r-xuanyi-guimi", "category": "悬疑/诡秘悬疑", "keywords": ["诡秘", "克苏鲁", "神秘学", "封印物", "超凡世界"], "tags": ["悬疑", "克苏鲁"]},
+    {"id": "r-xuanyi-tanxian", "category": "悬疑/探险解密", "keywords": ["探险", "解密", "盗墓", "摸金", "古墓", "遗迹", "寻宝"], "tags": ["探险", "盗墓"]},
+    {"id": "r-xuanyi-lingyi", "category": "悬疑/灵异鬼怪", "keywords": ["灵异", "鬼怪", "捉鬼", "阴阳", "鬼故事", "道士", "怨灵"], "tags": ["灵异"]},
+    {"id": "r-xuanyi-xingzhen", "category": "悬疑/刑事侦查", "keywords": ["刑侦", "破案", "法医", "警察", "罪案", "刑警", "连环案"], "tags": ["刑侦", "破案", "法医"]},
+    {"id": "r-xuanyi-minsu", "category": "悬疑/民俗恐怖", "keywords": ["民俗", "民间传说", "恐怖", "怪谈", "山村", "禁忌", "纸人"], "tags": ["恐怖", "民俗"]},
+    {"id": "r-xuanyi-jingsong", "category": "悬疑/惊悚乐园", "keywords": ["惊悚", "惊悚乐园", "恐怖游戏", "死亡游戏", "规则怪谈"], "tags": ["惊悚"]},
+    {"id": "r-xuanyi-kesulu", "category": "悬疑/克苏鲁", "keywords": ["克苏鲁", "旧日", "不可名状", "调查员", "SAN值"], "tags": ["克苏鲁"]},
+    {"id": "r-yanqing-gudai", "category": "言情/古代言情", "keywords": ["古代言情", "古言", "宫斗", "宅斗", "王妃", "嫡女", "庶女", "侯府", "将军夫人"], "tags": ["古代言情"]},
+    {"id": "r-yanqing-xiandai", "category": "言情/现代言情", "keywords": ["现代言情", "现言", "契约婚姻", "隐婚", "都市爱情", "初恋", "前任"], "tags": ["现代言情"]},
+    {"id": "r-yanqing-huanxiang", "category": "言情/幻想言情", "keywords": ["幻想言情", "仙侠言情", "人妖恋", "神女", "魔尊", "妖王"], "tags": ["幻想言情"]},
+    {"id": "r-yanqing-tianchong", "category": "言情/青春甜宠", "keywords": ["青春甜宠", "甜宠", "校园恋爱", "竹马", "暗恋", "双向暗恋", "小甜饼"], "tags": ["甜宠", "校园", "暗恋"]},
+    {"id": "r-yanqing-haomen", "category": "言情/豪门总裁", "keywords": ["豪门总裁", "总裁", "豪门", "契约", "替身", "先婚后爱", "隐婚"], "tags": ["豪门", "先婚后爱"]},
+    {"id": "r-yanqing-gongdou", "category": "言情/宫斗宅斗", "keywords": ["宫斗", "宅斗", "后宫", "宅门", "嫡庶", "皇妃", "皇后"], "tags": ["宫斗", "宅斗"]},
+    {"id": "r-yanqing-chuanyue", "category": "言情/穿越重生", "keywords": ["穿越言情", "重生言情", "穿书", "快穿", "重生嫡女", "重生王妃", "农女"], "tags": ["穿越", "重生"]},
+    {"id": "r-yanqing-nvpinn", "category": "言情/女频仙侠", "keywords": ["女频仙侠", "仙侠言情", "仙尊", "女配", "穿成炮灰"], "tags": ["仙侠", "言情"]},
+    {"id": "r-yanqing-chunai", "category": "言情/纯爱", "keywords": ["纯爱", "耽美", "双男主", "BL", "原耽"], "tags": ["纯爱"]},
+    {"id": "r-yanqing-baihe", "category": "言情/百合", "keywords": ["百合", "双女主", "GL", "橘里橘气"], "tags": ["百合"]},
+    {"id": "r-youxi-wangyou", "category": "游戏/虚拟网游", "keywords": ["虚拟网游", "网游", "游戏头盔", "全息游戏", "游戏世界", "副本"], "tags": ["网游"]},
+    {"id": "r-youxi-yijie", "category": "游戏/游戏异界", "keywords": ["游戏异界", "游戏降临", "游戏化世界", "数据化"], "tags": ["游戏异界"]},
+    {"id": "r-youxi-dianjing", "category": "游戏/电子竞技", "keywords": ["电子竞技", "电竞", "职业选手", "夺冠", "全职高手", "战队", "联赛"], "tags": ["电竞"]},
+    {"id": "r-youxi-zhubo", "category": "游戏/游戏主播", "keywords": ["游戏主播", "主播", "直播", "弹幕"], "tags": ["直播"]},
+    {"id": "r-youxi-danji", "category": "游戏/单机游戏", "keywords": ["单机游戏", "单机", "游戏制作", "游戏设计"], "tags": ["单机游戏"]},
+    {"id": "r-youxi-xitong", "category": "游戏/游戏系统", "keywords": ["游戏系统", "系统流", "签到系统", "抽卡", "属性面板"], "tags": ["系统", "系统流"]},
+    {"id": "r-tiyu-lanqiu", "category": "体育/篮球", "keywords": ["篮球", "NBA", "CBA", "灌篮", "篮板"], "tags": ["篮球"]},
+    {"id": "r-tiyu-zuqiu", "category": "体育/足球", "keywords": ["足球", "世界杯", "英超", "欧冠", "绿茵", "射门"], "tags": ["足球"]},
+    {"id": "r-tiyu-wangqiu", "category": "体育/网球", "keywords": ["网球", "大满贯", "温网"], "tags": ["网球"]},
+    {"id": "r-tiyu-tianjing", "category": "体育/田径", "keywords": ["田径", "短跑", "百米", "马拉松", "跳高"], "tags": ["田径"]},
+    {"id": "r-tiyu-zonghe", "category": "体育/综合体育", "keywords": ["综合体育", "体育竞技", "奥运", "游泳", "拳击", "格斗", "MMA"], "tags": ["体育"]},
+    {"id": "r-tiyu-bingxue", "category": "体育/冰雪运动", "keywords": ["冰雪运动", "滑雪", "滑冰", "冰球", "冬奥"], "tags": ["冰雪运动"]},
+    {"id": "r-junshi-junlv", "category": "军事/军旅生涯", "keywords": ["军旅", "军营", "当兵", "部队", "军旅生涯"], "tags": ["军旅"]},
+    {"id": "r-junshi-keji", "category": "军事/军事科技", "keywords": ["军事科技", "军工", "武器", "战机", "航母", "导弹", "枪械"], "tags": ["军事"]},
+    {"id": "r-junshi-zhanzheng", "category": "军事/战争幻想", "keywords": ["战争幻想", "异界战争", "战争领主", "战锤"], "tags": ["战争"]},
+    {"id": "r-junshi-kangzhan", "category": "军事/抗战烽火", "keywords": ["抗战", "抗日", "烽火", "游击队"], "tags": ["抗战"]},
+    {"id": "r-junshi-tezhong", "category": "军事/特种兵王", "keywords": ["特种兵", "兵王", "雇佣兵", "特种部队", "狙击手"], "tags": ["特种兵"]},
+    {"id": "r-junshi-lishi", "category": "军事/历史军事", "keywords": ["历史军事", "古代战争", "铁血", "将领"], "tags": ["历史", "军事"]},
+    {"id": "r-junshi-xiandai", "category": "军事/现代战争", "keywords": ["现代战争", "军演", "海战", "空战", "信息化战争"], "tags": ["军事"]},
+    {"id": "r-zhutian-wanjie", "category": "诸天无限/诸天万界", "keywords": ["诸天", "万界", "位面", "诸天万界", "世界穿梭"], "tags": ["诸天"]},
+    {"id": "r-zhutian-wuxian", "category": "诸天无限/无限流", "keywords": ["无限流", "主神", "轮回者", "恐怖片", "副本世界", "无限恐怖"], "tags": ["无限流"]},
+    {"id": "r-zhutian-ciyuan", "category": "诸天无限/次元穿梭", "keywords": ["次元穿梭", "二次元穿越", "动漫世界", "漫画世界"], "tags": ["次元穿梭"]},
+    {"id": "r-zhutian-weimian", "category": "诸天无限/位面系统", "keywords": ["位面系统", "位面交易", "万界系统", "穿梭系统"], "tags": ["系统", "位面"]},
+    {"id": "r-zhutian-zongman", "category": "诸天无限/综漫", "keywords": ["综漫", "动漫同人", "火影", "海贼王", "死神", "柯南"], "tags": ["综漫", "同人"]},
+    {"id": "r-zhutian-yingshi", "category": "诸天无限/影视世界", "keywords": ["影视世界", "影视综合", "电影世界", "电视剧世界"], "tags": ["影视"]},
+    {"id": "r-qing-riqing", "category": "轻小说/日轻", "keywords": ["日轻", "日本轻小说", "轻小说", "文库本"], "tags": ["日轻", "轻小说"]},
+    {"id": "r-qing-guoqing", "category": "轻小说/国轻", "keywords": ["国轻", "国产轻小说", "轻小说"], "tags": ["国轻", "轻小说"]},
+    {"id": "r-qing-erciyuan", "category": "轻小说/二次元", "keywords": ["二次元", "宅文", "萌系", "ACG"], "tags": ["二次元"]},
+    {"id": "r-qing-xiaoyuan", "category": "轻小说/校园日常", "keywords": ["校园日常", "日常", "社团", "学园", "青春日常"], "tags": ["校园"]},
+    {"id": "r-qing-yishijie", "category": "轻小说/异世界", "keywords": ["异世界", "转生", "转生异世界", "勇者", "魔王"], "tags": ["异世界"]},
+    {"id": "r-qing-lianai", "category": "轻小说/恋爱喜剧", "keywords": ["恋爱喜剧", "狗粮", "恋爱", "青梅竹马", "告白"], "tags": ["恋爱"]},
+    {"id": "r-qing-tongren", "category": "轻小说/同人创作", "keywords": ["同人创作", "同人小说", "同人", "二创"], "tags": ["同人"]},
+    {"id": "r-qing-bianshen", "category": "轻小说/变身", "keywords": ["变身", "性转", "变装"], "tags": ["变身"]},
+    {"id": "r-xianshi-shehui", "category": "现实/社会现实", "keywords": ["社会现实", "现实题材", "年代文", "家长里短"], "tags": ["现实"]},
+    {"id": "r-xianshi-shenghuo", "category": "现实/生活百态", "keywords": ["生活百态", "生活", "日常", "烟火气"], "tags": ["生活"]},
+    {"id": "r-xianshi-qingchun", "category": "现实/青春文学", "keywords": ["青春文学", "青春疼痛", "成长", "少年"], "tags": ["青春"]},
+    {"id": "r-xianshi-jishi", "category": "现实/纪实文学", "keywords": ["纪实文学", "纪实", "报告文学", "回忆录"], "tags": ["纪实"]},
+    {"id": "r-xianshi-zhichang", "category": "现实/职场励志", "keywords": ["职场励志", "励志", "职场", "创业史"], "tags": ["职场"]},
+    {"id": "r-xianshi-hunyin", "category": "现实/婚姻家庭", "keywords": ["婚姻家庭", "家庭", "婚姻", "婆媳", "育儿"], "tags": ["家庭"]},
+    {"id": "r-qita-mingzhu", "category": "其他/文学名著", "keywords": ["文学名著", "名著", "经典文学", "世界名著", "长篇小说"], "tags": ["名著"]},
+    {"id": "r-qita-sanwen", "category": "其他/散文随笔", "keywords": ["散文", "随笔", "杂文"], "tags": ["散文"]},
+    {"id": "r-qita-shige", "category": "其他/诗歌", "keywords": ["诗歌", "诗集", "诗词"], "tags": ["诗歌"]},
+    {"id": "r-qita-zhuanji", "category": "其他/传记", "keywords": ["传记", "自传", "人物志"], "tags": ["传记"]},
+    {"id": "r-qita-zhexue", "category": "其他/哲学宗教", "keywords": ["哲学", "宗教", "佛学", "心理学", "伦理学"], "tags": ["哲学"]},
+    {"id": "r-qita-kepu", "category": "其他/科普读物", "keywords": ["科普", "百科", "科学史"], "tags": ["科普"]},
+    {"id": "r-qita-ertong", "category": "其他/儿童文学", "keywords": ["儿童文学", "童话", "绘本", "少儿"], "tags": ["儿童文学"]},
+    {"id": "r-qita-gongju", "category": "其他/工具书", "keywords": ["工具书", "词典", "手册", "教材", "教程"], "tags": ["工具书"]}
+  ],
+  "status_keywords": {
+    "serializing": ["连载", "連載", "连载中", "連載中", "更新中", "未完結", "未完结", "未完本", "ongoing", "serializing", "in progress", "updating"],
+    "completed": ["完结", "完結", "已完结", "已完結", "全本", "完本", "已完本", "completed", "complete", "finished"]
+  }
+}
