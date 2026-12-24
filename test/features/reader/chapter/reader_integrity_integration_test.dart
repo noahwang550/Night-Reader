@@ -1,7 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
+import 'package:night_reader/core/content_quality/cross_source_verifier.dart';
+import 'package:night_reader/core/content_quality/duplicate_text_detector.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -21,6 +28,8 @@ class _Sites extends BookSourceService {
 
   final String currentContent;
   final String alternativeContent;
+  Completer<void>? searchGate;
+  int activeSearches = 0;
 
   @override
   Future<List<SearchBook>> searchBooks(
@@ -31,20 +40,54 @@ class _Sites extends BookSourceService {
     bool Function(int size)? shouldBreak,
     CancelToken? cancelToken,
   }) async {
-    if (source.bookSourceUrl == 'https://good.example') {
-      return [
-        SearchBook(
-          bookUrl: 'https://good.example/book/1',
-          name: '文豪1879：独行法兰西',
-          author: '青山',
-          origin: source.bookSourceUrl,
-          originName: source.bookSourceName,
-          type: 0,
-        ),
-      ];
+    activeSearches += 1;
+    try {
+      final gate = searchGate;
+      if (gate != null) {
+        await _waitForGate(gate, cancelToken);
+      }
+      if (source.bookSourceUrl == 'https://good.example') {
+        return [
+          SearchBook(
+            bookUrl: 'https://good.example/book/1',
+            name: '文豪1879：独行法兰西',
+            author: '青山',
+            origin: source.bookSourceUrl,
+            originName: source.bookSourceName,
+            type: 0,
+          ),
+        ];
+      }
+      return const [];
+    } finally {
+      activeSearches -= 1;
     }
-    return const [];
   }
+
+  Future<void> _waitForGate(
+    Completer<void> gate,
+    CancelToken? cancelToken,
+  ) async {
+    if (cancelToken == null) {
+      await gate.future;
+      return;
+    }
+    if (cancelToken.isCancelled) throw _cancelError(cancelToken);
+    final cancelled = Completer<void>();
+    unawaited(
+      cancelToken.whenCancel.then((_) {
+        if (!cancelled.isCompleted) cancelled.complete();
+      }),
+    );
+    await Future.any<void>([gate.future, cancelled.future]);
+    if (cancelToken.isCancelled) throw _cancelError(cancelToken);
+  }
+
+  DioException _cancelError(CancelToken token) => DioException(
+    requestOptions: RequestOptions(path: ''),
+    type: DioExceptionType.cancel,
+    error: token.cancelError,
+  );
 
   @override
   Future<Book> getBookInfo(
@@ -112,6 +155,35 @@ class _Sites extends BookSourceService {
   }
 }
 
+Book _testBook() => Book(
+  bookUrl: 'https://bad.example/book/1',
+  origin: 'https://bad.example',
+  originName: '舊書源',
+  name: '文豪1879：独行法兰西',
+  author: '青山',
+  intro: '1879年的巴黎，年輕作家在法蘭西文壇奮鬥，與雨果、左拉相遇。',
+  totalChapterNum: 10,
+);
+
+List<BookChapter> _testChapters(Book book) => [
+  for (var i = 0; i < 10; i++)
+    BookChapter(
+      url: 'https://bad.example/ch/$i',
+      title: '第${i + 1}章',
+      bookUrl: book.bookUrl,
+      index: i,
+    ),
+];
+
+Future<AppDatabase> _openTestDb() async {
+  final db = AppDatabase.forTesting(NativeDatabase.memory());
+  await db.bookSourceDao.upsertAll([
+    BookSource(bookSourceUrl: 'https://bad.example', bookSourceName: '舊書源'),
+    BookSource(bookSourceUrl: 'https://good.example', bookSourceName: '好書源'),
+  ]);
+  return db;
+}
+
 void main() {
   test('閱讀器載入高信心串書時自動換源，並把品質摘要帶給畫面', () async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -154,6 +226,20 @@ void main() {
         content: content,
         updatedAt: 1,
       );
+      await db.contentQualityDao.upsertQualityRecord(
+        ChapterQualityRecord(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          chapterIndex: index,
+          chapterUrl: chapter.url,
+          contentHash: sha256.convert(utf8.encode(content)).toString(),
+          kind: ContentQualityKind.clean,
+          confidence: ContentQualityConfidence.none,
+          simhash: computeSimhash(content),
+          detectedAt: 1,
+          updatedAt: 1,
+        ),
+      );
     }
     final repository = ReaderChapterRepository(
       book: book,
@@ -166,15 +252,35 @@ void main() {
         currentContent: wrongBookChapter,
         alternativeContent: goodChapterTwo,
       ),
+      localQualityBudget: const Duration(seconds: 1),
     );
     addTearDown(repository.dispose);
+    final updates = <ChapterQualityUpdate>[];
+    repository.qualityUpdates.addListener(() {
+      final update = repository.lastQualityUpdate;
+      if (update != null) updates.add(update);
+    });
 
+    // 正文先出來，不被跨書源網路驗證卡住；本機判定先帶出警示。
     final content = await repository.loadContent(5);
-    expect(content.plainText, isNot(contains('江未寒')));
-    expect(content.plainText, contains('左拉'));
+    expect(content.plainText, contains('江未寒'));
     expect(content.quality?.kind, ContentQualityKind.wrongBook);
-    expect(content.quality?.repaired, isTrue);
-    expect(content.quality?.displayedSourceName, '好書源');
+    expect(content.quality?.repaired, isFalse);
+    expect(content.quality?.isHighConfidence, isTrue);
+
+    await repository.waitForQualityChecks();
+    final repairedUpdate = updates.last;
+    expect(repairedUpdate.chapterIndex, 5);
+    expect(repairedUpdate.repaired, isTrue);
+    expect(repairedUpdate.summary.displayedSourceName, '好書源');
+
+    // 閱讀器收到自動修復通知後重載這一章：換成乾淨替代內容，位置由 runtime 保留。
+    final refreshed = await repository.reloadContent(5);
+    expect(refreshed.plainText, isNot(contains('江未寒')));
+    expect(refreshed.plainText, contains('左拉'));
+    expect(refreshed.quality?.kind, ContentQualityKind.wrongBook);
+    expect(refreshed.quality?.repaired, isTrue);
+    expect(refreshed.quality?.displayedSourceName, '好書源');
     expect(repository.qualityFor(5)?.displayedSourceName, '好書源');
 
     final stored = await contentDao.getContent(
@@ -200,5 +306,105 @@ void main() {
       chapterIndex: 5,
     );
     expect(snapshots, hasLength(1));
+  });
+
+  test('慢書源不阻塞開章，切換章節會取消背景跨書源查詢', () async {
+    final db = await _openTestDb();
+    addTearDown(db.close);
+    final book = _testBook();
+    final chapters = _testChapters(book);
+    final sites = _Sites(
+      currentContent: wrongBookChapter,
+      alternativeContent: goodChapterTwo,
+    );
+    final gate = Completer<void>();
+    sites.searchGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final repository = ReaderChapterRepository(
+      book: book,
+      initialChapters: chapters,
+      bookDao: BookDao(db),
+      chapterDao: ChapterDao(db),
+      sourceDao: db.bookSourceDao,
+      contentDao: ReaderChapterContentDao(db),
+      service: sites,
+      localQualityBudget: const Duration(seconds: 1),
+    );
+    addTearDown(repository.dispose);
+    final updates = <ChapterQualityUpdate>[];
+    repository.qualityUpdates.addListener(() {
+      final update = repository.lastQualityUpdate;
+      if (update != null) updates.add(update);
+    });
+
+    final content = await repository
+        .loadContent(5)
+        .timeout(const Duration(seconds: 2));
+    expect(content.plainText, contains('江未寒'));
+    expect(content.quality?.kind, ContentQualityKind.wrongBook);
+    expect(content.quality?.confidence, ContentQualityConfidence.medium);
+    expect(updates, isEmpty);
+
+    repository.setActiveChapter(6);
+    await repository.waitForQualityChecks().timeout(const Duration(seconds: 1));
+    for (var i = 0; i < 50 && sites.activeSearches > 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(updates.where((update) => update.repaired), isEmpty);
+    expect(sites.activeSearches, 0);
+  });
+
+  test('背景跨書源逾時仍保留本機的疑似串書提示', () async {
+    final db = await _openTestDb();
+    addTearDown(db.close);
+    final book = _testBook();
+    final chapters = _testChapters(book);
+    final contentDao = ReaderChapterContentDao(db);
+    final sites = _Sites(
+      currentContent: wrongBookChapter,
+      alternativeContent: goodChapterTwo,
+    );
+    final gate = Completer<void>();
+    sites.searchGate = gate;
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final integrity = ChapterIntegrityService(
+      dao: db.contentQualityDao,
+      contentDao: contentDao,
+      sourceDao: db.bookSourceDao,
+      service: sites,
+      verifier: CrossSourceVerifier(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+        qualityDao: db.contentQualityDao,
+        totalTimeout: const Duration(milliseconds: 150),
+        sourceTimeout: const Duration(milliseconds: 150),
+      ),
+    );
+    final repository = ReaderChapterRepository(
+      book: book,
+      initialChapters: chapters,
+      bookDao: BookDao(db),
+      chapterDao: ChapterDao(db),
+      sourceDao: db.bookSourceDao,
+      contentDao: contentDao,
+      service: sites,
+      integrityService: integrity,
+      localQualityBudget: const Duration(seconds: 1),
+    );
+    addTearDown(repository.dispose);
+
+    final content = await repository
+        .loadContent(5)
+        .timeout(const Duration(seconds: 2));
+    expect(content.quality?.kind, ContentQualityKind.wrongBook);
+    await repository.waitForQualityChecks().timeout(const Duration(seconds: 1));
+    final summary = repository.qualityFor(5);
+    expect(summary?.kind, ContentQualityKind.wrongBook);
+    expect(summary?.isAbnormal, isTrue);
+    expect(summary?.repaired, isFalse);
   });
 }

@@ -75,18 +75,39 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   }
 
   /// 一本書已存好的正文（跨書源指紋、附近章節字數與整本檢查用）。
+  ///
+  /// 指紋與附近字數只需要少量章節，[limit] 與章節範圍讓大型快取不必每次把
+  /// 整本書的正文都讀出來。
   Future<List<ReaderChapterContentEntry>> getReadyEntriesByBook({
     required String origin,
     required String bookUrl,
+    int? minChapterIndex,
+    int? maxChapterIndex,
+    int? limit,
+    bool newestFirst = false,
   }) async {
-    final rows =
-        await (select(readerChapterContents)..where(
-              (t) =>
-                  t.origin.equals(origin) &
-                  t.bookUrl.equals(bookUrl) &
-                  t.status.equals(ReaderChapterContentStatus.ready.code),
-            ))
-            .get();
+    final query = select(readerChapterContents)
+      ..where((t) {
+        var condition =
+            t.origin.equals(origin) &
+            t.bookUrl.equals(bookUrl) &
+            t.status.equals(ReaderChapterContentStatus.ready.code);
+        if (minChapterIndex != null) {
+          condition =
+              condition & t.chapterIndex.isBiggerOrEqualValue(minChapterIndex);
+        }
+        if (maxChapterIndex != null) {
+          condition =
+              condition & t.chapterIndex.isSmallerOrEqualValue(maxChapterIndex);
+        }
+        return condition;
+      })
+      ..orderBy([
+        if (newestFirst) (t) => OrderingTerm.desc(t.updatedAt),
+        (t) => OrderingTerm.asc(t.chapterIndex),
+      ]);
+    if (limit != null) query.limit(limit);
+    final rows = await query.get();
     return rows
         .map(
           (row) => ReaderChapterContentEntry(
@@ -102,6 +123,24 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
           ),
         )
         .toList(growable: false);
+  }
+
+  /// 這本書最近一次正文寫入時間；指紋快取據此判斷還能不能直接沿用。
+  Future<int> getLatestReadyUpdatedAt({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final rows = await customSelect(
+      'SELECT MAX(updatedAt) AS latest FROM reader_chapter_contents '
+      'WHERE origin = ? AND bookUrl = ? AND status = ?',
+      variables: [
+        Variable.withString(origin),
+        Variable.withString(bookUrl),
+        Variable.withInt(ReaderChapterContentStatus.ready.code),
+      ],
+      readsFrom: {readerChapterContents},
+    ).get();
+    return rows.first.read<int?>('latest') ?? 0;
   }
 
   Future<void> upsertEntry(ReaderChapterContentEntry entry) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/engine/web_book/content_fetch_snapshot.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
@@ -40,6 +42,19 @@ typedef ReaderTestContentLoader = Future<String?> Function(
   int chapterIndex,
   BookChapter chapter,
 );
+
+/// 背景正文品質檢查完成後推回閱讀器的結果。
+class ChapterQualityUpdate {
+  const ChapterQualityUpdate({
+    required this.chapterIndex,
+    required this.summary,
+    required this.repaired,
+  });
+
+  final int chapterIndex;
+  final ChapterQualitySummary summary;
+  final bool repaired;
+}
 
 /// 開書時目錄換過（本地 EPUB 重轉、TXT 重新分章），開書前拿到的位置（舊
 /// 目錄的座標）換成現在目錄的（[ReaderChapterRepository.takeLocationRefresh]）。
@@ -76,6 +91,7 @@ class ReaderChapterRepository {
     this.onReplaceRuleDisabled,
     this.contentLoader,
     ChapterIntegrityService? integrityService,
+    this.localQualityBudget = const Duration(milliseconds: 200),
   }) : _integrityOverride = integrityService,
        bookDao = bookDao ?? getIt<BookDao>(),
        chapterDao = chapterDao ?? getIt<ChapterDao>(),
@@ -133,6 +149,9 @@ class ReaderChapterRepository {
   /// unchanged. A supplied loader may hold a chapter future to reproduce a
   /// deterministic in-flight state without changing rendering behaviour.
   final ReaderTestContentLoader? contentLoader;
+
+  /// 本地正文品質檢查最多等多久；超過就先顯示正文，結果稍後推回。
+  final Duration localQualityBudget;
   final ChapterIntegrityService? _integrityOverride;
   ChapterIntegrityService? _integrity;
   final ReaderContentTransformer _contentTransformer =
@@ -155,6 +174,284 @@ class ReaderChapterRepository {
 
   ChapterQualitySummary? qualityFor(int chapterIndex) =>
       _contentCache[chapterIndex]?.quality;
+
+  /// 背景正文品質檢查的結果；閱讀器用它更新橫幅、必要時重讀本章。
+  ValueListenable<ChapterQualityUpdate?> get qualityUpdates => _qualityUpdates;
+  final ValueNotifier<ChapterQualityUpdate?> _qualityUpdates =
+      ValueNotifier<ChapterQualityUpdate?>(null);
+  ChapterQualityUpdate? get lastQualityUpdate => _qualityUpdates.value;
+  int get qualityRevision => _qualityRevision;
+  int _qualityRevision = 0;
+
+  final Map<int, CancelToken> _qualityTokens = <int, CancelToken>{};
+  final Map<int, Future<void>> _qualityTasks = <int, Future<void>>{};
+  final Map<int, String> _qualityCheckedHashes = <int, String>{};
+  final Map<int, ChapterQualitySummary> _pendingQuality =
+      <int, ChapterQualitySummary>{};
+  int? _activeChapterIndex;
+
+  /// 目前畫面上的章節。換章／離開閱讀器時取消其他章節的背景跨書源檢查。
+  void setActiveChapter(int? chapterIndex) {
+    if (_disposed) return;
+    final changed = _activeChapterIndex != chapterIndex;
+    _activeChapterIndex = chapterIndex;
+    if (changed) {
+      for (final index in _qualityTokens.keys.toList(growable: false)) {
+        if (index != chapterIndex) {
+          _cancelQualityTask(index, reason: 'chapter changed');
+        }
+      }
+    }
+    if (chapterIndex != null) {
+      _resumeBackgroundQualityForActive(chapterIndex);
+    }
+  }
+
+  /// 測試用：等目前所有背景品質檢查結束。
+  Future<void> waitForQualityChecks() async {
+    while (_qualityTasks.isNotEmpty) {
+      final tasks = _qualityTasks.values.toList(growable: false);
+      await Future.wait(
+        tasks.map(
+          (task) => task.then<void>(
+            (_) {},
+            onError: (Object error, StackTrace stackTrace) {},
+          ),
+        ),
+      );
+    }
+  }
+
+  void _publishQualityUpdate(ChapterQualityUpdate update) {
+    if (_disposed) return;
+    _qualityRevision += 1;
+    _qualityUpdates.value = update;
+  }
+
+  void _registerQualityToken(int chapterIndex, CancelToken token) {
+    final previous = _qualityTokens[chapterIndex];
+    if (previous != null && !previous.isCancelled) {
+      previous.cancel('replaced');
+    }
+    _qualityTokens[chapterIndex] = token;
+  }
+
+  void _releaseQualityToken(int chapterIndex, CancelToken token) {
+    if (identical(_qualityTokens[chapterIndex], token)) {
+      _qualityTokens.remove(chapterIndex);
+    }
+  }
+
+  void _cancelQualityTask(int chapterIndex, {required String reason}) {
+    _qualityTasks.remove(chapterIndex);
+    final token = _qualityTokens.remove(chapterIndex);
+    if (token != null && !token.isCancelled) token.cancel(reason);
+  }
+
+  void _trackQualityTask(
+    int chapterIndex,
+    CancelToken token,
+    Future<void> body,
+  ) {
+    _qualityTokens[chapterIndex] = token;
+    late final Future<void> tracked;
+    tracked = body
+        .then<void>(
+          (_) {},
+          onError: (Object error, StackTrace stackTrace) {
+            AppLog.w('背景正文品質檢查失敗：$error');
+          },
+        )
+        .whenComplete(() {
+          if (identical(_qualityTasks[chapterIndex], tracked)) {
+            _qualityTasks.remove(chapterIndex);
+            if (identical(_qualityTokens[chapterIndex], token)) {
+              _qualityTokens.remove(chapterIndex);
+            }
+          }
+        });
+    _qualityTasks[chapterIndex] = tracked;
+  }
+
+  bool _isActiveChapter(int chapterIndex) =>
+      _activeChapterIndex == null || _activeChapterIndex == chapterIndex;
+
+  void _startBackgroundVerification({
+    required int chapterIndex,
+    required BookChapter chapter,
+    required String content,
+    required ContentFetchSnapshot? rawSnapshot,
+    required ChapterQualitySummary localSummary,
+    CancelToken? token,
+  }) {
+    if (_disposed || _retired) return;
+    final integrity = integrityService;
+    if (integrity == null) return;
+    if (!_isActiveChapter(chapterIndex)) {
+      if (token != null) _releaseQualityToken(chapterIndex, token);
+      return;
+    }
+    _activeChapterIndex ??= chapterIndex;
+    if (_qualityCheckedHashes[chapterIndex] == localSummary.contentHash) {
+      if (token != null) _releaseQualityToken(chapterIndex, token);
+      return;
+    }
+    if (_qualityTasks.containsKey(chapterIndex)) {
+      if (token != null) {
+        _releaseQualityToken(chapterIndex, token);
+        final running = _qualityTokens[chapterIndex];
+        if (!identical(running, token) && !token.isCancelled) {
+          token.cancel('replaced');
+        }
+      }
+      return;
+    }
+    if (_qualityCheckedHashes[chapterIndex] == localSummary.contentHash) {
+      if (token != null) {
+        _releaseQualityToken(chapterIndex, token);
+        if (!token.isCancelled) token.cancel('already checked');
+      }
+      return;
+    }
+    final taskToken = token ?? CancelToken();
+    if (!identical(_qualityTokens[chapterIndex], taskToken)) {
+      _registerQualityToken(chapterIndex, taskToken);
+    }
+    final chapterCount = _chapters.length;
+    _trackQualityTask(
+      chapterIndex,
+      taskToken,
+      _verifyInBackground(
+        integrity: integrity,
+        chapterIndex: chapterIndex,
+        chapter: chapter,
+        content: content,
+        rawSnapshot: rawSnapshot,
+        chapterCount: chapterCount,
+        token: taskToken,
+      ),
+    );
+  }
+
+  Future<void> _verifyInBackground({
+    required ChapterIntegrityService integrity,
+    required int chapterIndex,
+    required BookChapter chapter,
+    required String content,
+    required ContentFetchSnapshot? rawSnapshot,
+    required int chapterCount,
+    required CancelToken token,
+  }) async {
+    final watch = Stopwatch()..start();
+    try {
+      if (_disposed || token.isCancelled) return;
+      final outcome = await integrity.inspectChapter(
+        book: book,
+        chapter: chapter,
+        chapterIndex: chapterIndex,
+        content: content,
+        rawSnapshot: rawSnapshot,
+        chapterCount: chapterCount,
+        enableCrossSource: true,
+        allowAutoRepair: true,
+        cancelToken: token,
+      );
+      if (_disposed || token.isCancelled) return;
+      watch.stop();
+      AppLog.d(
+        '背景品質檢查 ch=$chapterIndex ${watch.elapsedMilliseconds}ms '
+        'kind=${outcome.summary.kind.name} '
+        'confidence=${outcome.summary.confidence.name} '
+        'repaired=${outcome.repairedNow}',
+      );
+      _applyBackgroundOutcome(chapterIndex, outcome);
+    } catch (error) {
+      if (!token.isCancelled && !_disposed) {
+        AppLog.w('背景正文品質檢查失敗：$error');
+      }
+    }
+  }
+
+  void _applyLocalSummary(int chapterIndex, ChapterQualitySummary summary) {
+    if (_disposed) return;
+    final cached = _contentCache[chapterIndex];
+    if (cached == null) {
+      _pendingQuality[chapterIndex] = summary;
+    } else {
+      _contentCache[chapterIndex] = cached.withQuality(summary);
+    }
+    _publishQualityUpdate(
+      ChapterQualityUpdate(
+        chapterIndex: chapterIndex,
+        summary: summary,
+        repaired: false,
+      ),
+    );
+  }
+
+  void _applyBackgroundOutcome(
+    int chapterIndex,
+    ChapterInspectionOutcome outcome,
+  ) {
+    if (_disposed) return;
+    final summary = outcome.summary;
+    if (outcome.repairedNow) {
+      _pendingQuality.remove(chapterIndex);
+      _qualityCheckedHashes[chapterIndex] = summary.contentHash;
+      // 先保留舊正文與舊位置資訊給 [ReaderRuntime.reloadContentPreservingLocation]
+      // 對照，重讀後才會換成修復後的內容並把閱讀位置映回同一段文字。
+      final cached = _contentCache[chapterIndex];
+      if (cached != null) {
+        _contentCache[chapterIndex] = cached.withQuality(summary);
+      }
+      _publishQualityUpdate(
+        ChapterQualityUpdate(
+          chapterIndex: chapterIndex,
+          summary: summary,
+          repaired: true,
+        ),
+      );
+      return;
+    }
+    _qualityCheckedHashes[chapterIndex] = summary.contentHash;
+    final cached = _contentCache[chapterIndex];
+    if (cached == null) {
+      _pendingQuality[chapterIndex] = summary;
+    } else {
+      _contentCache[chapterIndex] = cached.withQuality(summary);
+    }
+    _publishQualityUpdate(
+      ChapterQualityUpdate(
+        chapterIndex: chapterIndex,
+        summary: summary,
+        repaired: false,
+      ),
+    );
+  }
+
+  void _resumeBackgroundQualityForActive(int chapterIndex) {
+    if (_disposed || _qualityTasks.containsKey(chapterIndex)) return;
+    final cached = _contentCache[chapterIndex];
+    final quality = cached?.quality;
+    final raw = _rawContents[chapterIndex];
+    final chapter = chapterAt(chapterIndex);
+    if (cached == null ||
+        quality == null ||
+        !quality.isWrongBookLike ||
+        quality.repaired ||
+        raw == null ||
+        chapter == null) {
+      return;
+    }
+    if (_qualityCheckedHashes[chapterIndex] == quality.contentHash) return;
+    _startBackgroundVerification(
+      chapterIndex: chapterIndex,
+      chapter: chapter,
+      content: raw.raw,
+      rawSnapshot: null,
+      localSummary: quality,
+    );
+  }
 
   List<BookChapter> _chapters;
 
@@ -539,6 +836,7 @@ class ReaderChapterRepository {
     _source = null;
     _contentCache.clear();
     _rawContents.clear();
+    _pendingQuality.clear();
     _contentInFlight.clear();
     _materializedContentIdentities.clear();
     _enabledRules = null;
@@ -645,6 +943,19 @@ class ReaderChapterRepository {
     }
     _contentCache[chapterIndex] = content;
     _rawContents[chapterIndex] = (contentHash: content.contentHash, raw: raw);
+    final pending = _pendingQuality.remove(chapterIndex);
+    if (pending != null && content.quality == null) {
+      _contentCache[chapterIndex] = content.withQuality(pending);
+      if (pending.isAbnormal && !_disposed) {
+        _publishQualityUpdate(
+          ChapterQualityUpdate(
+            chapterIndex: chapterIndex,
+            summary: pending,
+            repaired: false,
+          ),
+        );
+      }
+    }
   }
 
   Future<List<ReplaceRule>> _ensureEnabledReplaceRules() {
@@ -762,6 +1073,7 @@ class ReaderChapterRepository {
         '本地書格式不受支援，請使用 TXT 或 EPUB 檔案',
       );
     }
+    final totalWatch = Stopwatch()..start();
     final storage = _contentStorage(cacheGeneration);
     if (storage == null) return null;
     final prepared = await storage.read(
@@ -769,6 +1081,7 @@ class ReaderChapterRepository {
       chapter: chapter,
       saveChapterMetadata: !book.isLocal,
     );
+    final storageMs = totalWatch.elapsedMilliseconds;
     if (prepared.isFailed) {
       throw ReaderContentUnavailableException(
         (prepared.failureMessage ?? prepared.content).trim(),
@@ -776,26 +1089,87 @@ class ReaderChapterRepository {
     }
     var rawContent = prepared.content;
     ChapterQualitySummary? quality;
+    var localQualityMs = 0;
+    var localTimedOut = false;
     final integrity = integrityService;
     if (integrity != null) {
+      _activeChapterIndex ??= chapterIndex;
+      _cancelQualityTask(chapterIndex, reason: 'reload');
+      _pendingQuality.remove(chapterIndex);
+      final token = CancelToken();
+      _registerQualityToken(chapterIndex, token);
+      final localFuture = integrity.inspectChapter(
+        book: book,
+        chapter: chapter,
+        chapterIndex: chapterIndex,
+        chapterCount: chapterCount,
+        content: prepared.content,
+        rawSnapshot: prepared.rawSnapshot,
+        allowAutoRepair: false,
+        enableCrossSource: false,
+        cancelToken: token,
+      );
+      ChapterInspectionOutcome? localOutcome;
+      var localFailed = false;
+      final qualityWatch = Stopwatch()..start();
       try {
-        final outcome = await integrity.inspectChapter(
-          book: book,
-          chapter: chapter,
-          chapterIndex: chapterIndex,
-          chapterCount: chapterCount,
-          content: prepared.content,
-          rawSnapshot: prepared.rawSnapshot,
-          allowAutoRepair: true,
-          enableCrossSource: true,
-        );
-        rawContent = outcome.content;
-        quality = outcome.summary;
+        localOutcome = await localFuture.timeout(localQualityBudget);
+      } on TimeoutException {
+        localOutcome = null;
+        localTimedOut = true;
       } catch (error, stackTrace) {
+        localFailed = true;
         AppLog.e('正文品質檢查失敗', error: error, stackTrace: stackTrace);
+      }
+      localQualityMs = qualityWatch.elapsedMilliseconds;
+      if (localOutcome != null) {
+        rawContent = localOutcome.content;
+        quality = localOutcome.summary;
+        _releaseQualityToken(chapterIndex, token);
+        if (quality.isWrongBookLike && !quality.repaired) {
+          _startBackgroundVerification(
+            chapterIndex: chapterIndex,
+            chapter: chapter,
+            content: localOutcome.content,
+            rawSnapshot: prepared.rawSnapshot,
+            localSummary: quality,
+          );
+        }
+      } else if (localFailed || token.isCancelled || _disposed) {
+        _releaseQualityToken(chapterIndex, token);
+      } else {
+        // 本地檢查超過短預算：先讓正文顯示，完成後再補摘要與背景跨書源驗證。
+        unawaited(
+          localFuture.then(
+            (local) {
+              if (_disposed || token.isCancelled) {
+                _releaseQualityToken(chapterIndex, token);
+                return;
+              }
+              _releaseQualityToken(chapterIndex, token);
+              _applyLocalSummary(chapterIndex, local.summary);
+              if (local.summary.isWrongBookLike && !local.summary.repaired) {
+                _startBackgroundVerification(
+                  chapterIndex: chapterIndex,
+                  chapter: chapter,
+                  content: local.content,
+                  rawSnapshot: prepared.rawSnapshot,
+                  localSummary: local.summary,
+                );
+              }
+            },
+            onError: (Object error, StackTrace stackTrace) {
+              _releaseQualityToken(chapterIndex, token);
+              if (!token.isCancelled && !_disposed) {
+                AppLog.w('正文品質檢查失敗：$error');
+              }
+            },
+          ),
+        );
       }
     }
     final enabledRules = await _ensureEnabledReplaceRules();
+    final transformWatch = Stopwatch()..start();
     try {
       final content = await _contentTransformer.process(
         chapterIndex: chapterIndex,
@@ -809,6 +1183,16 @@ class ReaderChapterRepository {
             : null,
         onRuleTimedOut: disableTimedOutRule,
       );
+      transformWatch.stop();
+      totalWatch.stop();
+      if (totalWatch.elapsedMilliseconds >= 400) {
+        AppLog.d(
+          '開章耗時 ch=$chapterIndex 總=${totalWatch.elapsedMilliseconds}ms '
+          '取文=${storageMs}ms 本機品質=${localQualityMs}ms'
+          '${localTimedOut ? '（逾時改背景）' : ''} '
+          '轉換=${transformWatch.elapsedMilliseconds}ms',
+        );
+      }
       return (content: content.withQuality(quality), raw: rawContent);
     } on ReaderContentTransformException catch (error) {
       throw ReaderContentUnavailableException(error.message);
@@ -847,12 +1231,20 @@ class ReaderChapterRepository {
 
   /// 不再用了（閱讀器關掉）：停止跟著規則表的變動與書源搬家。
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _retired = true;
+    for (final token in _qualityTokens.values) {
+      if (!token.isCancelled) token.cancel('reader closed');
+    }
+    _qualityTokens.clear();
+    _qualityTasks.clear();
+    _pendingQuality.clear();
     unawaited(_ruleChanges?.cancel());
     _ruleChanges = null;
     unawaited(_moves?.cancel());
     _moves = null;
+    _qualityUpdates.dispose();
   }
 
   bool _disposed = false;

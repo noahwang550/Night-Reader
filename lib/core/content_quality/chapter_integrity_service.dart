@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
@@ -47,6 +48,12 @@ class BookQualityOverview {
 
 /// 章節內容完整性的核心服務：偵測、指紋、跨書源驗證、保留原文與自動修復。
 class ChapterIntegrityService {
+  /// 指紋取樣規則或快取格式改了就加版號，讓舊的受污染指紋自動重建。
+  static const String fingerprintSampleVersion = 'fp3';
+
+  /// 舊版指紋快取沒有版號，這裡統一看目前版本格式。
+  static bool isCurrentFingerprintSampleHash(String? sampleHash) =>
+      sampleHash != null && sampleHash.startsWith('$fingerprintSampleVersion|');
   ChapterIntegrityService({
     required this.dao,
     required this.contentDao,
@@ -112,6 +119,7 @@ class ChapterIntegrityService {
     bool allowAutoRepair = true,
     bool enableCrossSource = true,
     bool bypassVerificationCache = false,
+    CancelToken? cancelToken,
   }) async {
     await _maybePurge();
     final now = _now;
@@ -167,6 +175,8 @@ class ChapterIntegrityService {
 
     if (kind != ContentQualityKind.empty &&
         !kind.isPaywallOrLogin &&
+        // 極短章節沒有足夠內容可比對，避免把正常短章誤判成串書。
+        content.trim().runes.length >= 200 &&
         book.origin.isNotEmpty &&
         !book.isLocal) {
       fingerprint = await fingerprintFor(
@@ -270,6 +280,7 @@ class ChapterIntegrityService {
             reasons: reasons,
           ),
           bypassCache: bypassVerificationCache,
+          cancelToken: cancelToken,
         );
       } catch (error) {
         // 驗證服務暫時失敗不能讓閱讀器打不開正文。
@@ -292,11 +303,12 @@ class ChapterIntegrityService {
           if (best != null &&
               allowAutoRepair &&
               autoRepairHighConfidence &&
-              initialConfidence == ContentQualityConfidence.high) {
+              (initialConfidence == ContentQualityConfidence.high ||
+                  (fingerprint != null && !fingerprint.hasStrongSamples))) {
             originalHash ??= contentHash;
             originalSourceOrigin ??= book.origin;
             originalSourceName ??= sourceName;
-            await _ensureVersion(
+            await _ensureVersionIfAbsent(
               book: book,
               chapter: chapter,
               chapterIndex: chapterIndex,
@@ -385,7 +397,7 @@ class ChapterIntegrityService {
         originalHash ??= contentHash;
         originalSourceOrigin ??= book.origin;
         originalSourceName ??= sourceName;
-        await _ensureVersion(
+        await _ensureVersionIfAbsent(
           book: book,
           chapter: chapter,
           chapterIndex: chapterIndex,
@@ -487,6 +499,7 @@ class ChapterIntegrityService {
     required String currentContent,
     int? chapterCount,
     bool requireConfirmation = false,
+    CancelToken? cancelToken,
   }) async {
     final now = _now;
     final fingerprint = await fingerprintFor(
@@ -516,6 +529,7 @@ class ChapterIntegrityService {
         reasons: existing?.reasons ?? assessment.reasons,
       ),
       bypassCache: true,
+      cancelToken: cancelToken,
     );
     final best = verification.bestAlternative;
     if (best == null) {
@@ -1071,56 +1085,104 @@ class ChapterIntegrityService {
     Book book, {
     int? excludeChapterIndex,
   }) async {
-    final entries = await contentDao.getReadyEntriesByBook(
+    final cached = await dao.getBookFingerprint(
       origin: book.origin,
       bookUrl: book.bookUrl,
     );
+    if (cached != null &&
+        cached.fingerprintJson.isNotEmpty &&
+        isCurrentFingerprintSampleHash(cached.sampleHash)) {
+      try {
+        final saved = BookFingerprint.decode(cached.fingerprintJson);
+        final latest = await contentDao.getLatestReadyUpdatedAt(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+        );
+        final sameMetadata =
+            saved.name == book.name &&
+            saved.author == book.author &&
+            saved.intro == (book.intro ?? '');
+        // 弱指紋快取在有新的 clean 章節紀錄後要重算，避免永遠停在弱指紋。
+        final canUseCached =
+            saved.hasStrongSamples ||
+            !(await dao.hasFingerprintSampleRecord(
+              origin: book.origin,
+              bookUrl: book.bookUrl,
+            ));
+        if (sameMetadata && cached.updatedAt > latest && canUseCached) {
+          return saved;
+        }
+      } catch (_) {
+        // 壞掉就重建。
+      }
+    }
+
+    final anchor = excludeChapterIndex ?? 0;
+    var entries = await contentDao.getReadyEntriesByBook(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      minChapterIndex: anchor - 24,
+      maxChapterIndex: anchor + 24,
+      limit: 32,
+    );
+    if (entries.length < 2) {
+      final recent = await contentDao.getReadyEntriesByBook(
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        limit: 16,
+        newestFirst: true,
+      );
+      if (recent.length > entries.length) entries = recent;
+    }
     final records = await dao.getQualityRecordsByBook(
       origin: book.origin,
       bookUrl: book.bookUrl,
     );
     final byIndex = {for (final record in records) record.chapterIndex: record};
+    // 同一時間預載的多章，內容都先寫進 DB、品質紀錄還沒到齊；不能拿這些
+    // 還沒檢查過的章節互相當指紋樣本，否則同源的串書章節會互相「認證」成
+    // 正常，把真正的書本指紋污染成另一本小說的詞。
+    final weakReference = buildBookFingerprint(
+      name: book.name,
+      author: book.author,
+      intro: book.intro ?? '',
+      goodChapters: const [],
+    );
+    final metadataTerms = weakReference.metadataTerms;
 
     final candidates = entries.where((entry) {
       if (entry.chapterIndex == excludeChapterIndex) return false;
       final content = entry.content;
       if (content == null || content.trim().isEmpty) return false;
       final record = byIndex[entry.chapterIndex];
-      if (record != null &&
-          record.kind.isAbnormal &&
-          !record.repaired &&
-          record.contentHash == _sha256(content)) {
+      if (record == null) return false;
+      final contentHash = _sha256(content);
+      if (record.contentHash != contentHash) return false;
+      if (record.kind.isAbnormal && !record.repaired) return false;
+      if (record.repaired) return true;
+      // 舊版留下的 clean 紀錄可能來自被污染的指紋；只有真的對上書名／
+      // 作者／簡介詞的章節才能當樣本。
+      if (metadataTerms.isNotEmpty &&
+          weakReference.compare(content).metadataOverlap < 0.01) {
         return false;
       }
-      final assessment = _detector.detect(content);
-      return !assessment.isAbnormal;
+      return true;
     }).toList();
 
     // 靠近目前章節的好章節優先，最多 8 章。
-    final anchor =
+    final effectiveAnchor =
         excludeChapterIndex ??
         (entries.isEmpty ? 0 : entries.last.chapterIndex);
     candidates.sort((a, b) {
-      final da = (a.chapterIndex - anchor).abs();
-      final db = (b.chapterIndex - anchor).abs();
+      final da = (a.chapterIndex - effectiveAnchor).abs();
+      final db = (b.chapterIndex - effectiveAnchor).abs();
       final compare = da.compareTo(db);
       if (compare != 0) return compare;
       return b.chapterIndex.compareTo(a.chapterIndex);
     });
     final samples = candidates.take(8).toList(growable: false);
-    final sampleHash = hashContentQuick(
-      [
-        book.name,
-        book.author,
-        book.intro ?? '',
-        for (final sample in samples)
-          '${sample.chapterIndex}:${_sha256(sample.content ?? '')}',
-      ].join('|'),
-    );
-    final cached = await dao.getBookFingerprint(
-      origin: book.origin,
-      bookUrl: book.bookUrl,
-    );
+    final sampleHash =
+        '$fingerprintSampleVersion|${hashContentQuick([book.name, book.author, book.intro ?? '', for (final sample in samples) '${sample.chapterIndex}:${_sha256(sample.content ?? '')}'].join('|'))}';
     if (cached != null &&
         cached.sampleHash == sampleHash &&
         cached.fingerprintJson.isNotEmpty) {
@@ -1272,10 +1334,22 @@ class ChapterIntegrityService {
     required String bookUrl,
     required int chapterIndex,
   }) async {
-    final entries = await contentDao.getReadyEntriesByBook(
+    var entries = await contentDao.getReadyEntriesByBook(
       origin: origin,
       bookUrl: bookUrl,
+      minChapterIndex: chapterIndex - 8,
+      maxChapterIndex: chapterIndex + 8,
+      limit: 16,
     );
+    if (entries.length < 2) {
+      final recent = await contentDao.getReadyEntriesByBook(
+        origin: origin,
+        bookUrl: bookUrl,
+        limit: 12,
+        newestFirst: true,
+      );
+      if (recent.length > entries.length) entries = recent;
+    }
     final others =
         entries
             .where(
@@ -1336,7 +1410,8 @@ class ChapterIntegrityService {
         );
       }
     }
-    // 其他書。
+    // 其他書：短章節不做跨書近似重複掃描，省去每次開章都查一大圈品質紀錄。
+    if (contentLength < 200) return null;
     final candidates = await dao.getDuplicateCandidates(
       origin: origin,
       bookUrl: bookUrl,

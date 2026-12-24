@@ -81,7 +81,7 @@ class BookFingerprint {
   );
 
   FingerprintMatchSummary compare(String chapterText) {
-    final query = _QueryText.from(chapterText);
+    final query = _QueryText.from(stripContentNoise(chapterText));
     final bigramScore = _weightedCosine(bigrams, query.bigramCounts);
     final queryTerms = extractRankedTerms(
       chapterText,
@@ -103,7 +103,7 @@ class BookFingerprint {
     }
     final metadataOverlap = metadataTerms.isEmpty
         ? 0.0
-        : math.min(1.0, metadataHits / math.min(metadataTerms.length, 5));
+        : math.min(1.0, metadataHits / math.min(metadataTerms.length, 8));
 
     final knownTerms = <String>{
       ...terms.keys,
@@ -113,6 +113,7 @@ class BookFingerprint {
       if (author.trim().isNotEmpty) normalizeLiteraryText(author),
     };
     final candidateNew = <String>[];
+    var newCount = 0;
     for (final ranked in queryTerms) {
       final term = ranked.term;
       if (term.length < 2) continue;
@@ -121,12 +122,12 @@ class BookFingerprint {
       )) {
         continue;
       }
-      candidateNew.add(term);
-      if (candidateNew.length >= 12) break;
+      newCount += 1;
+      if (candidateNew.length < 12) candidateNew.add(term);
     }
     final newEntityRatio = queryTerms.isEmpty
         ? 0.0
-        : candidateNew.length / queryTerms.length;
+        : newCount / queryTerms.length;
 
     final strong = hasStrongSamples;
     final aligned = strong
@@ -134,14 +135,25 @@ class BookFingerprint {
               entityOverlap >= 0.12 ||
               metadataOverlap >= 0.34)
         : metadataOverlap >= 0.16;
+    // 流暢但東拼西湊的防盜章節：篇章裡混進大量不屬於這本書的新詞，
+    // 同時對本書取樣章節的詞彙與專名重疊都很低。
+    final mixedContamination =
+        strong &&
+        metadataOverlap < 0.16 &&
+        entityOverlap < 0.3 &&
+        bigramScore < 0.45 &&
+        newEntityRatio >= 0.72 &&
+        newCount >= 8;
     final diverged = strong
-        ? (bigramScore < 0.14 &&
-              entityOverlap < 0.08 &&
-              metadataOverlap < 0.16 &&
-              (newEntityRatio >= 0.55 || candidateNew.length >= 4))
+        ? (mixedContamination ||
+              (bigramScore < 0.14 &&
+                  entityOverlap < 0.08 &&
+                  metadataOverlap < 0.16 &&
+                  (newEntityRatio >= 0.55 || newCount >= 4)))
         : (metadataTerms.length >= 2 &&
               metadataOverlap < 0.01 &&
               queryTerms.length >= 3 &&
+              newCount >= 4 &&
               newEntityRatio >= 0.7);
 
     return FingerprintMatchSummary(
@@ -169,9 +181,17 @@ BookFingerprint buildBookFingerprint({
   int maxChapters = 8,
 }) {
   final samples = goodChapters.take(maxChapters).toList(growable: false);
+  final cleanedIntro = stripContentNoise(intro);
+  final cleanedSamples = [
+    for (final sample in samples)
+      (
+        contentHash: sample.contentHash,
+        content: stripContentNoise(sample.content),
+      ),
+  ];
   final docs = <String>[
-    if (samples.isEmpty) normalizeLiteraryText(intro),
-    for (final sample in samples) normalizeLiteraryText(sample.content),
+    if (cleanedSamples.isEmpty) normalizeLiteraryText(cleanedIntro),
+    for (final sample in cleanedSamples) normalizeLiteraryText(sample.content),
   ]..removeWhere((doc) => doc.isEmpty);
 
   final documentCount = math.max(1, docs.length);
@@ -197,10 +217,10 @@ BookFingerprint buildBookFingerprint({
   }
   final bigrams = _topNormalized(rawWeights, limit: 600);
 
-  final chapterText = samples.map((sample) => sample.content).join('\n');
+  final chapterText = cleanedSamples.map((sample) => sample.content).join('\n');
   final termCounts = <String, int>{};
   final chapterFrequency = <String, int>{};
-  for (final sample in samples) {
+  for (final sample in cleanedSamples) {
     final normalized = normalizeLiteraryText(sample.content);
     final seen = <String>{};
     for (final term in extractCandidateTerms(normalized)) {
@@ -211,7 +231,7 @@ BookFingerprint buildBookFingerprint({
     }
   }
   // 章節少時，同章內重複出現也算；多章時偏好跨章重複。
-  final recurringThreshold = samples.length >= 2 ? 2 : 3;
+  final recurringThreshold = cleanedSamples.length >= 2 ? 2 : 3;
   final rankedTerms = extractRankedTerms(
     chapterText,
     limit: 120,
@@ -227,9 +247,9 @@ BookFingerprint buildBookFingerprint({
     terms[term] = score;
     if (entities.length < 24 &&
         term.length >= 2 &&
-        term.length <= 3 &&
+        term.length <= 4 &&
         (freq >= recurringThreshold ||
-            (samples.length == 1 && ranked.count >= 3)) &&
+            (cleanedSamples.length == 1 && ranked.count >= 3)) &&
         !isStopTerm(term)) {
       entities.add(term);
     }
@@ -251,7 +271,7 @@ BookFingerprint buildBookFingerprint({
   final metadataTerms = extractMetadataTerms(
     name: name,
     author: author,
-    intro: intro,
+    intro: cleanedIntro,
   );
   final sampleHashes = [
     for (final sample in samples)
@@ -303,7 +323,10 @@ List<String> extractMetadataTerms({
 
   addFromText(name);
   addFromText(author);
-  final introHead = intro.length > 80 ? intro.substring(0, 80) : intro;
+  final cleanIntro = stripContentNoise(intro);
+  final introHead = cleanIntro.length > 80
+      ? cleanIntro.substring(0, 80)
+      : cleanIntro;
   addFromText(introHead);
   return result.take(28).toList(growable: false);
 }
@@ -458,6 +481,38 @@ bool _isRedundantSubstring(String candidate, List<String> picked) {
     }
   }
   return false;
+}
+
+final RegExp _noiseLinePattern = RegExp(
+  r'请记住本|請記住本|首发域名|首發域名|首发网址|首發網址|手机版阅读|手機版閱讀|'
+  r'最新章节|最新章節|无弹窗|無彈窗|阅读网址|閱讀網址|推荐地址|推薦地址|'
+  r'本章未完|请收藏|請收藏',
+);
+final RegExp _urlPattern = RegExp(
+  r'https?://\S+|www\.\S+|m\.[\w.-]+',
+  caseSensitive: false,
+);
+final RegExp _domainOnlyPattern = RegExp(
+  r'^[\s\W]*(?:[a-z0-9-]+\.)+[a-z]{2,}[\s\W]*$',
+  caseSensitive: false,
+);
+
+/// 去掉書源頁尾的網址與「請記住本書」等宣傳行，避免它們在指紋裡變成
+/// 每章都相同的「共同詞」，把不同書的正文誤認成同一本。
+String stripContentNoise(String input) {
+  if (input.isEmpty) return input;
+  final kept = <String>[];
+  for (final line in input.split('\n')) {
+    final text = line.trim();
+    if (text.isEmpty) continue;
+    final withoutUrls = text.replaceAll(_urlPattern, '').trim();
+    if (withoutUrls.isEmpty) continue;
+    if (_domainOnlyPattern.hasMatch(text)) continue;
+    final hasPromo = _noiseLinePattern.hasMatch(text);
+    if (hasPromo && text.length < 140) continue;
+    kept.add(text);
+  }
+  return kept.join('\n');
 }
 
 /// 去掉標點與空白，只留漢字、拉丁字母、數字（小寫）。

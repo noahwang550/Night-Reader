@@ -62,6 +62,24 @@ class ContentQualityDao extends DatabaseAccessor<AppDatabase>
     return rows.map(_mapQuality).toList(growable: false);
   }
 
+  /// 這本書是否有可當指紋樣本的 clean／已修復品質紀錄。
+  Future<bool> hasFingerprintSampleRecord({
+    required String origin,
+    required String bookUrl,
+  }) async {
+    final row = await customSelect(
+      'SELECT 1 AS found FROM chapter_quality_entries '
+      'WHERE origin = ? AND bookUrl = ? AND (kind = ? OR repaired = 1) LIMIT 1',
+      variables: [
+        Variable.withString(origin),
+        Variable.withString(bookUrl),
+        Variable.withString(ContentQualityKind.clean.name),
+      ],
+      readsFrom: {chapterQualityEntries},
+    ).getSingleOrNull();
+    return row != null;
+  }
+
   Future<List<ChapterQualityRecord>> getAbnormalQualityRecordsByBook({
     required String origin,
     required String bookUrl,
