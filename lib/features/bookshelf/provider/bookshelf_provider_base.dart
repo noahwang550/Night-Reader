@@ -220,9 +220,13 @@ class _ShelfCardBook extends ChangeNotifier implements ValueListenable<Book> {
     totalChapterNum: book.totalChapterNum,
     chapterIndex: book.chapterIndex,
     startedReading: book.hasStartedReading,
-    intro: book.getDisplayIntro() ?? '',
+    intro: book.getShownIntro(),
     wordCount: book.effectiveWordCount,
     shelfStatus: book.shelfStatusValue,
+    shelfStatusLocked: book.shelfStatusLocked,
+    kind: book.kind ?? '',
+    customTag: book.customTag ?? '',
+    latestChapterTitle: book.latestChapterTitle ?? '',
   );
 }
 
@@ -238,4 +242,8 @@ typedef _CardFace = ({
   String intro,
   int? wordCount,
   ShelfStatus shelfStatus,
+  bool shelfStatusLocked,
+  String kind,
+  String customTag,
+  String latestChapterTitle,
 });

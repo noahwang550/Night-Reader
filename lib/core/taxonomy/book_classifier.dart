@@ -255,7 +255,23 @@ ClassificationResult classifyBookByRules({
       if (sortA != sortB) return sortA.compareTo(sortB);
       return a.key.compareTo(b.key);
     });
-  final tags = orderedTags.take(8).map((e) => e.key).toList(growable: false);
+  final categoryNames = categoryId == null
+      ? const <String>{}
+      : {
+          for (final name in taxonomy.categoryPathNames(categoryId))
+            normalizeTaxonomyText(name),
+        };
+  final seenTagNames = <String>{};
+  final tags = <String>[];
+  for (final entry in orderedTags) {
+    final name = taxonomy.tagById(entry.key)?.name ?? entry.key;
+    final normalized = normalizeTaxonomyText(name);
+    if (categoryNames.contains(normalized) || !seenTagNames.add(normalized)) {
+      continue;
+    }
+    tags.add(entry.key);
+    if (tags.length >= 8) break;
+  }
   if (categoryId == null && tags.isNotEmpty) {
     confidence ??= orderedTags.first.value.score.clamp(0.3, 0.9);
     if (orderedTags.first.value.origin == 'kind' ||

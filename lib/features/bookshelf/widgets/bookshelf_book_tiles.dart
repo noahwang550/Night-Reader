@@ -7,6 +7,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
+import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/core/taxonomy/taxonomy_display.dart';
 import 'package:night_reader/core/utils/word_count.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
@@ -463,25 +464,27 @@ class BookshelfListCard extends StatelessWidget {
     final slot = selecting ? _checkSlot : 0.0;
     final name = bookshelfTitleText(context, book.name);
     final author = context.zh(book.author).trim();
-    final status = book.shelfStatusValue;
+    final resolvedTaxonomy = taxonomy ?? BookTaxonomy.empty();
+    final status = BookStatusInference.statusOf(
+      book,
+      tags: classification?.tags ?? const [],
+      taxonomy: resolvedTaxonomy,
+    );
     final wordCountText =
         WordCount.format(book.effectiveWordCount) ?? context.ui('字數未知');
-    final introRaw = _cleanIntro(book.getDisplayIntro());
+    final introRaw = _cleanIntro(book.getShownIntro());
     final introText = introRaw.isEmpty
         ? context.ui('簡介暫無')
         : context.zh(introRaw);
-    final categoryLabel = taxonomyCategoryLabel(
+    final labels = shelfClassificationLabels(
       context,
-      taxonomy ?? BookTaxonomy.empty(),
-      classification?.categoryId,
+      resolvedTaxonomy,
+      classification,
     );
-    final tagLabels = [
-      for (final tag in classification?.tags ?? const <String>[])
-        taxonomyTagLabel(context, taxonomy ?? BookTaxonomy.empty(), tag),
-    ];
+    final categoryLabel = labels.categoryLabel;
     final tagsText = [
       if (categoryLabel != null && categoryLabel.isNotEmpty) categoryLabel,
-      ...tagLabels.take(2),
+      ...labels.tags.take(2),
     ].join(' · ');
 
     // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）書卡的字和封面
@@ -979,7 +982,12 @@ class BookshelfGridTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
     final name = bookshelfTitleText(context, book.name);
-    final status = book.shelfStatusValue;
+    final resolvedTaxonomy = taxonomy ?? BookTaxonomy.empty();
+    final status = BookStatusInference.statusOf(
+      book,
+      tags: classification?.tags ?? const [],
+      taxonomy: resolvedTaxonomy,
+    );
     final wordCountText =
         WordCount.format(book.effectiveWordCount) ?? context.ui('字數未知');
 

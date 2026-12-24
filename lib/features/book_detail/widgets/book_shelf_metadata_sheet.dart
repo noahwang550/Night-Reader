@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
-import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 import 'package:night_reader/core/taxonomy/taxonomy_display.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
@@ -59,10 +59,28 @@ class _BookShelfMetadataSheetState extends State<_BookShelfMetadataSheet> {
   @override
   void initState() {
     super.initState();
-    _status = widget.provider.book.shelfStatusValue;
     final classification = widget.provider.classification;
+    _status = BookStatusInference.statusOf(
+      widget.provider.book,
+      tags: classification?.tags ?? const [],
+      taxonomy: widget.provider.taxonomy,
+    );
     _categoryId = classification?.categoryId;
-    _tags = {...?classification?.tags};
+    final categoryNames = {
+      for (final name in widget.provider.taxonomy.categoryPathNames(
+        _categoryId,
+      ))
+        normalizeTaxonomyText(name),
+    };
+    _tags = {
+      for (final tag in classification?.tags ?? const <String>[])
+        if (!categoryNames.contains(
+          normalizeTaxonomyText(
+            widget.provider.taxonomy.tagById(tag)?.name ?? tag,
+          ),
+        ))
+          tag,
+    };
   }
 
   Future<void> _pickCategory() async {
@@ -102,10 +120,11 @@ class _BookShelfMetadataSheetState extends State<_BookShelfMetadataSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final categoryPath = _taxonomy
-        .categoryPathNames(_categoryId)
-        .map((name) => taxonomyText(context, name))
-        .join(' / ');
+    final categoryPath = taxonomyCategoryPathLabel(
+      context,
+      _taxonomy,
+      _categoryId,
+    );
     return PopScope(
       canPop: !_saving,
       child: IgnorePointer(

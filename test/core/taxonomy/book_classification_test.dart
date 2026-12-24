@@ -94,7 +94,8 @@ void main() {
       );
       expect(result.categoryId, '玄幻/东方玄幻');
       expect(result.source, ClassificationSource.metadata);
-      expect(result.tags, containsAll(['系统', '玄幻']));
+      expect(result.tags, contains('系统'));
+      expect(result.tags, isNot(contains('玄幻')));
       expect(result.confidence, greaterThan(0.9));
     });
 
@@ -106,7 +107,8 @@ void main() {
       );
       expect(result.categoryId, startsWith('仙侠/'));
       expect(result.source, ClassificationSource.metadata);
-      expect(result.tags, containsAll(['修仙', '仙侠']));
+      expect(result.tags, contains('修仙'));
+      expect(result.tags, isNot(contains('仙侠')));
     });
 
     test('title, intro and filename keywords classify as rule source', () {
@@ -153,7 +155,8 @@ void main() {
       final result = classifyBookByRules(book: book, taxonomy: taxonomy);
       expect(result.categoryId, '悬疑/悬疑推理');
       expect(result.source, ClassificationSource.metadata);
-      expect(result.tags, containsAll(['悬疑', '推理']));
+      expect(result.tags, contains('推理'));
+      expect(result.tags, isNot(contains('悬疑')));
     });
   });
 

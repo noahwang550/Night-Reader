@@ -12,8 +12,22 @@ import 'book_base.dart';
 import 'book_classification.dart';
 import '../../utils/string_utils.dart';
 
-/// 網站原文裡寫成字面的換行（反斜線加 n，或 \r\n）。
-final RegExp _literalLineBreak = RegExp(r'\\r\\n|\\n');
+/// 網站原文裡寫成字面的換行（反斜線加 n／r／t，或實際 CRLF）。
+final RegExp _literalLineBreak = RegExp(r'\\r\\n|\\r|\\n');
+final RegExp _literalTab = RegExp(r'\\t');
+final RegExp _introInlineSpace = RegExp(r'[ \t\u3000]+');
+
+String _normalizeIntroLineBreaks(String raw) => raw
+    .replaceAll(_literalLineBreak, '\n')
+    .replaceAll(_literalTab, ' ')
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n');
+
+String _tidyIntroLines(String raw) => raw
+    .split('\n')
+    .map((line) => line.replaceAll(_introInlineSpace, ' ').trim())
+    .where((line) => line.isNotEmpty)
+    .join('\n');
 
 /// Book 擴展 - 類型感知與業務屬性
 /// (原 Android BookExtensions.kt)
@@ -97,8 +111,8 @@ extension BookExtensions on BookBase {
   String? getDisplayIntro() =>
       (customIntro == null || customIntro!.isEmpty) ? intro : customIntro;
 
-  /// 書籍詳情顯示的簡介：讀者自己寫的（[customIntro]）照原樣，沒有就是
-  /// [getShownSourceIntro]。
+  /// 書籍詳情／書架卡片顯示的簡介：讀者自己寫的（[customIntro]）照原樣
+  /// （只去頭尾空白），沒有就是 [getShownSourceIntro]。
   String getShownIntro() {
     final custom = customIntro?.trim() ?? '';
     return custom.isNotEmpty ? custom : getShownSourceIntro();
@@ -111,11 +125,9 @@ extension BookExtensions on BookBase {
   String getShownSourceIntro() {
     final raw = intro;
     if (raw == null) return '';
-    return HtmlFormatter.format(raw.replaceAll(_literalLineBreak, '\n'))
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .join('\n');
+    return _tidyIntroLines(
+      HtmlFormatter.format(_normalizeIntroLineBreaks(raw)),
+    );
   }
 
   /// 轉換為 SearchBook (對標 Android Book.toSearchBook)

@@ -28,6 +28,15 @@ void main() {
     expect(book.getShownIntro(), '【咒术回战+死灭回游】\n如果让你在与白月光修成正果，你会选哪一个？\n芥剑也没想到…');
   });
 
+  test(
+    'literal backslash r/n/t and repeated spaces in a source intro normalize',
+    () {
+      final book = _book(intro: r'第一段　  多空白\r\n 第二段\t尾');
+
+      expect(book.getShownIntro(), '第一段 多空白\n第二段 尾');
+    },
+  );
+
   test('an intro formatted on fetch shows without the indents', () {
     final book = _book(intro: '　　第一段\n　　第二段');
 

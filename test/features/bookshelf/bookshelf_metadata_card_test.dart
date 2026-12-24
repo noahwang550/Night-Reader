@@ -62,14 +62,22 @@ void main() {
     String? status,
     String? fingerprint,
     bool local = false,
+    String? kind,
+    String? customTag,
+    String? latestChapterTitle,
+    bool statusLocked = false,
   }) => Book(
     bookUrl: local ? 'local:///books/a.epub' : 'https://a.example/1',
     origin: local ? 'loc_book' : 'https://a.example',
     name: name,
     author: '作者',
     intro: intro,
+    kind: kind,
+    customTag: customTag,
+    latestChapterTitle: latestChapterTitle,
     wordCountInt: wordCountInt,
     shelfStatus: status,
+    shelfStatusLocked: statusLocked,
     fileFingerprint: fingerprint,
     isInBookshelf: true,
   );
@@ -150,6 +158,92 @@ void main() {
     expect(find.text('字數未知'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'list card infers status from source data and keeps manual lock',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          BookshelfListCard(
+            book: book(latestChapterTitle: '第101章 大结局'),
+            taxonomy: taxonomy,
+          ),
+        ),
+      );
+      expect(find.text('已完結'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _host(
+          BookshelfListCard(
+            book: book(kind: '玄幻,连载中'),
+            taxonomy: taxonomy,
+          ),
+        ),
+      );
+      expect(find.text('連載中'), findsOneWidget);
+
+      await tester.pumpWidget(
+        _host(
+          BookshelfListCard(
+            book: book(
+              latestChapterTitle: '第101章 大结局',
+              status: 'ongoing',
+              statusLocked: true,
+            ),
+            taxonomy: taxonomy,
+          ),
+        ),
+      );
+      expect(find.text('連載中'), findsOneWidget);
+      expect(find.text('已完結'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'list card dedupes category/tag and normalizes literal intro breaks',
+    (tester) async {
+      final xianxia = BookTaxonomy.fromJson({
+        'version': 1,
+        'categories': [
+          {
+            'id': 'xianxia',
+            'parentId': null,
+            'name': '仙侠',
+            'mediaType': 'novel',
+            'sort': 10,
+          },
+          {
+            'id': 'xianxia.gudian',
+            'parentId': 'xianxia',
+            'name': '古典仙侠',
+            'mediaType': 'novel',
+            'sort': 10,
+          },
+        ],
+        'tags': ['古典仙侠', '修真'],
+      });
+      const classification = BookClassification(
+        bookKey: 'https://a.example/1',
+        categoryId: '仙侠/古典仙侠',
+        tags: ['古典仙侠', '修真', '修真'],
+        source: ClassificationSource.metadata,
+      );
+      await tester.pumpWidget(
+        _host(
+          BookshelfListCard(
+            book: book(intro: r'为工。\n气运   很好', latestChapterTitle: '第50章 完结'),
+            classification: classification,
+            taxonomy: xianxia,
+          ),
+        ),
+      );
+      expect(find.text('已完結'), findsOneWidget);
+      expect(find.textContaining('古典仙侠 · 古典仙侠'), findsNothing);
+      expect(find.textContaining('古典仙侠 · 修真'), findsOneWidget);
+      expect(find.textContaining(r'\n'), findsNothing);
+      expect(find.textContaining('为工。 气运 很好'), findsOneWidget);
+    },
+  );
 
   testWidgets('list skeleton height follows card height at 1.4x text scale', (
     tester,
