@@ -49,6 +49,8 @@ const _reviewed = {
   'lib/core/engine/js/ttf/ttf_tables.dart': 'TTF 字型檔裡的各張表',
   'lib/core/engine/parsers/css/analyze_by_css_support.dart': 'CSS 解析共用的小型別',
   'lib/core/local_book/local_book_fingerprint.dart': '主角是算原檔指紋的函式',
+  'lib/core/taxonomy/book_classifier.dart':
+      '主角是 classifyBookByRules 規則分類函式（ClassificationResult 是它的結果）',
   'lib/core/local_book/local_book_formats.dart': '主角是認本地書格式的函式',
   'lib/core/models/recommendation/reading_status.dart': '閱讀狀態與推薦回饋、推薦來源的一組小型別',
   'lib/core/models/recommendation/recommendation_models.dart':

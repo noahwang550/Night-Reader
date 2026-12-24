@@ -17,7 +17,7 @@ import '../models/book/book_classification.dart';
 import '../source/book_source_service.dart';
 import '../utils/string_utils.dart';
 import '../utils/word_count.dart';
-import 'ai_book_classifier.dart';
+import 'ai_book_classification.dart';
 import 'book_classification_settings.dart';
 import 'book_classifier.dart';
 import 'book_taxonomy.dart';

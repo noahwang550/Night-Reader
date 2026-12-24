@@ -11,7 +11,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/taxonomy/ai_book_classifier.dart';
+import 'package:night_reader/core/taxonomy/ai_book_classification.dart';
 import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 

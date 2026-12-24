@@ -6,7 +6,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
-import 'package:night_reader/core/taxonomy/ai_book_classifier.dart';
+import 'package:night_reader/core/taxonomy/ai_book_classification.dart';
 import 'package:night_reader/core/taxonomy/book_classifier.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 
