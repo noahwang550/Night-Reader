@@ -1231,6 +1231,7 @@ class ReaderChapterRepository {
 
   /// 不再用了（閱讀器關掉）：停止跟著規則表的變動與書源搬家。
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _retired = true;
     for (final token in _qualityTokens.values) {
