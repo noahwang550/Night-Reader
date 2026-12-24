@@ -13,12 +13,14 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
@@ -60,6 +62,7 @@ void main() {
       ..registerSingleton<BookSourceDao>(BookSourceDao(db))
       ..registerSingleton<ReplaceRuleDao>(ReplaceRuleDao(db))
       ..registerSingleton<BookGroupDao>(BookGroupDao(db))
+      ..registerSingleton<BookClassificationDao>(BookClassificationDao(db))
       ..registerSingleton<DownloadDao>(DownloadDao(db))
       ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
@@ -776,6 +779,51 @@ void main() {
       'theirs',
     ]);
   });
+
+  test(
+    'restores shelf metadata and classification records from backup',
+    () async {
+      const url = 'https://meta-restore.example/1';
+      final zip = await writeZip('shelf_metadata_backup.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': 26}),
+        'bookshelf.json': jsonEncode([
+          {
+            'bookUrl': url,
+            'origin': 'https://meta-restore.example',
+            'name': '還原書',
+            'isInBookshelf': 1,
+            'wordCountInt': 9999,
+            'shelfStatus': 'completed',
+            'shelfStatusLocked': 1,
+          },
+        ]),
+        'bookClassification.json': jsonEncode([
+          {
+            'bookKey': url,
+            'categoryId': 'xianxia',
+            'tags': ['tag.xiuxian'],
+            'source': 'user',
+            'confidence': null,
+            'locked': true,
+            'taxonomyVersion': 1,
+            'updatedAt': 12,
+          },
+        ]),
+      });
+      final result = await RestoreService().restoreFromZip(zip);
+      expect(result.failedFiles, isEmpty);
+      final book = await BookDao(db).getByUrl(url);
+      expect(book!.wordCountInt, 9999);
+      expect(book.shelfStatus, 'completed');
+      expect(book.shelfStatusLocked, isTrue);
+      final classification = await BookClassificationDao(db).getByKey(url);
+      expect(classification!.categoryId, 'xianxia');
+      expect(classification.tags, ['tag.xiuxian']);
+      expect(classification.source, ClassificationSource.user);
+      expect(classification.locked, isTrue);
+      expect(classification.taxonomyVersion, 1);
+    },
+  );
 
   test('restores chapter quality records from backup', () async {
     final zip = await writeZip('quality_backup.zip', {

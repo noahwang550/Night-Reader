@@ -8,6 +8,8 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/backup/bookshelf_exchange_service.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
@@ -620,6 +622,87 @@ void main() {
       expect(webRow['coverUrl'], 'https://img.example/c.jpg');
       expect(webRow['bookUrl'], url);
       expect((webRow['chapters'] as List).single['title'], '序');
+    });
+
+    test('書架檔匯出分類與連載狀態，匯入時還原', () async {
+      GetIt.instance.registerSingleton<BookClassificationDao>(
+        BookClassificationDao(db),
+      );
+      await BookSourceDao(db).upsert(source(origin));
+      await BookDao(db).upsert(
+        Book(
+          bookUrl: url,
+          origin: origin,
+          name: '分類書',
+          author: '某人',
+          isInBookshelf: true,
+          wordCountInt: 42000,
+          shelfStatus: 'completed',
+          shelfStatusLocked: true,
+        ),
+      );
+      await BookClassificationDao(db).upsert(
+        BookClassification(
+          bookKey: url,
+          categoryId: '玄幻/东方玄幻',
+          tags: const ['系统'],
+          source: ClassificationSource.user,
+          locked: true,
+          taxonomyVersion: 1,
+          updatedAt: 5,
+        ),
+      );
+      final root = await Directory.systemTemp.createTemp('shelf_export_meta');
+      addTearDown(() => root.delete(recursive: true));
+      AppStoragePaths.useRoots((
+        documents: root.path,
+        support: root.path,
+        temporary: root.path,
+      ));
+      final file = await BookshelfExchangeService().exportBookshelf();
+      final rows = (jsonDecode(await file.readAsString()) as List)
+          .cast<Map<String, dynamic>>();
+      final row = rows.singleWhere((r) => r['bookUrl'] == url);
+      expect(row['wordCountInt'], 42000);
+      expect(row['shelfStatus'], 'completed');
+      expect(row['shelfStatusLocked'], 1);
+      final classification = row['classification'] as Map<String, dynamic>;
+      expect(classification['categoryId'], '玄幻/东方玄幻');
+      expect(classification['tags'], ['系统']);
+      expect(classification['source'], 'user');
+      expect(classification['locked'], isTrue);
+
+      final importedUrl = '$origin/imported/1';
+      final imported = jsonEncode([
+        {
+          'bookUrl': importedUrl,
+          'origin': origin,
+          'name': '匯入分類書',
+          'author': '某人',
+          'wordCountInt': 1234,
+          'shelfStatus': 'ongoing',
+          'classification': {
+            'bookKey': importedUrl,
+            'categoryId': '都市',
+            'tags': ['神医'],
+            'source': 'pc',
+            'confidence': 0.9,
+            'locked': false,
+            'taxonomyVersion': 1,
+            'updatedAt': 7,
+          },
+        },
+      ]);
+      await BookshelfExchangeService().importFromText(imported);
+      final savedBook = await BookDao(db).getByUrl(importedUrl);
+      expect(savedBook!.wordCountInt, 1234);
+      expect(savedBook.shelfStatus, 'ongoing');
+      final savedClassification = await BookClassificationDao(db)
+          .getByKey(importedUrl);
+      expect(savedClassification!.categoryId, '都市');
+      expect(savedClassification.tags, ['神医']);
+      expect(savedClassification.source, ClassificationSource.pc);
+      expect(savedClassification.confidence, 0.9);
     });
 
     test('同一個書源只匯出一份，匯入時算不重複的書源', () async {

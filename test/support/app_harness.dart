@@ -9,6 +9,7 @@ import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart' show Scrollable;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
@@ -551,7 +552,23 @@ Future<void> waitForDownloads(WidgetTester tester) async {
 
 /// 點書架上的書開閱讀器，等正文排好、載入的紙掀開。
 Future<void> openReader(WidgetTester tester, [String name = '夜雨聽書']) async {
-  await tester.tap(find.text(name).first);
+  final target = find.text(name);
+  if (target.evaluate().isEmpty) {
+    // 書架卡片加了狀態/字數/簡介後變高，後面的書可能還沒建出來；先捲到它。
+    final scrollable = find.descendant(
+      of: find.byType(BookshelfPage),
+      matching: find.byType(Scrollable),
+    );
+    if (scrollable.evaluate().isNotEmpty) {
+      await tester.scrollUntilVisible(
+        target,
+        200,
+        scrollable: scrollable.first,
+      );
+      await tester.pump();
+    }
+  }
+  await tester.tap(target.first);
   await settle(tester, const Duration(milliseconds: 600));
   await waitForText(tester);
 }

@@ -41,7 +41,19 @@ class BookBase {
   /// 閱讀位置最後一次真的移動的時間；多台手機同步比新舊用（ADR 0039）。
   /// 0 是還沒讀過。
   int progressTime;
-  String? wordCount; // 字數
+  String? wordCount; // 字數（書源原文，保留相容）
+
+  /// 結構化字數：本地書依 CJK 計數規則算出，書源書從 intro/kind 或 detail 解析。
+  int? wordCountInt;
+
+  /// 連載狀態（ongoing/completed/hiatus/unknown），存字串以相容備份/同步。
+  String? shelfStatus;
+
+  /// 使用者手動設定狀態後鎖定，自動補全不覆蓋。
+  bool shelfStatusLocked;
+
+  /// 背景補全最後一次嘗試的時間；用來避免反覆打書源。
+  int? metadataEnrichedAt;
   bool canUpdate; // 是否自動更新
   int order; // 手動排序
   int originOrder; // 書源排序
@@ -90,6 +102,10 @@ class BookBase {
     this.durChapterTime = 0,
     this.progressTime = 0,
     this.wordCount,
+    this.wordCountInt,
+    this.shelfStatus,
+    this.shelfStatusLocked = false,
+    this.metadataEnrichedAt,
     this.canUpdate = true,
     this.order = 0,
     this.originOrder = 0,

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -24,6 +26,7 @@ class BookshelfProvider extends BookshelfProviderBase
     BookStorageService? bookStorageService,
     super.keepBookDownloaded,
     super.startTimer,
+    super.metadataService,
   }) : _bookStorageService = bookStorageService ?? BookStorageService() {
     loadUiPreferences();
     firstLoad = loadBooks();
@@ -144,6 +147,45 @@ class BookshelfProvider extends BookshelfProviderBase
       isLoading = false;
       publishBooks();
       if (notify && listChanged) notifyListeners();
+      _metadataTask = _afterShelfLoad(notify: notify);
+    }
+  }
+
+  Future<void>? _metadataTask;
+  bool _enriching = false;
+
+  /// 分類表/分類讀取不阻塞首屏；讀完有變再通知畫面，然後才啟動背景補全。
+  Future<void> _afterShelfLoad({required bool notify}) async {
+    try {
+      final changed = await reloadClassificationMetadata();
+      if (changed && notify && !isDisposed) notifyListeners();
+    } catch (error) {
+      AppLog.w('載入書架分類失敗：$error');
+    }
+    if (!isDisposed && getIt.isRegistered<BookClassificationDao>()) {
+      _scheduleBackgroundEnrichment();
+    }
+  }
+
+  /// 等這次書架載入後的分類表/分類讀完（測試與需要分類結果的呼叫端用）。
+  Future<void> get metadataReady => _metadataTask ?? Future<void>.value();
+
+  void _scheduleBackgroundEnrichment() {
+    if (_enriching || isDisposed || books.isEmpty) return;
+    _enriching = true;
+    final snapshot = List<Book>.of(books);
+    unawaited(_runBackgroundEnrichment(snapshot));
+  }
+
+  Future<void> _runBackgroundEnrichment(List<Book> snapshot) async {
+    try {
+      final result = await metadataService.enrichShelfBooks(snapshot);
+      if (!result.changed || isDisposed) return;
+      await loadBooks();
+    } catch (error) {
+      AppLog.w('背景補全書架元資料失敗：$error');
+    } finally {
+      _enriching = false;
     }
   }
 

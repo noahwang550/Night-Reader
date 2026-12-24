@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -32,6 +33,9 @@ import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
+import 'package:night_reader/core/utils/word_count.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
 
 /// 本地書籍匯入結果
 class LocalBookImportResult {
@@ -42,11 +46,15 @@ class LocalBookImportResult {
   final Uint8List? cover;
   final String? coverExtension;
 
+  /// EPUB 的 OPF subject；給規則分類當 metadata 來源。
+  final List<String> subjects;
+
   const LocalBookImportResult({
     required this.book,
     required this.chapters,
     this.cover,
     this.coverExtension,
+    this.subjects = const [],
   });
 }
 
@@ -202,6 +210,16 @@ class LocalBookService {
         await bookDao.upsert(book);
         await chapterDao.insertChapters(result.chapters);
       });
+      if (getIt.isRegistered<BookClassificationDao>()) {
+        try {
+          await BookMetadataService().classifyLocalBook(
+            book,
+            subjects: result.subjects,
+          );
+        } catch (error) {
+          AppLog.w('本地書自動分類失敗：$error');
+        }
+      }
       return book;
     } catch (e) {
       AppLog.e('匯入本地書籍失敗: $e', error: e);
@@ -273,7 +291,13 @@ class LocalBookService {
     var committed = false;
     // 換好的 TXT 目錄：資料庫寫好、舊檔收掉之後才記下分章版本。
     List<BookChapter>? txtChapters;
-    final ({List<BookChapter> chapters, String charset}) parsed;
+    late final ({
+      List<BookChapter> chapters,
+      String charset,
+      int wordCount,
+      List<String> subjects,
+    })
+    parsed;
     ({Uint8List bytes, String extension})? cover;
     try {
       await _removeQuietly('$target.new');
@@ -287,6 +311,8 @@ class LocalBookService {
         parsed = (
           chapters: _chapters(existing, info.chapters),
           charset: 'utf-8',
+          wordCount: info.wordCount,
+          subjects: info.subjects,
         );
         if (info.cover case final bytes?) {
           cover = (bytes: bytes, extension: info.coverExtension ?? '');
@@ -299,6 +325,8 @@ class LocalBookService {
         parsed = (
           chapters: _chapters(existing, _txtRanges(split.chapters)),
           charset: split.charset,
+          wordCount: split.wordCount,
+          subjects: const <String>[],
         );
         for (final (i, chapter) in split.chapters.indexed) {
           parsed.chapters[i].isVolume = chapter['isVolume'] == true;
@@ -350,6 +378,10 @@ class LocalBookService {
             // 錨點綁的是舊檔的正文與章節序號，換了檔不再適用。
             readerAnchorJson: const Value(null),
             totalChapterNum: Value(chapters.length),
+            wordCountInt: Value(parsed.wordCount > 0 ? parsed.wordCount : null),
+            wordCount: Value(
+              parsed.wordCount > 0 ? WordCount.format(parsed.wordCount) : null,
+            ),
           ),
         );
         await chapterDao.replaceByBook(existing.bookUrl, chapters);
@@ -377,6 +409,19 @@ class LocalBookService {
         cover.bytes,
         extension: cover.extension,
       );
+    }
+    if (getIt.isRegistered<BookClassificationDao>()) {
+      try {
+        final updated = await bookDao.getByUrl(existing.bookUrl);
+        if (updated != null) {
+          await BookMetadataService().classifyLocalBook(
+            updated,
+            subjects: parsed.subjects,
+          );
+        }
+      } catch (error) {
+        AppLog.w('本地書更新後自動分類失敗：$error');
+      }
     }
     return bookDao.getByUrl(existing.bookUrl);
   }
@@ -967,7 +1012,13 @@ class LocalBookService {
     final book = _localBook(file.path, pickedName)
       ..charset = result.charset
       ..intro = result.intro
-      ..totalChapterNum = result.chapters.length;
+      ..totalChapterNum = result.chapters.length
+      ..shelfStatus = ShelfStatus.unknown.wireValue;
+    if (result.wordCount > 0) {
+      book
+        ..wordCountInt = result.wordCount
+        ..wordCount = WordCount.format(result.wordCount);
+    }
     final chapters = _chapters(book, _txtRanges(result.chapters));
     await _recordTxtChapters(book, chapters);
     return LocalBookImportResult(book: book, chapters: chapters);
@@ -1628,12 +1679,19 @@ class LocalBookService {
     book
       ..name = info.title ?? p.basenameWithoutExtension(path)
       ..author = info.author ?? book.author
-      ..intro = info.intro;
+      ..intro = info.intro
+      ..shelfStatus = ShelfStatus.unknown.wireValue;
+    if (info.wordCount > 0) {
+      book
+        ..wordCountInt = info.wordCount
+        ..wordCount = WordCount.format(info.wordCount);
+    }
     return LocalBookImportResult(
       book: book,
       chapters: _chapters(book, info.chapters),
       cover: info.cover,
       coverExtension: info.coverExtension,
+      subjects: info.subjects,
     );
   }
 

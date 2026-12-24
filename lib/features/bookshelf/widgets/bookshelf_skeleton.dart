@@ -41,8 +41,9 @@ class BookshelfSkeleton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ExcludeSemantics(
       child: LayoutBuilder(
-        builder: (context, constraints) =>
-            grid ? _buildGrid(context, constraints) : _buildList(constraints),
+        builder: (context, constraints) => grid
+            ? _buildGrid(context, constraints)
+            : _buildList(context, constraints),
       ),
     );
   }
@@ -100,6 +101,19 @@ class BookshelfSkeleton extends StatelessWidget {
                     ),
             ),
           ),
+          const SizedBox(height: 2),
+          SizedBox(
+            height: BookshelfGridTile.wordCountHeightFor(
+              MediaQuery.textScalerOf(context),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SkeletonLine(
+                style: BookshelfGridTile.wordCountStyle,
+                widthFactor: 0.45,
+              ),
+            ),
+          ),
           const SizedBox(height: AppSpacing.sm),
           const _ProgressLineSkeleton(),
         ],
@@ -107,8 +121,10 @@ class BookshelfSkeleton extends StatelessWidget {
     );
   }
 
-  Widget _buildList(BoxConstraints constraints) {
-    const cardHeight = BookshelfListCard.coverHeight + AppSpacing.md * 2;
+  Widget _buildList(BuildContext context, BoxConstraints constraints) {
+    final cardHeight = BookshelfListCard.cardHeightFor(
+      MediaQuery.textScalerOf(context),
+    );
     // 「列表併成一面」時書與書之間不留縫（ADR 0079）。
     final merged = ShelfLook.mergedList.value;
     final gap = merged ? 0.0 : AppSpacing.sm;
@@ -174,6 +190,7 @@ class _ListCardSkeleton extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SkeletonBox(
               width: BookshelfListCard.coverWidth,
@@ -185,32 +202,70 @@ class _ListCardSkeleton extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (title case final title?) ...[
-                    SkeletonText(
-                      bookshelfTitleText(context, title.name),
-                      style: BookshelfListCard.titleStyle,
-                      maxLines: 1,
-                      ellipsis: true,
+                  SizedBox(
+                    height: BookshelfListCard.titleHeightFor(
+                      MediaQuery.textScalerOf(context),
                     ),
-                    const SizedBox(height: 2),
-                    // 沒有作者時和真的書卡一樣只留這一行的高度。
-                    SkeletonText(
-                      context.zh(title.author).trim(),
-                      style: BookshelfListCard.authorStyle,
-                      maxLines: 1,
+                    child: title is ShelfSkeletonTitle
+                        ? SkeletonText(
+                            bookshelfTitleText(context, title!.name),
+                            style: BookshelfListCard.titleStyle,
+                            maxLines: 1,
+                            ellipsis: true,
+                          )
+                        : SkeletonLine(
+                            style: BookshelfListCard.titleStyle,
+                            widthFactor: titleWidth * 0.7,
+                          ),
+                  ),
+                  const SizedBox(height: 2),
+                  // 沒有作者時和真的書卡一樣只留這一行的高度。
+                  SizedBox(
+                    height: BookshelfListCard.authorHeightFor(
+                      MediaQuery.textScalerOf(context),
                     ),
-                  ] else ...[
-                    SkeletonLine(
-                      style: BookshelfListCard.titleStyle,
-                      widthFactor: titleWidth * 0.7,
+                    child: title is ShelfSkeletonTitle
+                        ? SkeletonText(
+                            context.zh(title!.author).trim(),
+                            style: BookshelfListCard.authorStyle,
+                            maxLines: 1,
+                          )
+                        : SkeletonLine(
+                            style: BookshelfListCard.authorStyle,
+                            widthFactor: 0.3,
+                          ),
+                  ),
+                  const SizedBox(height: BookshelfListCard.metaGap),
+                  SizedBox(
+                    height: BookshelfListCard.metaHeight,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SkeletonLine(
+                        style: BookshelfListCard.metaStyle,
+                        widthFactor: 0.55,
+                      ),
                     ),
-                    const SizedBox(height: 2),
-                    SkeletonLine(
-                      style: BookshelfListCard.authorStyle,
-                      widthFactor: 0.3,
+                  ),
+                  const SizedBox(height: BookshelfListCard.metaGap),
+                  SizedBox(
+                    height: BookshelfListCard.introHeightFor(
+                      MediaQuery.textScalerOf(context),
                     ),
-                  ],
-                  const SizedBox(height: AppSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SkeletonLine(
+                          style: BookshelfListCard.introStyle,
+                          widthFactor: 0.95,
+                        ),
+                        SkeletonLine(
+                          style: BookshelfListCard.introStyle,
+                          widthFactor: 0.68,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: BookshelfListCard.introGap),
                   const _ProgressLineSkeleton(),
                 ],
               ),

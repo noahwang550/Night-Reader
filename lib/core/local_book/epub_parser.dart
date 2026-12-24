@@ -15,6 +15,7 @@ import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
+import 'package:night_reader/core/utils/word_count.dart';
 
 class EpubBookInfo {
   const EpubBookInfo({
@@ -22,6 +23,8 @@ class EpubBookInfo {
     required this.author,
     required this.chapters,
     this.intro,
+    this.subjects = const [],
+    required this.wordCount,
     this.cover,
     this.coverExtension,
   });
@@ -31,6 +34,12 @@ class EpubBookInfo {
 
   /// 書裡寫的簡介（OPF 的第一個 `description`，是 HTML 時只取文字）。
   final String? intro;
+
+  /// OPF 的 `subject`（書內標籤/主題），給規則分類當 metadata 來源。
+  final List<String> subjects;
+
+  /// 依 [WordCount] 的 CJK 規則算出的正文字數（不含圖檔標記）。
+  final int wordCount;
 
   /// 每章在轉好的純文字檔裡的位元組範圍，和 TXT 的章節一樣讀。
   final List<LocalChapterRange> chapters;
@@ -133,7 +142,9 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
   temp.parent.createSync(recursive: true);
   final output = temp.openSync(mode: FileMode.write);
   var offset = 0;
+  var wordCount = 0;
   void writeChapter(String title, String content, {required bool isVolume}) {
+    wordCount += WordCount.count(_withoutImages(content));
     final bytes = utf8.encode(content);
     output
       ..writeFromSync(bytes)
@@ -230,6 +241,8 @@ EpubBookInfo _convert(_Archive archive, String textPath) {
     title: package.title,
     author: package.author,
     intro: package.intro,
+    subjects: package.subjects,
+    wordCount: wordCount,
     chapters: chapters,
     cover: cover == null || cover.isEmpty ? null : cover,
     coverExtension: coverPath == null ? null : p.url.extension(coverPath),
@@ -389,6 +402,7 @@ class _Package {
     required this.title,
     required this.author,
     required this.intro,
+    required this.subjects,
     required this.spine,
     required this.toc,
     required this.coverPath,
@@ -400,6 +414,7 @@ class _Package {
   final String? title;
   final String? author;
   final String? intro;
+  final List<String> subjects;
   final List<String> spine;
   final List<_TocEntry> toc;
   final String? coverPath;
@@ -465,10 +480,27 @@ class _Package {
       title: _text(_elements(opf, 'title').firstOrNull),
       author: _text(_elements(opf, 'creator').firstOrNull),
       intro: _intro(_elements(opf, 'description').firstOrNull),
+      subjects: _subjects(opf),
       spine: spine,
       toc: toc,
       coverPath: _coverPath(opf, items),
     );
+  }
+
+  /// EPUB 的 `dc:subject`（可多個）與 EPUB3 `meta property="subject"`。
+  static List<String> _subjects(XmlDocument opf) {
+    final out = <String>{};
+    for (final element in _elements(opf, 'subject')) {
+      final value = _collapse(_text(element) ?? '');
+      if (value.isNotEmpty) out.add(value);
+    }
+    for (final meta in _elements(opf, 'meta')) {
+      final property = meta.getAttribute('property') ?? '';
+      if (property != 'subject' && property != 'dcterms:subject') continue;
+      final value = _collapse(meta.innerText);
+      if (value.isNotEmpty) out.add(value);
+    }
+    return out.toList(growable: false);
   }
 
   /// 照 Legado：第一個 `description`，看起來是 HTML（`<` 開頭、`>` 結尾）時

@@ -17,6 +17,7 @@ import '../database/dao/highlight_dao.dart';
 import '../database/dao/book_source_dao.dart';
 import '../database/dao/chapter_dao.dart';
 import '../database/dao/book_group_dao.dart';
+import '../database/dao/book_classification_dao.dart';
 import '../database/dao/cache_dao.dart';
 import '../database/dao/cookie_dao.dart';
 import '../database/dao/download_dao.dart';
@@ -112,6 +113,9 @@ Future<void> configureDependencies() async {
 void registerDatabase(AppDatabase database) {
   getIt.registerSingleton<AppDatabase>(database);
   getIt.registerLazySingleton<BookDao>(() => BookDao(getIt<AppDatabase>()));
+  getIt.registerLazySingleton<BookClassificationDao>(
+    () => BookClassificationDao(getIt<AppDatabase>()),
+  );
   getIt.registerLazySingleton<BookSourceDao>(
     () => BookSourceDao(getIt<AppDatabase>()),
   );

@@ -11,6 +11,8 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
@@ -88,6 +90,11 @@ class BookshelfExchangeService {
     : _givenSourceService = sourceService;
 
   final BookSourceService? _givenSourceService;
+
+  BookClassificationDao? get _classificationDao =>
+      getIt.isRegistered<BookClassificationDao>()
+      ? getIt<BookClassificationDao>()
+      : null;
   late final BookSourceService _sourceService =
       _givenSourceService ?? BookSourceService();
 
@@ -126,6 +133,9 @@ class BookshelfExchangeService {
     'durChapterTime',
     'progressTime',
     'wordCount',
+    'wordCountInt',
+    'shelfStatus',
+    'shelfStatusLocked',
     'canUpdate',
     'order',
     'originOrder',
@@ -185,9 +195,11 @@ class BookshelfExchangeService {
       final source = book.origin.isNotEmpty && exportedSources.add(book.origin)
           ? await _sourceDao.getByUrl(book.origin)
           : null;
+      final classification = await _classificationDao?.getByKey(book.bookKey);
       payload.add({
         // Legado 照 name、author 找書；書名與作者是書的欄位，一定是字串。
         ..._pick(book.toJson(), _sharedBookFields),
+        if (classification != null) 'classification': classification.toJson(),
         'customCoverUrl': _sharedCoverUrl(book.customCoverUrl),
         'chapters': [
           for (final chapter in await _chapterDao.getByBook(book.bookUrl))
@@ -334,6 +346,12 @@ class BookshelfExchangeService {
       // 書架檔多半是別台匯出的：那台存好的封面檔這台沒有，改用網址。
       await BookCoverStorageService.dropMissingCoverFiles(normalized);
       await _bookDao.upsert(normalized);
+      final classification = file.classifications[book.bookUrl];
+      if (classification != null && _classificationDao != null) {
+        try {
+          await _classificationDao!.upsert(classification);
+        } catch (_) {}
+      }
     }
     // 書源在書之後存：存書源時書跟著它的類型（ADR 0053），書已經在才跟得到。
     // 這台已經有同一個網址的書源時一律不換：書架檔從外面來，不能蓋掉這台
@@ -538,9 +556,13 @@ class BookshelfFile {
     required this.sources,
     required this.contents,
     required this.legado,
+    this.classifications = const {},
   }) : chaptersByBook = _groupByBook(chapters);
 
   final List<Book> books;
+
+  /// 匯出檔裡每本書的分類（鍵是 bookUrl）；舊檔沒有就是空的。
+  final Map<String, BookClassification> classifications;
   final List<BookChapter> chapters;
 
   /// 不重複的書源（同一個書源網址只留第一份）：舊版匯出的檔每本書都帶一份。
@@ -582,6 +604,27 @@ class BookshelfFile {
     final sources = <String, BookSource>{};
     final contents = <ReaderChapterContentEntry>[];
     final legado = <({String name, String author})>[];
+    final classifications = <String, BookClassification>{};
+
+    void addClassification(Map<String, dynamic> row) {
+      final raw = row['classification'];
+      if (raw is! Map) return;
+      final parsed = BookClassification.fromJson(
+        Map<String, dynamic>.from(raw),
+      );
+      final bookUrl = row['bookUrl'];
+      if (bookUrl is! String || bookUrl.isEmpty) return;
+      classifications[bookUrl] = BookClassification(
+        bookKey: bookUrl,
+        categoryId: parsed.categoryId,
+        tags: parsed.tags,
+        source: parsed.source,
+        confidence: parsed.confidence,
+        locked: parsed.locked,
+        taxonomyVersion: parsed.taxonomyVersion,
+        updatedAt: parsed.updatedAt,
+      );
+    }
 
     void addSource(Object? json) {
       if (json is! Map<String, dynamic> || !_looksLikeSource(json)) return;
@@ -610,6 +653,9 @@ class BookshelfFile {
         final rows = list.whereType<Map<String, dynamic>>().toList();
         if (rows.length != list.length || !rows.every(_isBookRow)) return null;
         books.addAll(rows.map(Book.fromJson));
+        for (final row in rows) {
+          addClassification(row);
+        }
         addChapters(decoded['chapters']);
         if (decoded['sources'] case final List<dynamic> list) {
           list.forEach(addSource);
@@ -634,6 +680,7 @@ class BookshelfFile {
           if (_isBookRow(row)) {
             // 夜讀匯出的網路書：帶著自己的目錄、正文與書源。
             books.add(Book.fromJson(row));
+            addClassification(row);
             addChapters(row['chapters']);
             addContents(row['chapterContents']);
             addSource(row['source']);
@@ -657,6 +704,7 @@ class BookshelfFile {
       sources: sources.values.toList(),
       contents: contents,
       legado: legado,
+      classifications: classifications,
     );
   }
 

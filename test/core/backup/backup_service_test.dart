@@ -11,6 +11,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
@@ -25,6 +26,7 @@ import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -62,6 +64,7 @@ void main() {
       ..registerSingleton<ChapterDao>(ChapterDao(db))
       ..registerSingleton<ReplaceRuleDao>(ReplaceRuleDao(db))
       ..registerSingleton<BookGroupDao>(BookGroupDao(db))
+      ..registerSingleton<BookClassificationDao>(BookClassificationDao(db))
       ..registerSingleton<DownloadDao>(DownloadDao(db))
       ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
       ..registerSingleton<BookmarkDao>(BookmarkDao(db))
@@ -137,6 +140,53 @@ void main() {
     for (final key in SyncSettings.spaceKeys) {
       expect(config.keys, isNot(contains(key)), reason: key);
     }
+  });
+
+  test('backup includes shelf metadata and classifications', () async {
+    const url = 'https://meta.example/1';
+    await BookDao(db).upsert(
+      Book(
+        bookUrl: url,
+        origin: 'https://meta.example',
+        name: '元資料書',
+        isInBookshelf: true,
+        wordCountInt: 54321,
+        shelfStatus: 'completed',
+        shelfStatusLocked: true,
+      ),
+    );
+    await BookClassificationDao(db).upsert(
+      BookClassification(
+        bookKey: url,
+        categoryId: 'xuanhuan.dongfang',
+        tags: const ['tag.xitong'],
+        source: ClassificationSource.user,
+        locked: true,
+        taxonomyVersion: 1,
+        updatedAt: 77,
+      ),
+    );
+    addTearDown(() async {
+      await BookDao(db).deleteByUrl(url);
+      await BookClassificationDao(db).deleteByKey(url);
+    });
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    List<dynamic> entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+
+    final book = entry('bookshelf.json').firstWhere((b) => b['bookUrl'] == url);
+    expect(book['wordCountInt'], 54321);
+    expect(book['shelfStatus'], 'completed');
+    expect(book['shelfStatusLocked'], 1);
+    final classification = entry('bookClassification.json')
+        .where((c) => c['bookKey'] == url)
+        .single;
+    expect(classification['categoryId'], 'xuanhuan.dongfang');
+    expect(classification['tags'], ['tag.xitong']);
+    expect(classification['source'], 'user');
+    expect(classification['locked'], isTrue);
+    expect(classification['taxonomyVersion'], 1);
   });
 
   test('the backup carries only shelf books, their downloads and the chapters '

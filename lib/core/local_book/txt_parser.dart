@@ -8,12 +8,14 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import '../utils/big5.dart';
 import '../utils/encoding_detect.dart';
 import '../utils/gb18030.dart';
+import '../utils/word_count.dart';
 
 /// [TxtParser.splitChapters] 的結果：章節範圍、用的編碼與「前言」當成的簡介。
 typedef TxtSplitResult = ({
   List<Map<String, dynamic>> chapters,
   String charset,
   String? intro,
+  int wordCount,
 });
 
 /// TXT 分章：照章名規則把原檔切成章節，章節記檔案裡的位元組範圍（同
@@ -221,7 +223,12 @@ class TxtParser {
         'isVolume': span.isVolume,
       });
     }
-    return (chapters: result, charset: charsetName, intro: splitter.intro);
+    return (
+      chapters: result,
+      charset: charsetName,
+      intro: splitter.intro,
+      wordCount: splitter.wordCount,
+    );
   }
 
   /// [handle] 裡 `[start, end)` 這段照 [charset] 解出來有幾個字，和整段讀進來
@@ -920,6 +927,9 @@ class _ChapterSplitter {
   /// 「前言」當成的簡介；沒有章名或前面只有空白時是 null。
   String? intro;
 
+  /// 全文依 [WordCount] 規則算出的字數；每個字只計一次，即使之後被丟掉。
+  int wordCount = 0;
+
   void add(String piece) {
     _text = _text + piece;
     _scan(last: false);
@@ -967,6 +977,9 @@ class _ChapterSplitter {
   /// 處理到 [to]：記空白、簡介，切能確定的刀。[to] 之前不會再有新的章名。
   void _advance(int to) {
     if (to <= _pos) return;
+    wordCount += WordCount.count(
+      _text.substring(_pos - _textStart, to - _textStart),
+    );
     if (_title == null) {
       if (_blank && !_isBlank(_pos, to)) {
         _blank = false;

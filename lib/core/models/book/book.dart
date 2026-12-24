@@ -44,6 +44,10 @@ class Book extends BookBase implements RuleDataInterface {
     super.durChapterTime,
     super.progressTime,
     super.wordCount,
+    super.wordCountInt,
+    super.shelfStatus,
+    super.shelfStatusLocked,
+    super.metadataEnrichedAt,
     super.canUpdate,
     super.order,
     super.originOrder,
@@ -118,6 +122,13 @@ class Book extends BookBase implements RuleDataInterface {
         json['progressTime'] ?? json['durChapterTime'],
       ),
       wordCount: json['wordCount'],
+      wordCountInt: BookSerialization.toNullableInt(json['wordCountInt']),
+      shelfStatus: json['shelfStatus'],
+      shelfStatusLocked:
+          json['shelfStatusLocked'] == 1 || json['shelfStatusLocked'] == true,
+      metadataEnrichedAt: BookSerialization.toNullableInt(
+        json['metadataEnrichedAt'],
+      ),
       canUpdate:
           json['canUpdate'] == null ||
           json['canUpdate'] == 1 ||
@@ -172,6 +183,10 @@ class Book extends BookBase implements RuleDataInterface {
     int? durChapterTime,
     int? progressTime,
     String? wordCount,
+    int? wordCountInt,
+    String? shelfStatus,
+    bool? shelfStatusLocked,
+    int? metadataEnrichedAt,
     bool? canUpdate,
     int? order,
     int? originOrder,
@@ -212,6 +227,10 @@ class Book extends BookBase implements RuleDataInterface {
       durChapterTime: durChapterTime ?? this.durChapterTime,
       progressTime: progressTime ?? this.progressTime,
       wordCount: wordCount ?? this.wordCount,
+      wordCountInt: wordCountInt ?? this.wordCountInt,
+      shelfStatus: shelfStatus ?? this.shelfStatus,
+      shelfStatusLocked: shelfStatusLocked ?? this.shelfStatusLocked,
+      metadataEnrichedAt: metadataEnrichedAt ?? this.metadataEnrichedAt,
       canUpdate: canUpdate ?? this.canUpdate,
       order: order ?? this.order,
       originOrder: originOrder ?? this.originOrder,

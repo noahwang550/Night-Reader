@@ -5,6 +5,10 @@ import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
+import 'package:night_reader/core/taxonomy/taxonomy_display.dart';
+import 'package:night_reader/core/utils/word_count.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
@@ -39,6 +43,13 @@ Widget _landOnMotionChange(BuildContext context, Widget child) => KeyedSubtree(
 /// 書名畫。
 String bookshelfTitleText(BuildContext context, String name) =>
     context.zh(name).replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ');
+
+String _cleanIntro(String? intro) {
+  if (intro == null) return '';
+  final cleaned = intro.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (cleaned.isEmpty) return '';
+  return cleaned.length > 160 ? cleaned.substring(0, 160) : cleaned;
+}
 
 /// 編輯模式的圓形勾選記號（Telegram 編輯清單左側的圓圈）。
 ///
@@ -297,6 +308,49 @@ class BookshelfProgressLine extends StatelessWidget {
   }
 }
 
+/// 連載狀態角標：列表與網格共用；未知也明確顯示「狀態未知」，不猜。
+class BookshelfStatusBadge extends StatelessWidget {
+  const BookshelfStatusBadge({super.key, required this.status});
+
+  static const double height = 18;
+  static const Color _textColor = AppPalette.ink700;
+
+  final ShelfStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = switch (status) {
+      ShelfStatus.ongoing => AppPalette.azuriteDark,
+      ShelfStatus.completed => AppPalette.mossDark,
+      ShelfStatus.hiatus => AppPalette.teaDark,
+      ShelfStatus.unknown => AppPalette.paper200,
+    };
+    return ExcludeSemantics(
+      child: Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: AppRadius.pillShape,
+          border: Border.all(
+            color: _textColor.withValues(alpha: 0.25),
+            width: 0.5,
+          ),
+        ),
+        child: UiText(
+          status.label,
+          style: AppTextStyles.micro.copyWith(
+            height: 1,
+            fontWeight: FontWeight.w600,
+            color: _textColor,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 列表視圖的書：一本一張小紙卡，只放封面、書名、作者與細進度線。
 /// 編輯模式時封面往右讓出位置、勾選圓圈在讓出的位置淡入（各做一件事，
 /// ADR 0022），選取的卡片帶淡主色底。
@@ -310,11 +364,19 @@ class BookshelfListCard extends StatelessWidget {
     this.onLongPress,
     this.updateBadge,
     this.radius,
+    this.classification,
+    this.taxonomy,
   });
 
   /// 書卡的圓角；null 是一般的分組卡片圓角。「列表併成一面」時照
   /// [mergedRadius] 給（ADR 0079）。
   final BorderRadius? radius;
+
+  /// 這本書的分類（分類表 id）；null 時只顯示狀態、字數與簡介。
+  final BookClassification? classification;
+
+  /// 共用分類表，用來把 categoryId / tag id 換成顯示名稱。
+  final BookTaxonomy? taxonomy;
 
   /// 列表併成一面時第 [index] 本（共 [count] 本）的圓角：只有第一本的上緣、
   /// 最後一本的下緣是圓角，中間的書接成一片。
@@ -341,6 +403,44 @@ class BookshelfListCard extends StatelessWidget {
   static final TextStyle authorStyle = AppTextStyles.bodySm.copyWith(
     height: 1.3,
   );
+  static final TextStyle metaStyle = AppTextStyles.bodyXs.copyWith(
+    height: 1.25,
+  );
+  static final TextStyle introStyle = AppTextStyles.bodyXs.copyWith(
+    fontSize: 12,
+    height: 1.35,
+  );
+
+  /// 列表卡固定幾何：標題、作者、狀態/字數/分類列、兩行簡介與進度線。
+  /// 書卡與骨架共用，字級放大時高度跟著長，不會被裁掉。
+  static const double metaHeight = 20;
+  static const double metaGap = AppSpacing.xs;
+  static const double introGap = AppSpacing.sm;
+  static const double _introFontSize = 12;
+  static const double _introLineHeight = 1.35;
+
+  static double titleHeightFor(TextScaler textScaler) =>
+      textScaler.scale(15) * 1.3;
+
+  static double authorHeightFor(TextScaler textScaler) =>
+      textScaler.scale(13) * 1.3;
+
+  static double introHeightFor(TextScaler textScaler) =>
+      textScaler.scale(_introFontSize) * _introLineHeight * 2;
+
+  static double contentHeightFor(TextScaler textScaler) =>
+      titleHeightFor(textScaler) +
+      2 +
+      authorHeightFor(textScaler) +
+      metaGap +
+      metaHeight +
+      metaGap +
+      introHeightFor(textScaler) +
+      introGap +
+      BookshelfProgressLine.height;
+
+  static double cardHeightFor(TextScaler textScaler) =>
+      contentHeightFor(textScaler) + AppSpacing.md * 2;
 
   /// 編輯模式時勾選圓圈佔用的寬度（含與封面的間距）。
   static const double _checkSlot = BookshelfCheckMark.size + AppSpacing.md;
@@ -363,6 +463,26 @@ class BookshelfListCard extends StatelessWidget {
     final slot = selecting ? _checkSlot : 0.0;
     final name = bookshelfTitleText(context, book.name);
     final author = context.zh(book.author).trim();
+    final status = book.shelfStatusValue;
+    final wordCountText =
+        WordCount.format(book.effectiveWordCount) ?? context.ui('字數未知');
+    final introRaw = _cleanIntro(book.getDisplayIntro());
+    final introText = introRaw.isEmpty
+        ? context.ui('簡介暫無')
+        : context.zh(introRaw);
+    final categoryLabel = taxonomyCategoryLabel(
+      context,
+      taxonomy ?? BookTaxonomy.empty(),
+      classification?.categoryId,
+    );
+    final tagLabels = [
+      for (final tag in classification?.tags ?? const <String>[])
+        taxonomyTagLabel(context, taxonomy ?? BookTaxonomy.empty(), tag),
+    ];
+    final tagsText = [
+      if (categoryLabel != null && categoryLabel.isNotEmpty) categoryLabel,
+      ...tagLabels.take(2),
+    ].join(' · ');
 
     // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）書卡的字和封面
     // 分在不同幀建。
@@ -404,6 +524,7 @@ class BookshelfListCard extends StatelessWidget {
     final content = Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 圓圈的濃淡由此刻讓出的寬度決定：寬度不到圓圈本身（22）時完全
           // 透明，讓滿（34）時不透明，不會被邊緣削一半像在滑動。進場途中
@@ -442,7 +563,7 @@ class BookshelfListCard extends StatelessWidget {
             child: CoverRevealSlot(
               placeholderBuilder: (context) => SizedBox(
                 width: double.infinity,
-                height: coverHeight,
+                height: contentHeightFor(MediaQuery.textScalerOf(context)),
                 child: ColoredBox(color: Skeleton.colorOf(context)),
               ),
               child: Column(
@@ -451,25 +572,82 @@ class BookshelfListCard extends StatelessWidget {
                 children: [
                   // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
                   // （docs/design/components.md「過長文字」）。
-                  UiText(
-                    name,
-                    translate: false,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: titleStyle.copyWith(color: scheme.onSurface),
+                  SizedBox(
+                    height: titleHeightFor(MediaQuery.textScalerOf(context)),
+                    child: UiText(
+                      name,
+                      translate: false,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle.copyWith(color: scheme.onSurface),
+                    ),
                   ),
                   // 沒有作者也留著這一行的高度：每張卡的文字位置一樣，
                   // 載入骨架（不知道哪本沒有作者）才對得上。
                   const SizedBox(height: 2),
-                  DragOverflowText(
-                    child: UiText(
-                      author,
-                      translate: false,
-                      maxLines: 1,
-                      style: authorStyle.copyWith(color: chrome.sectionText),
+                  SizedBox(
+                    height: authorHeightFor(MediaQuery.textScalerOf(context)),
+                    child: DragOverflowText(
+                      child: UiText(
+                        author,
+                        translate: false,
+                        maxLines: 1,
+                        style: authorStyle.copyWith(color: chrome.sectionText),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: AppSpacing.md),
+                  const SizedBox(height: metaGap),
+                  SizedBox(
+                    height: metaHeight,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final metaText = [
+                          wordCountText,
+                          if (tagsText.isNotEmpty) tagsText,
+                        ].join(' · ');
+                        // 窄卡片（例如測試或極窄視窗）放不下角標時改成一行的
+                        // 文字，狀態與字數都還在，不會擠出 overflow。
+                        if (constraints.maxWidth < 112) {
+                          return UiText(
+                            [status.label, metaText].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: metaStyle.copyWith(
+                              color: chrome.sectionText,
+                            ),
+                          );
+                        }
+                        return Row(
+                          children: [
+                            BookshelfStatusBadge(status: status),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: UiText(
+                                metaText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: metaStyle.copyWith(
+                                  color: chrome.sectionText,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: metaGap),
+                  SizedBox(
+                    height: introHeightFor(MediaQuery.textScalerOf(context)),
+                    child: UiText(
+                      introText,
+                      translate: false,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: introStyle.copyWith(color: chrome.sectionText),
+                    ),
+                  ),
+                  const SizedBox(height: introGap),
                   BookshelfProgressLine(book: book),
                 ],
               ),
@@ -715,7 +893,15 @@ class BookshelfGridTile extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.updateBadge,
+    this.classification,
+    this.taxonomy,
   });
+
+  /// 這本書的分類（分類表 id）；網格只顯示狀態角標與字數，簡介留給列表/詳情。
+  final BookClassification? classification;
+
+  /// 共用分類表；目前網格只顯示字數，保留給一致介面與未來標籤角標。
+  final BookTaxonomy? taxonomy;
 
   static const double coverAspectRatio = 0.72;
 
@@ -745,13 +931,19 @@ class BookshelfGridTile extends StatelessWidget {
     fontWeight: FontWeight.w600,
     height: _titleLineHeight,
   );
+  static final TextStyle wordCountStyle = AppTextStyles.micro.copyWith(
+    fontSize: 10,
+    height: 1.2,
+  );
 
-  /// 一格的實際高度：封面、兩行書名（跟著系統字級放大）與進度線，
+  /// 一格的實際高度：封面、兩行書名（跟著系統字級放大）、字數與進度線，
   /// 網格據此決定列高，字級放大時才不會溢出。
   static double heightFor(double width, TextScaler textScaler) {
     return width / coverAspectRatio +
         AppSpacing.sm * 2 +
         titleHeightFor(textScaler) +
+        2 +
+        wordCountHeightFor(textScaler) +
         BookshelfProgressLine.height +
         1; // 字形度量取整的餘裕。
   }
@@ -759,6 +951,9 @@ class BookshelfGridTile extends StatelessWidget {
   /// 書名區固定兩行高：一行的書名下方留白，同一列的進度線才對齊。
   static double titleHeightFor(TextScaler textScaler) =>
       textScaler.scale(_titleFontSize) * _titleLineHeight * 2;
+
+  static double wordCountHeightFor(TextScaler textScaler) =>
+      textScaler.scale(10) * 1.2;
 
   final Book book;
   final bool selecting;
@@ -782,7 +977,11 @@ class BookshelfGridTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final chrome = AppChrome.of(context);
     final name = bookshelfTitleText(context, book.name);
+    final status = book.shelfStatusValue;
+    final wordCountText =
+        WordCount.format(book.effectiveWordCount) ?? context.ui('字數未知');
 
     final tile = Semantics(
       selected: selecting ? selected : null,
@@ -856,6 +1055,11 @@ class BookshelfGridTile extends StatelessWidget {
                             ),
                           ),
                           Positioned(
+                            left: AppSpacing.xs,
+                            bottom: AppSpacing.xs,
+                            child: BookshelfStatusBadge(status: status),
+                          ),
+                          Positioned(
                             top: AppSpacing.sm,
                             right: AppSpacing.sm,
                             child: AnimatedOpacity(
@@ -881,6 +1085,8 @@ class BookshelfGridTile extends StatelessWidget {
                 placeholderBuilder: (context) => SizedBox(
                   height:
                       titleHeightFor(MediaQuery.textScalerOf(context)) +
+                      2 +
+                      wordCountHeightFor(MediaQuery.textScalerOf(context)) +
                       AppSpacing.sm +
                       BookshelfProgressLine.height,
                   child: ColoredBox(color: Skeleton.colorOf(context)),
@@ -898,6 +1104,20 @@ class BookshelfGridTile extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: titleStyle.copyWith(color: scheme.onSurface),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    SizedBox(
+                      height: wordCountHeightFor(
+                        MediaQuery.textScalerOf(context),
+                      ),
+                      child: UiText(
+                        wordCountText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: wordCountStyle.copyWith(
+                          color: chrome.sectionText,
+                        ),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.sm),

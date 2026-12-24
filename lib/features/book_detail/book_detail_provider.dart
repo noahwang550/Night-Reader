@@ -13,6 +13,9 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
+import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
@@ -186,6 +189,7 @@ class BookDetailProvider extends ChangeNotifier {
   final BookSourceDao _sourceDao;
   final ReaderChapterContentDao? _chapterContentDao;
   final ChapterIntegrityService? _integrity;
+  final BookMetadataService _metadataService;
   final BookSourceService _service;
   final BookCoverStorageService _coverStorage;
   late final SourceSwitchService _sourceSwitchService;
@@ -194,6 +198,10 @@ class BookDetailProvider extends ChangeNotifier {
   DownloadService? _downloadService;
 
   late Book _book;
+  BookClassification? _classification;
+  BookTaxonomy _taxonomy = BookTaxonomy.empty();
+  BookClassification? get classification => _classification;
+  BookTaxonomy get taxonomy => _taxonomy;
   List<BookChapter> _allChapters = [];
   List<BookChapter> _displayChapters = [];
   BookDetailWorldState _worldState = BookDetailWorldState.initializing;
@@ -334,7 +342,9 @@ class BookDetailProvider extends ChangeNotifier {
     BookUpdateService? updates,
     ReadRecordDao? readRecordDao,
     ChapterIntegrityService? integrity,
-  }) : _integrity =
+    BookMetadataService? metadataService,
+  }) : _metadataService = metadataService ?? BookMetadataService(),
+       _integrity =
            integrity ??
            (getIt.isRegistered<ChapterIntegrityService>()
                ? getIt<ChapterIntegrityService>()
@@ -529,6 +539,7 @@ class BookDetailProvider extends ChangeNotifier {
         await _loadChapters();
       }
       _worldState = BookDetailWorldState.ready;
+      unawaited(_refreshClassification());
       unawaited(_storeDisplayCover());
       unawaited(loadQualityOverview(force: true));
     } catch (error, stackTrace) {
@@ -1020,6 +1031,65 @@ class BookDetailProvider extends ChangeNotifier {
       );
     }
     return BookDetailOperationResult.success(value ? '已加入書架' : '已移出書架');
+  }
+
+  Future<void> loadClassificationMetadata({bool notify = true}) =>
+      _refreshClassification(notify: notify);
+
+  Future<void> _refreshClassification({bool notify = true}) async {
+    try {
+      final taxonomy = await _metadataService.taxonomy();
+      final classification = await _metadataService.getClassification(_book);
+      final changed =
+          taxonomy.version != _taxonomy.version ||
+          classification?.categoryId != _classification?.categoryId ||
+          classification?.source != _classification?.source ||
+          classification?.locked != _classification?.locked ||
+          classification?.confidence != _classification?.confidence ||
+          classification?.tags.join('\u0000') !=
+              _classification?.tags.join('\u0000');
+      _taxonomy = taxonomy;
+      _classification = classification;
+      if (notify && changed && !_disposed) notifyListeners();
+    } catch (error) {
+      AppLog.w('讀取書籍分類失敗：$error');
+    }
+  }
+
+  /// 手動儲存書架分類與連載狀態；儲存後鎖定，自動補全/AI 不再覆蓋。
+  Future<BookDetailOperationResult> updateShelfMetadata({
+    required String? categoryId,
+    required List<String> tags,
+    required ShelfStatus status,
+  }) async {
+    try {
+      final savedClassification = await _metadataService.saveUserClassification(
+        _book,
+        categoryId: categoryId,
+        tags: tags,
+        locked: true,
+      );
+      final statusSaved = await _metadataService.setShelfStatus(
+        _book,
+        status,
+        locked: true,
+      );
+      if (!statusSaved && savedClassification == null) {
+        return BookDetailOperationResult.failure('儲存分類與狀態失敗');
+      }
+      if (savedClassification != null) _classification = savedClassification;
+      _book
+        ..shelfStatus = status.wireValue
+        ..shelfStatusLocked = true;
+      AppEventBus().fire(AppEventBus.upBookshelf);
+      notifyListeners();
+      return BookDetailOperationResult.success('分類與狀態已儲存');
+    } catch (error) {
+      AppLog.e('儲存分類與狀態失敗：$error', error: error);
+      return BookDetailOperationResult.failure(
+        '儲存分類與狀態失敗：${userErrorReason(error)}',
+      );
+    }
   }
 
   Future<BookDetailOperationResult> updateBookInfo(

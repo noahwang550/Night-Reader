@@ -28,6 +28,7 @@ import 'package:night_reader/features/association/association_handler_service.da
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
@@ -97,6 +98,7 @@ enum _ShelfMenuAction {
   mergedList,
   sortFilter,
   groups,
+  categories,
   select,
   export,
   search,
@@ -146,6 +148,9 @@ typedef _ShelfBodyState = ({
   List<ShelfSkeletonTitle> lastShelfTitles,
   String? loadErrorMessage,
   BookSourceKind? kindFilter,
+  int classificationRevision,
+  String? categoryFilter,
+  String? tagFilter,
 });
 
 class BookshelfPage extends StatefulWidget {
@@ -333,6 +338,9 @@ class _BookshelfPageState extends State<BookshelfPage>
                       lastShelfTitles: provider.lastShelfTitles,
                       loadErrorMessage: provider.loadErrorMessage,
                       kindFilter: provider.activeKindFilter,
+                      classificationRevision: provider.classificationRevision,
+                      categoryFilter: provider.activeCategoryFilter,
+                      tagFilter: provider.activeTagFilter,
                     ),
                     shouldRebuild: (before, after) =>
                         !listEquals(before.shownUrls, after.shownUrls) ||
@@ -347,7 +355,11 @@ class _BookshelfPageState extends State<BookshelfPage>
                         before.sortMode != after.sortMode ||
                         before.lastBookCount != after.lastBookCount ||
                         before.loadErrorMessage != after.loadErrorMessage ||
-                        before.kindFilter != after.kindFilter,
+                        before.kindFilter != after.kindFilter ||
+                        before.classificationRevision !=
+                            after.classificationRevision ||
+                        before.categoryFilter != after.categoryFilter ||
+                        before.tagFilter != after.tagFilter,
                     builder: (context, _, _) =>
                         _buildContent(context, provider),
                   ),
@@ -440,6 +452,10 @@ class _BookshelfPageState extends State<BookshelfPage>
               provider,
             ),
             _ShelfMenuAction.groups => _openGroupsMenu(buttonContext, provider),
+            _ShelfMenuAction.categories => showShelfCategorySheet(
+              context,
+              provider,
+            ),
             _ => _onShelfMenuSelected(provider, value),
           },
         ),
@@ -494,6 +510,11 @@ class _BookshelfPageState extends State<BookshelfPage>
         value: _ShelfMenuAction.groups,
         label: '分組',
         submenu: true,
+      ),
+      GlassMenuItem(
+        value: _ShelfMenuAction.categories,
+        label: provider.hasClassificationFilter ? '分類（已篩選）' : '分類',
+        icon: Icons.account_tree_outlined,
       ),
       const GlassMenuDivider(),
       GlassMenuItem(
@@ -640,6 +661,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         provider.setMergedList(!ShelfLook.mergedList.value);
       case _ShelfMenuAction.sortFilter:
       case _ShelfMenuAction.groups:
+      case _ShelfMenuAction.categories:
         break;
       case _ShelfMenuAction.select:
         _enterEditMode();
@@ -740,7 +762,9 @@ class _BookshelfPageState extends State<BookshelfPage>
     }
     // 書架上有書，只是目前選的分組或類別裡沒有：不畫成「書架還是空的」。
     if (books.isEmpty && provider.books.isNotEmpty) {
-      final onlyGroup = provider.activeKindFilter == null;
+      final onlyGroup =
+          provider.activeKindFilter == null &&
+          !provider.hasClassificationFilter;
       return Padding(
         padding: EdgeInsets.only(top: insets.top, bottom: insets.bottom),
         child: AppStateView(
@@ -752,6 +776,7 @@ class _BookshelfPageState extends State<BookshelfPage>
             onPressed: () {
               provider.setGroupFilter(null);
               provider.setKindFilter(null);
+              provider.clearClassificationFilters();
             },
           ),
         ),
@@ -1249,6 +1274,8 @@ class _BookshelfPageState extends State<BookshelfPage>
           bookUrl: book.bookUrl,
           builder: (badge) => BookshelfListCard(
             book: book,
+            classification: provider.classificationOf(book),
+            taxonomy: provider.taxonomy,
             radius: merged
                 ? BookshelfListCard.mergedRadius(index: index, count: count)
                 : null,
@@ -1277,8 +1304,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       placeholderBuilder: (context) => SizedBox(
         width: double.infinity,
         height:
-            BookshelfListCard.coverHeight +
-            AppSpacing.md * 2 +
+            BookshelfListCard.cardHeightFor(MediaQuery.textScalerOf(context)) +
             (merged ? 0 : AppSpacing.sm),
         child: ColoredBox(color: Skeleton.colorOf(context)),
       ),
@@ -1340,6 +1366,8 @@ class _BookshelfPageState extends State<BookshelfPage>
                 bookUrl: book.bookUrl,
                 builder: (badge) => BookshelfGridTile(
                   book: book,
+                  classification: provider.classificationOf(book),
+                  taxonomy: provider.taxonomy,
                   updateBadge: badge,
                   selecting: _isMultiSelect,
                   selected: _selectedUrls.contains(book.bookUrl),

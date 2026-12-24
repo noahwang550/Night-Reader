@@ -9,6 +9,8 @@ import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/utils/html_formatter.dart';
 
 import 'book_base.dart';
+import 'book_classification.dart';
+import '../../utils/string_utils.dart';
 
 /// 網站原文裡寫成字面的換行（反斜線加 n，或 \r\n）。
 final RegExp _literalLineBreak = RegExp(r'\\r\\n|\\n');
@@ -42,6 +44,27 @@ extension BookExtensions on BookBase {
       origin == BookType.localTag ||
       origin.startsWith('loc_');
   bool get isUpdate => lastCheckCount > 0;
+
+  /// 連載狀態；沒有值或看不懂都是 unknown，不猜。
+  ShelfStatus get shelfStatusValue => ShelfStatus.parse(shelfStatus);
+
+  /// 書在分類/同步裡的鍵：書源書用 bookUrl，本地書用內容指紋（沒有指紋時
+  /// 退回 bookUrl，至少同一台裝置上仍一致）。
+  String get bookKey {
+    if (isLocal) {
+      final fingerprint = fileFingerprint?.trim();
+      if (fingerprint != null && fingerprint.isNotEmpty) return fingerprint;
+    }
+    return bookUrl;
+  }
+
+  /// 顯示與排序用的字數：結構化字數優先，舊資料從 wordCount/kind 解析。
+  int? get effectiveWordCount {
+    final structured = wordCountInt;
+    if (structured != null && structured > 0) return structured;
+    final legacy = StringUtils.wordCountValue(wordCount, kind);
+    return legacy != null && legacy > 0 ? legacy : null;
+  }
 
   // --- 顯示輔助 ---
   String getRealAuthor() => BookHelp.formatBookAuthor(author);
