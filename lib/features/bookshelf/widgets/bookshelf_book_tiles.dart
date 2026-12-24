@@ -933,16 +933,16 @@ class BookshelfGridTile extends StatelessWidget {
   );
   static final TextStyle wordCountStyle = AppTextStyles.micro.copyWith(
     fontSize: 10,
-    height: 1.2,
+    height: 1.1,
   );
 
   /// 一格的實際高度：封面、兩行書名（跟著系統字級放大）、字數與進度線，
   /// 網格據此決定列高，字級放大時才不會溢出。
   static double heightFor(double width, TextScaler textScaler) {
     return width / coverAspectRatio +
-        AppSpacing.sm * 2 +
-        titleHeightFor(textScaler) +
+        AppSpacing.xs +
         2 +
+        titleHeightFor(textScaler) +
         wordCountHeightFor(textScaler) +
         BookshelfProgressLine.height +
         1; // 字形度量取整的餘裕。
@@ -953,7 +953,7 @@ class BookshelfGridTile extends StatelessWidget {
       textScaler.scale(_titleFontSize) * _titleLineHeight * 2;
 
   static double wordCountHeightFor(TextScaler textScaler) =>
-      textScaler.scale(10) * 1.2;
+      textScaler.scale(10) * 1.1;
 
   final Book book;
   final bool selecting;
@@ -1077,7 +1077,7 @@ class BookshelfGridTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
+              const SizedBox(height: AppSpacing.xs),
               // 書名與進度線另外排一塊：一幀建一塊時（[CoverReveal.paced]）
               // 和書卡外框、封面分在不同幀建。還沒建時照樣佔住
               // 同樣的高度。
@@ -1085,9 +1085,8 @@ class BookshelfGridTile extends StatelessWidget {
                 placeholderBuilder: (context) => SizedBox(
                   height:
                       titleHeightFor(MediaQuery.textScalerOf(context)) +
-                      2 +
                       wordCountHeightFor(MediaQuery.textScalerOf(context)) +
-                      AppSpacing.sm +
+                      2 +
                       BookshelfProgressLine.height,
                   child: ColoredBox(color: Skeleton.colorOf(context)),
                 ),
@@ -1106,7 +1105,6 @@ class BookshelfGridTile extends StatelessWidget {
                         style: titleStyle.copyWith(color: scheme.onSurface),
                       ),
                     ),
-                    const SizedBox(height: 2),
                     SizedBox(
                       height: wordCountHeightFor(
                         MediaQuery.textScalerOf(context),
@@ -1120,7 +1118,7 @@ class BookshelfGridTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(height: AppSpacing.sm),
+                    const SizedBox(height: 2),
                     BookshelfProgressLine(book: book),
                   ],
                 ),

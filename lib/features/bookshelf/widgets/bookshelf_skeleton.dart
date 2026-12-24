@@ -80,7 +80,7 @@ class BookshelfSkeleton extends StatelessWidget {
             aspectRatio: BookshelfGridTile.coverAspectRatio,
             child: SkeletonBox(),
           ),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: AppSpacing.xs),
           // 書名區與真的書卡一樣固定兩行高，進度線才落在同一個位置。
           SizedBox(
             height: BookshelfGridTile.titleHeightFor(
@@ -101,7 +101,6 @@ class BookshelfSkeleton extends StatelessWidget {
                     ),
             ),
           ),
-          const SizedBox(height: 2),
           SizedBox(
             height: BookshelfGridTile.wordCountHeightFor(
               MediaQuery.textScalerOf(context),
@@ -114,7 +113,7 @@ class BookshelfSkeleton extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: AppSpacing.sm),
+          const SizedBox(height: 2),
           const _ProgressLineSkeleton(),
         ],
       ),
