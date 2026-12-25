@@ -24,6 +24,7 @@ import 'read_stats_sync.dart';
 import 'replace_rule_sync.dart';
 import 'settings_sync.dart';
 import 'shelf_group_sync.dart';
+import 'shelf_metadata_sync.dart';
 import 'source_sync.dart';
 import 'sync_base_storage.dart';
 import 'sync_kind.dart';
@@ -364,6 +365,7 @@ class SyncService {
     BookshelfSync(isOpen: service.isBookOpen),
     service._progress,
     ShelfGroupSync(isOpen: service.isBookOpen),
+    ShelfMetadataSync(),
     BookmarkSync(),
     HighlightSync(),
     AiFindSync(),

@@ -211,6 +211,12 @@ class Books extends Table {
   IntColumn get progressTime =>
       integer().named('progressTime').withDefault(const Constant(0))();
   TextColumn get wordCount => text().named('wordCount').nullable()();
+  IntColumn get wordCountInt => integer().named('wordCountInt').nullable()();
+  TextColumn get shelfStatus => text().named('shelfStatus').nullable()();
+  BoolColumn get shelfStatusLocked =>
+      boolean().named('shelfStatusLocked').withDefault(const Constant(false))();
+  IntColumn get metadataEnrichedAt =>
+      integer().named('metadataEnrichedAt').nullable()();
   BoolColumn get canUpdate =>
       boolean().named('canUpdate').withDefault(const Constant(true))();
   IntColumn get order =>
@@ -813,4 +819,27 @@ class BookFingerprints extends Table {
 
   @override
   Set<Column> get primaryKey => {origin, bookUrl};
+}
+
+// ───────────── BookClassifications ─────────────
+/// 書的分類/標籤關聯；與未來 PC 服務共用。bookKey 對書源書是 bookUrl，
+/// 對本地書是內容指紋。
+@DataClassName('BookClassificationRow')
+class BookClassifications extends Table {
+  TextColumn get bookKey => text().named('bookKey')();
+  TextColumn get categoryId => text().named('categoryId').nullable()();
+  TextColumn get tagsJson =>
+      text().named('tagsJson').withDefault(const Constant('[]'))();
+  TextColumn get source =>
+      text().named('source').withDefault(const Constant('rule'))();
+  RealColumn get confidence => real().named('confidence').nullable()();
+  BoolColumn get locked =>
+      boolean().named('locked').withDefault(const Constant(false))();
+  IntColumn get taxonomyVersion =>
+      integer().named('taxonomyVersion').nullable()();
+  IntColumn get updatedAt =>
+      integer().named('updatedAt').withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {bookKey};
 }

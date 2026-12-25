@@ -8,6 +8,7 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
@@ -154,17 +155,133 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     return groups.any((group) => group.groupId == id) ? id : null;
   }
 
-  /// 書架畫出來的書：照分組與類別篩選，兩個一起用。
+  /// 目前選的分類樹節點；null 是全部。與使用者分組並存。
+  String? categoryFilterId;
+
+  /// 目前選的標籤 id；null 是全部。
+  String? tagFilterId;
+
+  String? get activeCategoryFilter {
+    final id = categoryFilterId;
+    if (id == null) return null;
+    return taxonomy.categoryById(id)?.path;
+  }
+
+  String? get activeTagFilter {
+    final id = tagFilterId;
+    if (id == null) return null;
+    return taxonomy.tagById(id)?.name;
+  }
+
+  bool get hasClassificationFilter =>
+      activeCategoryFilter != null || activeTagFilter != null;
+
+  /// 書架畫出來的書：照分組、類別（書源類型）、分類樹與標籤一起篩選。
   List<Book> get shownBooks {
     final group = activeGroupId;
     final kind = activeKindFilter;
-    if (group == null && kind == null) return books;
+    final category = activeCategoryFilter;
+    final tag = activeTagFilter;
+    if (group == null && kind == null && category == null && tag == null) {
+      return books;
+    }
+    final categoryIds = category == null
+        ? null
+        : taxonomy.categoryAndDescendantIds(category).toSet();
     return [
       for (final book in books)
         if ((group == null || book.hasGroup(group)) &&
-            (kind == null || book.bookKind == kind))
+            (kind == null || book.bookKind == kind) &&
+            _matchesClassification(book, categoryIds, tag))
           book,
     ];
+  }
+
+  bool _matchesClassification(
+    Book book,
+    Set<String>? categoryIds,
+    String? tag,
+  ) {
+    if (categoryIds == null && tag == null) return true;
+    final classification = classifications[book.bookKey];
+    if (classification == null) return false;
+    if (categoryIds != null) {
+      final categoryId = classification.categoryId;
+      if (categoryId == null || !categoryIds.contains(categoryId)) return false;
+    }
+    if (tag != null && !classification.tags.contains(tag)) return false;
+    return true;
+  }
+
+  void setCategoryFilter(String? categoryId) {
+    final next = categoryId == null
+        ? null
+        : (taxonomy.categoryById(categoryId)?.path ?? categoryId);
+    if (categoryFilterId == next) return;
+    categoryFilterId = next;
+    if (next != null) tagFilterId = null;
+    notifyListeners();
+  }
+
+  void setTagFilter(String? tagId) {
+    final next = tagId == null
+        ? null
+        : (taxonomy.tagById(tagId)?.name ?? tagId);
+    if (tagFilterId == next) return;
+    tagFilterId = next;
+    if (next != null) categoryFilterId = null;
+    notifyListeners();
+  }
+
+  void clearClassificationFilters() {
+    if (categoryFilterId == null && tagFilterId == null) return;
+    categoryFilterId = null;
+    tagFilterId = null;
+    notifyListeners();
+  }
+
+  /// 重讀分類表與每本書的分類；有變動時回到 true（呼叫端據此通知畫面）。
+  Future<bool> reloadClassificationMetadata() async {
+    final nextTaxonomy = await metadataService.taxonomy();
+    final nextClassifications = await metadataService.loadClassifications();
+    final changed =
+        nextTaxonomy.version != taxonomy.version ||
+        !_sameClassifications(classifications, nextClassifications);
+    taxonomy = nextTaxonomy;
+    classifications = nextClassifications;
+    if (categoryFilterId != null &&
+        taxonomy.categoryById(categoryFilterId) == null) {
+      categoryFilterId = null;
+    }
+    if (tagFilterId != null && taxonomy.tagById(tagFilterId) == null) {
+      tagFilterId = null;
+    }
+    if (changed) classificationRevision++;
+    return changed;
+  }
+
+  static bool _sameClassifications(
+    Map<String, BookClassification> a,
+    Map<String, BookClassification> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      final other = b[entry.key];
+      if (other == null) return false;
+      final left = entry.value;
+      if (left.categoryId != other.categoryId ||
+          left.source != other.source ||
+          left.confidence != other.confidence ||
+          left.locked != other.locked ||
+          left.taxonomyVersion != other.taxonomyVersion ||
+          left.tags.length != other.tags.length) {
+        return false;
+      }
+      for (var i = 0; i < left.tags.length; i++) {
+        if (left.tags[i] != other.tags[i]) return false;
+      }
+    }
+    return true;
   }
 
   void setKindFilter(BookSourceKind? kind) {

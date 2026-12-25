@@ -7,6 +7,7 @@ import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/recommendation/widgets/recommendation_ai_rerank_tile.dart';
+import 'package:night_reader/features/bookshelf/widgets/ai_book_classification_tile.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -57,6 +58,18 @@ const List<HelpSection> aiSentSections = [
     ],
   ),
   (heading: '推薦 AI 重排不送', items: ['完整閱讀歷史、章節正文、書架清單', 'Cookie、書源金鑰與登入資料']),
+  (
+    heading: '開啟「書架 AI 分類」後，書架背景補全時送出',
+    items: [
+      '缺少分類或低信心書的書名、作者、簡介開頭（最多 280 字）',
+      '書源給的分類與本地書檔名（最多 10 本一批）',
+      '共用分類表的 id、名稱、別名與標籤',
+    ],
+  ),
+  (
+    heading: '書架 AI 分類不送',
+    items: ['章節正文、本地檔案路徑', 'Cookie、書源金鑰與登入資料', '已手動鎖定的分類與狀態'],
+  ),
   (
     heading: '按「AI 找替換規則」時送出',
     items: [
@@ -450,7 +463,12 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
               ),
             ],
           ),
-          const GroupedSection(children: [RecommendationAiRerankTile()]),
+          const GroupedSection(
+            children: [
+              RecommendationAiRerankTile(),
+              AiBookClassificationTile(),
+            ],
+          ),
           GroupedSection(
             children: [
               GroupedHelpRow(title: '會送出什麼', sections: aiSentSections),

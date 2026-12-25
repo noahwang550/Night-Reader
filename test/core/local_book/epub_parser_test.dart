@@ -15,6 +15,7 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
@@ -130,7 +131,11 @@ Map<String, Object> _epub2() => {
 
 /// 第一卷底下兩章，卷名和第一章指向同一個檔案。[nav] 時用 EPUB 3 的目錄頁，
 /// 卷名是沒有連結的 `<span>`；否則用 NCX。[description] 是 OPF 的簡介。
-Map<String, Object> _volumes({bool nav = false, String? description}) => {
+Map<String, Object> _volumes({
+  bool nav = false,
+  String? description,
+  List<String> subjects = const [],
+}) => {
   'mimetype': 'application/epub+zip',
   'META-INF/container.xml': _container,
   'OEBPS/content.opf':
@@ -139,6 +144,7 @@ Map<String, Object> _volumes({bool nav = false, String? description}) => {
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>分卷之書</dc:title>
     ${description == null ? '' : '<dc:description>$description</dc:description>'}
+    ${subjects.map((s) => '<dc:subject>$s</dc:subject>').join()}
   </metadata>
   <manifest>
     ${nav ? '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' : '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'}
@@ -416,6 +422,21 @@ void main() {
       await write('intro-import.epub', _volumes(description: '一段簡介。')),
     );
     expect(imported!.book.intro, '一段簡介。');
+  });
+
+  test('讀 OPF subject 與依 CJK 規則算字數，匯入後帶進書架欄位', () async {
+    final (info, _) = await convert(
+      await write('subjects.epub', _volumes(subjects: ['玄幻', '系统'])),
+    );
+    expect(info.subjects, ['玄幻', '系统']);
+    expect(info.wordCount, 11);
+
+    final imported = await LocalBookService().importBook(
+      await write('subjects-import.epub', _volumes(subjects: ['玄幻'])),
+    );
+    expect(imported!.book.wordCountInt, 11);
+    expect(imported.book.shelfStatusValue, ShelfStatus.unknown);
+    expect(imported.subjects, ['玄幻']);
   });
 
   test('插圖在原位置留標記、圖抽到插圖資料夾；只有圖的章併到下一章開頭', () async {

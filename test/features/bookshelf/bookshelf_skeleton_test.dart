@@ -197,16 +197,18 @@ void main() {
         bookCount: names.length,
         titles: [for (final name in names) (name: name, author: '某作者')],
       );
+      // 只比書名：列表的狀態/簡介列與網格的字數列是後來加的，各有自己的
+      // 骨架高度，不屬於書名行。
+      final titleHeight = grid ? 11.0 : 15.0;
+      final authorHeight = grid ? -1.0 : 13.0;
       List<Rect> bars() => [
         for (final element
             in find
                 .byWidgetPredicate(
                   (widget) =>
-                      // 文字條和字一樣高；封面方塊高得多。
                       widget is SkeletonBox &&
-                      widget.height != null &&
-                      widget.height! < 30 &&
-                      widget.height != BookshelfProgressLine.height,
+                      (widget.height == titleHeight ||
+                          widget.height == authorHeight),
                 )
                 .evaluate())
           tester.getRect(find.byWidget(element.widget)),
@@ -251,6 +253,11 @@ void main() {
         'and do not drag', (tester) async {
       final long = names.last;
       await pumpReal(tester, grid: grid, author: '某作者', names: names);
+      if (!grid) {
+        // 列表卡片加了狀態/簡介後變高，捲到底讓最後一張（最長的書名）建出來。
+        await tester.drag(find.byType(ListView), const Offset(0, -500));
+        await tester.pumpAndSettle();
+      }
       final title = find.byWidgetPredicate(
         (widget) =>
             widget is RichText &&
@@ -354,6 +361,7 @@ Future<void> pumpReal(
               )
             : ListView(
                 padding: padding,
+                scrollCacheExtent: ScrollCacheExtent.pixels(1200),
                 children: [
                   for (final book in books)
                     Padding(

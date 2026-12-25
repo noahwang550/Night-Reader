@@ -19,6 +19,7 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/features/book_detail/widgets/book_shelf_metadata_sheet.dart';
 import 'package:night_reader/core/models/recommendation/reading_status.dart';
 import 'package:night_reader/features/recommendation/reading_status_actions.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -96,6 +97,7 @@ enum _MenuAction {
   changeCover,
   export,
   edit,
+  shelfMetadata,
   clearContent,
 }
 
@@ -905,6 +907,11 @@ class _BookDetailPageState extends State<BookDetailPage>
                 label: '編輯資訊',
                 icon: Icons.edit_outlined,
               ),
+              const GlassMenuItem(
+                value: _MenuAction.shelfMetadata,
+                label: '分類與狀態',
+                icon: Icons.account_tree_outlined,
+              ),
               GlassMenuItem(
                 value: _MenuAction.clearContent,
                 label: shape.kind == BookSourceKind.audio
@@ -962,6 +969,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         await _handleExport(context, provider);
       case _MenuAction.edit:
         _showEditBookInfoDialog(context, provider);
+      case _MenuAction.shelfMetadata:
+        await showBookShelfMetadataSheet(context, provider);
       case _MenuAction.changeCover:
         _showChangeCoverSheet(context, provider);
       case _MenuAction.clearContent:

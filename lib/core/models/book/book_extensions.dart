@@ -9,9 +9,25 @@ import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/utils/html_formatter.dart';
 
 import 'book_base.dart';
+import 'book_classification.dart';
+import '../../utils/string_utils.dart';
 
-/// 網站原文裡寫成字面的換行（反斜線加 n，或 \r\n）。
-final RegExp _literalLineBreak = RegExp(r'\\r\\n|\\n');
+/// 網站原文裡寫成字面的換行（反斜線加 n／r／t，或實際 CRLF）。
+final RegExp _literalLineBreak = RegExp(r'\\r\\n|\\r|\\n');
+final RegExp _literalTab = RegExp(r'\\t');
+final RegExp _introInlineSpace = RegExp(r'[ \t\u3000]+');
+
+String _normalizeIntroLineBreaks(String raw) => raw
+    .replaceAll(_literalLineBreak, '\n')
+    .replaceAll(_literalTab, ' ')
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n');
+
+String _tidyIntroLines(String raw) => raw
+    .split('\n')
+    .map((line) => line.replaceAll(_introInlineSpace, ' ').trim())
+    .where((line) => line.isNotEmpty)
+    .join('\n');
 
 /// Book 擴展 - 類型感知與業務屬性
 /// (原 Android BookExtensions.kt)
@@ -42,6 +58,27 @@ extension BookExtensions on BookBase {
       origin == BookType.localTag ||
       origin.startsWith('loc_');
   bool get isUpdate => lastCheckCount > 0;
+
+  /// 連載狀態；沒有值或看不懂都是 unknown，不猜。
+  ShelfStatus get shelfStatusValue => ShelfStatus.parse(shelfStatus);
+
+  /// 書在分類/同步裡的鍵：書源書用 bookUrl，本地書用內容指紋（沒有指紋時
+  /// 退回 bookUrl，至少同一台裝置上仍一致）。
+  String get bookKey {
+    if (isLocal) {
+      final fingerprint = fileFingerprint?.trim();
+      if (fingerprint != null && fingerprint.isNotEmpty) return fingerprint;
+    }
+    return bookUrl;
+  }
+
+  /// 顯示與排序用的字數：結構化字數優先，舊資料從 wordCount/kind 解析。
+  int? get effectiveWordCount {
+    final structured = wordCountInt;
+    if (structured != null && structured > 0) return structured;
+    final legacy = StringUtils.wordCountValue(wordCount, kind);
+    return legacy != null && legacy > 0 ? legacy : null;
+  }
 
   // --- 顯示輔助 ---
   String getRealAuthor() => BookHelp.formatBookAuthor(author);
@@ -74,8 +111,8 @@ extension BookExtensions on BookBase {
   String? getDisplayIntro() =>
       (customIntro == null || customIntro!.isEmpty) ? intro : customIntro;
 
-  /// 書籍詳情顯示的簡介：讀者自己寫的（[customIntro]）照原樣，沒有就是
-  /// [getShownSourceIntro]。
+  /// 書籍詳情／書架卡片顯示的簡介：讀者自己寫的（[customIntro]）照原樣
+  /// （只去頭尾空白），沒有就是 [getShownSourceIntro]。
   String getShownIntro() {
     final custom = customIntro?.trim() ?? '';
     return custom.isNotEmpty ? custom : getShownSourceIntro();
@@ -88,11 +125,9 @@ extension BookExtensions on BookBase {
   String getShownSourceIntro() {
     final raw = intro;
     if (raw == null) return '';
-    return HtmlFormatter.format(raw.replaceAll(_literalLineBreak, '\n'))
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .join('\n');
+    return _tidyIntroLines(
+      HtmlFormatter.format(_normalizeIntroLineBreaks(raw)),
+    );
   }
 
   /// 轉換為 SearchBook (對標 Android Book.toSearchBook)

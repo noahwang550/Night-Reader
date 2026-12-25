@@ -45,6 +45,7 @@ import 'dao/search_keyword_dao.dart';
 import 'dao/reader_chapter_content_dao.dart';
 import 'dao/recommendation_dao.dart';
 import 'dao/content_quality_dao.dart';
+import 'dao/book_classification_dao.dart';
 
 part 'app_database.g.dart';
 
@@ -77,6 +78,7 @@ part 'app_database.g.dart';
     ChapterVerificationCaches,
     SourceQualityStats,
     BookFingerprints,
+    BookClassifications,
   ],
   daos: [
     BookDao,
@@ -97,6 +99,7 @@ part 'app_database.g.dart';
     AiFindDao,
     RecommendationDao,
     ContentQualityDao,
+    BookClassificationDao,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -134,7 +137,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 26;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -300,6 +303,15 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(bookFingerprints);
         await _createQualityIndexes();
       }
+      if (from < 27) {
+        // 書架卡片與自動分類：結構化字數、連載狀態（含使用者鎖定）、
+        // 背景補全時間，以及分類/標籤關聯表（與 PC 共用分類體系）。
+        await _addColumnIfMissing(m, books, books.wordCountInt);
+        await _addColumnIfMissing(m, books, books.shelfStatus);
+        await _addColumnIfMissing(m, books, books.shelfStatusLocked);
+        await _addColumnIfMissing(m, books, books.metadataEnrichedAt);
+        await _createTableIfMissing(m, bookClassifications);
+      }
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
@@ -322,6 +334,17 @@ class AppDatabase extends _$AppDatabase {
       return;
     }
     await m.addColumn(table, column);
+  }
+
+  Future<void> _createTableIfMissing(
+    Migrator m,
+    TableInfo<Table, Object?> table,
+  ) async {
+    final existing = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+      variables: [Variable<String>(table.actualTableName)],
+    ).get();
+    if (existing.isEmpty) await m.createTable(table);
   }
 
   /// 升級到 schema 24：讀者自己的分組各補一個識別碼（Legado 的固定分組是

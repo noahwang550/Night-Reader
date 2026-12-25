@@ -11,6 +11,14 @@ extension BookSerialization on BookBase {
     return 0;
   }
 
+  static int? toNullableInt(dynamic value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
+  }
+
   static double toDouble(dynamic value) {
     if (value == null) return 0.0;
     if (value is double) return value;
@@ -58,6 +66,10 @@ extension BookSerialization on BookBase {
       'durChapterTime': book.durChapterTime,
       'progressTime': book.progressTime,
       'wordCount': book.wordCount,
+      'wordCountInt': book.wordCountInt,
+      'shelfStatus': book.shelfStatus,
+      'shelfStatusLocked': book.shelfStatusLocked ? 1 : 0,
+      'metadataEnrichedAt': book.metadataEnrichedAt,
       'canUpdate': book.canUpdate ? 1 : 0,
       'order': book.order,
       'originOrder': book.originOrder,

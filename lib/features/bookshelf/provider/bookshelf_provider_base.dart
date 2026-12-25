@@ -7,6 +7,9 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
+import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
+import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -125,6 +128,17 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   BookSourceKind? kindFilter;
   BookshelfSortMode sortMode = defaultSortMode;
 
+  /// 目前載入的分類表與每本書的分類（鍵是 bookKey）。
+  BookTaxonomy taxonomy = BookTaxonomy.empty();
+  Map<String, BookClassification> classifications = const {};
+  int classificationRevision = 0;
+
+  BookClassification? classificationOf(Book book) =>
+      classifications[book.bookKey];
+
+  /// 分類/元資料補全服務；測試可注入替身。
+  final BookMetadataService metadataService;
+
   /// 沒存過（或同步改回預設）時的樣子。
   static const bool defaultGridView = false;
   static const bool defaultShowLastUpdate = false;
@@ -147,10 +161,14 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   BookshelfProviderBase({
     ShelfBookDownloader? keepBookDownloaded,
     Timer Function(Duration duration, void Function() callback)? startTimer,
+    BookMetadataService? metadataService,
   }) : keepBookDownloaded = keepBookDownloaded ?? _keepWithDownloadService,
-       startTimer = startTimer ?? Timer.new;
+       startTimer = startTimer ?? Timer.new,
+       metadataService = metadataService ?? BookMetadataService();
 
   bool _disposed = false;
+
+  bool get isDisposed => _disposed;
 
   /// 背景檢查、載入等非同步工作可能在 provider 釋放後才結束，結束時的通知
   /// 不再送出。
@@ -202,6 +220,13 @@ class _ShelfCardBook extends ChangeNotifier implements ValueListenable<Book> {
     totalChapterNum: book.totalChapterNum,
     chapterIndex: book.chapterIndex,
     startedReading: book.hasStartedReading,
+    intro: book.getShownIntro(),
+    wordCount: book.effectiveWordCount,
+    shelfStatus: book.shelfStatusValue,
+    shelfStatusLocked: book.shelfStatusLocked,
+    kind: book.kind ?? '',
+    customTag: book.customTag ?? '',
+    latestChapterTitle: book.latestChapterTitle ?? '',
   );
 }
 
@@ -214,4 +239,11 @@ typedef _CardFace = ({
   int totalChapterNum,
   int chapterIndex,
   bool startedReading,
+  String intro,
+  int? wordCount,
+  ShelfStatus shelfStatus,
+  bool shelfStatusLocked,
+  String kind,
+  String customTag,
+  String latestChapterTitle,
 });

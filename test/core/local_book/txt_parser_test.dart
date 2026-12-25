@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
+import 'package:night_reader/core/utils/word_count.dart';
 import 'package:night_reader/core/utils/big5.dart';
 import 'package:night_reader/core/utils/gb18030.dart';
 
@@ -104,6 +105,20 @@ void main() {
     test('有字時叫「前言」', () {
       final content = '书名\n作者：某某\n\n第一章 开始\n${_body('a')}第二章 结束\n${_body('b')}';
       expect(_titles(content).first, '前言');
+    });
+
+    test('分章時依 CJK 規則算出整本字數，匯入後寫進 wordCountInt', () async {
+      final content =
+          '书名\n作者：某某\n\n第一章 开始\n你好，123 world!${_body('a')}第二章 结束\n${_body('b')}';
+      final dir = await Directory.systemTemp.createTemp('txt_words_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/words.txt');
+      await file.writeAsString(content);
+      final split = await TxtParser(file).splitChapters();
+      expect(split.wordCount, WordCount.count(content));
+      final imported = await LocalBookService().importBook(file.path);
+      expect(imported!.book.wordCountInt, split.wordCount);
+      expect(imported.book.wordCount, isNotNull);
     });
 
     test('「前言」的前 500 字當成簡介，匯入後是這本書的簡介', () async {

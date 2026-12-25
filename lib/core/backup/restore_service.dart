@@ -21,6 +21,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -31,6 +32,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:uuid/uuid.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
@@ -109,6 +111,10 @@ class RestoreService {
       getIt<ReaderChapterContentDao>();
   ContentQualityDao? get _qualityDao => getIt.isRegistered<ContentQualityDao>()
       ? getIt<ContentQualityDao>()
+      : null;
+  BookClassificationDao? get _classificationDao =>
+      getIt.isRegistered<BookClassificationDao>()
+      ? getIt<BookClassificationDao>()
       : null;
 
   /// 從備份包 (ZIP) 恢復所有數據
@@ -457,6 +463,7 @@ class RestoreService {
     'readerChapterContent.json',
     'readerChapterContents.json',
     'chapterQuality.json',
+    'bookClassification.json',
   };
 
   /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
@@ -835,6 +842,13 @@ class RestoreService {
                 );
               }
               await _bookDao.upsert(book);
+            }
+            break;
+          case 'bookClassification.json':
+            final classification = BookClassification.fromJson(item);
+            if (classification.bookKey.isNotEmpty &&
+                _classificationDao != null) {
+              await _classificationDao!.upsert(classification);
             }
             break;
           case 'bookSources.json':

@@ -59,6 +59,14 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     )..where((t) => t.bookUrl.equals(url))).getSingleOrNull();
   }
 
+  /// 分類/同步用的書鍵：書源書是 bookUrl，本地書是內容指紋。
+  Future<Book?> getByBookKey(String key) {
+    return (select(books)
+          ..where((t) => t.bookUrl.equals(key) | t.fileFingerprint.equals(key))
+          ..limit(1))
+        .getSingleOrNull();
+  }
+
   /// 書源是 [origin] 的書（書架上的與還沒加入的都算）。
   Future<List<String>> bookUrlsFromOrigin(String origin) {
     final query = selectOnly(books)
@@ -531,6 +539,41 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   Future<void> updateInBookshelf(String bookUrl, bool inBookshelf) {
     return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
       BooksCompanion(isInBookshelf: Value(inBookshelf)),
+    );
+  }
+
+  /// 背景補全或使用者手動設定書架卡片欄位；只寫有給的欄位。
+  Future<void> updateShelfMetadata(
+    String bookUrl, {
+    int? wordCountInt,
+    bool clearWordCountInt = false,
+    String? wordCount,
+    String? shelfStatus,
+    bool? shelfStatusLocked,
+    String? intro,
+    String? kind,
+    int? metadataEnrichedAt,
+  }) {
+    return (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
+      BooksCompanion(
+        wordCountInt: clearWordCountInt
+            ? const Value(null)
+            : wordCountInt == null
+            ? const Value.absent()
+            : Value(wordCountInt),
+        wordCount: wordCount == null ? const Value.absent() : Value(wordCount),
+        shelfStatus: shelfStatus == null
+            ? const Value.absent()
+            : Value(shelfStatus),
+        shelfStatusLocked: shelfStatusLocked == null
+            ? const Value.absent()
+            : Value(shelfStatusLocked),
+        intro: intro == null ? const Value.absent() : Value(intro),
+        kind: kind == null ? const Value.absent() : Value(kind),
+        metadataEnrichedAt: metadataEnrichedAt == null
+            ? const Value.absent()
+            : Value(metadataEnrichedAt),
+      ),
     );
   }
 

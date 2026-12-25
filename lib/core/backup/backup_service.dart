@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_classification_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
@@ -137,6 +138,13 @@ class BackupService {
         'bookGroup.json',
         await getIt<BookGroupDao>().getAll(),
       );
+      if (getIt.isRegistered<BookClassificationDao>()) {
+        await _writeJson(
+          backupFolder,
+          'bookClassification.json',
+          await getIt<BookClassificationDao>().getAll(),
+        );
+      }
       await _writeJson(backupFolder, 'downloadTask.json', [
         for (final task in await getIt<DownloadDao>().getAll())
           if (shelfOrigins.containsKey(task.bookUrl)) task,

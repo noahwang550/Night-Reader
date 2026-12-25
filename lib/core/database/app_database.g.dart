@@ -331,6 +331,53 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _wordCountIntMeta = const VerificationMeta(
+    'wordCountInt',
+  );
+  @override
+  late final GeneratedColumn<int> wordCountInt = GeneratedColumn<int>(
+    'wordCountInt',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _shelfStatusMeta = const VerificationMeta(
+    'shelfStatus',
+  );
+  @override
+  late final GeneratedColumn<String> shelfStatus = GeneratedColumn<String>(
+    'shelfStatus',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _shelfStatusLockedMeta = const VerificationMeta(
+    'shelfStatusLocked',
+  );
+  @override
+  late final GeneratedColumn<bool> shelfStatusLocked = GeneratedColumn<bool>(
+    'shelfStatusLocked',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("shelfStatusLocked" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _metadataEnrichedAtMeta =
+      const VerificationMeta('metadataEnrichedAt');
+  @override
+  late final GeneratedColumn<int> metadataEnrichedAt = GeneratedColumn<int>(
+    'metadataEnrichedAt',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _canUpdateMeta = const VerificationMeta(
     'canUpdate',
   );
@@ -458,6 +505,10 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
     durChapterTime,
     progressTime,
     wordCount,
+    wordCountInt,
+    shelfStatus,
+    shelfStatusLocked,
+    metadataEnrichedAt,
     canUpdate,
     order,
     originOrder,
@@ -684,6 +735,42 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
         wordCount.isAcceptableOrUnknown(data['wordCount']!, _wordCountMeta),
       );
     }
+    if (data.containsKey('wordCountInt')) {
+      context.handle(
+        _wordCountIntMeta,
+        wordCountInt.isAcceptableOrUnknown(
+          data['wordCountInt']!,
+          _wordCountIntMeta,
+        ),
+      );
+    }
+    if (data.containsKey('shelfStatus')) {
+      context.handle(
+        _shelfStatusMeta,
+        shelfStatus.isAcceptableOrUnknown(
+          data['shelfStatus']!,
+          _shelfStatusMeta,
+        ),
+      );
+    }
+    if (data.containsKey('shelfStatusLocked')) {
+      context.handle(
+        _shelfStatusLockedMeta,
+        shelfStatusLocked.isAcceptableOrUnknown(
+          data['shelfStatusLocked']!,
+          _shelfStatusLockedMeta,
+        ),
+      );
+    }
+    if (data.containsKey('metadataEnrichedAt')) {
+      context.handle(
+        _metadataEnrichedAtMeta,
+        metadataEnrichedAt.isAcceptableOrUnknown(
+          data['metadataEnrichedAt']!,
+          _metadataEnrichedAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('canUpdate')) {
       context.handle(
         _canUpdateMeta,
@@ -872,6 +959,22 @@ class $BooksTable extends Books with TableInfo<$BooksTable, Book> {
         DriftSqlType.string,
         data['${effectivePrefix}wordCount'],
       ),
+      wordCountInt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}wordCountInt'],
+      ),
+      shelfStatus: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}shelfStatus'],
+      ),
+      shelfStatusLocked: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}shelfStatusLocked'],
+      )!,
+      metadataEnrichedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}metadataEnrichedAt'],
+      ),
       canUpdate: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}canUpdate'],
@@ -957,6 +1060,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
   final Value<int> durChapterTime;
   final Value<int> progressTime;
   final Value<String?> wordCount;
+  final Value<int?> wordCountInt;
+  final Value<String?> shelfStatus;
+  final Value<bool> shelfStatusLocked;
+  final Value<int?> metadataEnrichedAt;
   final Value<bool> canUpdate;
   final Value<int> order;
   final Value<int> originOrder;
@@ -997,6 +1104,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
     this.durChapterTime = const Value.absent(),
     this.progressTime = const Value.absent(),
     this.wordCount = const Value.absent(),
+    this.wordCountInt = const Value.absent(),
+    this.shelfStatus = const Value.absent(),
+    this.shelfStatusLocked = const Value.absent(),
+    this.metadataEnrichedAt = const Value.absent(),
     this.canUpdate = const Value.absent(),
     this.order = const Value.absent(),
     this.originOrder = const Value.absent(),
@@ -1038,6 +1149,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
     this.durChapterTime = const Value.absent(),
     this.progressTime = const Value.absent(),
     this.wordCount = const Value.absent(),
+    this.wordCountInt = const Value.absent(),
+    this.shelfStatus = const Value.absent(),
+    this.shelfStatusLocked = const Value.absent(),
+    this.metadataEnrichedAt = const Value.absent(),
     this.canUpdate = const Value.absent(),
     this.order = const Value.absent(),
     this.originOrder = const Value.absent(),
@@ -1080,6 +1195,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
     Expression<int>? durChapterTime,
     Expression<int>? progressTime,
     Expression<String>? wordCount,
+    Expression<int>? wordCountInt,
+    Expression<String>? shelfStatus,
+    Expression<bool>? shelfStatusLocked,
+    Expression<int>? metadataEnrichedAt,
     Expression<bool>? canUpdate,
     Expression<int>? order,
     Expression<int>? originOrder,
@@ -1122,6 +1241,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
       if (durChapterTime != null) 'durChapterTime': durChapterTime,
       if (progressTime != null) 'progressTime': progressTime,
       if (wordCount != null) 'wordCount': wordCount,
+      if (wordCountInt != null) 'wordCountInt': wordCountInt,
+      if (shelfStatus != null) 'shelfStatus': shelfStatus,
+      if (shelfStatusLocked != null) 'shelfStatusLocked': shelfStatusLocked,
+      if (metadataEnrichedAt != null) 'metadataEnrichedAt': metadataEnrichedAt,
       if (canUpdate != null) 'canUpdate': canUpdate,
       if (order != null) 'order': order,
       if (originOrder != null) 'originOrder': originOrder,
@@ -1165,6 +1288,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
     Value<int>? durChapterTime,
     Value<int>? progressTime,
     Value<String?>? wordCount,
+    Value<int?>? wordCountInt,
+    Value<String?>? shelfStatus,
+    Value<bool>? shelfStatusLocked,
+    Value<int?>? metadataEnrichedAt,
     Value<bool>? canUpdate,
     Value<int>? order,
     Value<int>? originOrder,
@@ -1206,6 +1333,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
       durChapterTime: durChapterTime ?? this.durChapterTime,
       progressTime: progressTime ?? this.progressTime,
       wordCount: wordCount ?? this.wordCount,
+      wordCountInt: wordCountInt ?? this.wordCountInt,
+      shelfStatus: shelfStatus ?? this.shelfStatus,
+      shelfStatusLocked: shelfStatusLocked ?? this.shelfStatusLocked,
+      metadataEnrichedAt: metadataEnrichedAt ?? this.metadataEnrichedAt,
       canUpdate: canUpdate ?? this.canUpdate,
       order: order ?? this.order,
       originOrder: originOrder ?? this.originOrder,
@@ -1321,6 +1452,18 @@ class BooksCompanion extends UpdateCompanion<Book> {
     if (wordCount.present) {
       map['wordCount'] = Variable<String>(wordCount.value);
     }
+    if (wordCountInt.present) {
+      map['wordCountInt'] = Variable<int>(wordCountInt.value);
+    }
+    if (shelfStatus.present) {
+      map['shelfStatus'] = Variable<String>(shelfStatus.value);
+    }
+    if (shelfStatusLocked.present) {
+      map['shelfStatusLocked'] = Variable<bool>(shelfStatusLocked.value);
+    }
+    if (metadataEnrichedAt.present) {
+      map['metadataEnrichedAt'] = Variable<int>(metadataEnrichedAt.value);
+    }
     if (canUpdate.present) {
       map['canUpdate'] = Variable<bool>(canUpdate.value);
     }
@@ -1386,6 +1529,10 @@ class BooksCompanion extends UpdateCompanion<Book> {
           ..write('durChapterTime: $durChapterTime, ')
           ..write('progressTime: $progressTime, ')
           ..write('wordCount: $wordCount, ')
+          ..write('wordCountInt: $wordCountInt, ')
+          ..write('shelfStatus: $shelfStatus, ')
+          ..write('shelfStatusLocked: $shelfStatusLocked, ')
+          ..write('metadataEnrichedAt: $metadataEnrichedAt, ')
           ..write('canUpdate: $canUpdate, ')
           ..write('order: $order, ')
           ..write('originOrder: $originOrder, ')
@@ -1436,6 +1583,10 @@ class _$BookInsertable implements Insertable<Book> {
       durChapterTime: Value(_object.durChapterTime),
       progressTime: Value(_object.progressTime),
       wordCount: Value(_object.wordCount),
+      wordCountInt: Value(_object.wordCountInt),
+      shelfStatus: Value(_object.shelfStatus),
+      shelfStatusLocked: Value(_object.shelfStatusLocked),
+      metadataEnrichedAt: Value(_object.metadataEnrichedAt),
       canUpdate: Value(_object.canUpdate),
       order: Value(_object.order),
       originOrder: Value(_object.originOrder),
@@ -15420,6 +15571,530 @@ class BookFingerprintsCompanion extends UpdateCompanion<BookFingerprintRow> {
   }
 }
 
+class $BookClassificationsTable extends BookClassifications
+    with TableInfo<$BookClassificationsTable, BookClassificationRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BookClassificationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'bookKey',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _categoryIdMeta = const VerificationMeta(
+    'categoryId',
+  );
+  @override
+  late final GeneratedColumn<String> categoryId = GeneratedColumn<String>(
+    'categoryId',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _tagsJsonMeta = const VerificationMeta(
+    'tagsJson',
+  );
+  @override
+  late final GeneratedColumn<String> tagsJson = GeneratedColumn<String>(
+    'tagsJson',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('rule'),
+  );
+  static const VerificationMeta _confidenceMeta = const VerificationMeta(
+    'confidence',
+  );
+  @override
+  late final GeneratedColumn<double> confidence = GeneratedColumn<double>(
+    'confidence',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lockedMeta = const VerificationMeta('locked');
+  @override
+  late final GeneratedColumn<bool> locked = GeneratedColumn<bool>(
+    'locked',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("locked" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _taxonomyVersionMeta = const VerificationMeta(
+    'taxonomyVersion',
+  );
+  @override
+  late final GeneratedColumn<int> taxonomyVersion = GeneratedColumn<int>(
+    'taxonomyVersion',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updatedAt',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookKey,
+    categoryId,
+    tagsJson,
+    source,
+    confidence,
+    locked,
+    taxonomyVersion,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'book_classifications';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BookClassificationRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('bookKey')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['bookKey']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('categoryId')) {
+      context.handle(
+        _categoryIdMeta,
+        categoryId.isAcceptableOrUnknown(data['categoryId']!, _categoryIdMeta),
+      );
+    }
+    if (data.containsKey('tagsJson')) {
+      context.handle(
+        _tagsJsonMeta,
+        tagsJson.isAcceptableOrUnknown(data['tagsJson']!, _tagsJsonMeta),
+      );
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    }
+    if (data.containsKey('confidence')) {
+      context.handle(
+        _confidenceMeta,
+        confidence.isAcceptableOrUnknown(data['confidence']!, _confidenceMeta),
+      );
+    }
+    if (data.containsKey('locked')) {
+      context.handle(
+        _lockedMeta,
+        locked.isAcceptableOrUnknown(data['locked']!, _lockedMeta),
+      );
+    }
+    if (data.containsKey('taxonomyVersion')) {
+      context.handle(
+        _taxonomyVersionMeta,
+        taxonomyVersion.isAcceptableOrUnknown(
+          data['taxonomyVersion']!,
+          _taxonomyVersionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updatedAt')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updatedAt']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookKey};
+  @override
+  BookClassificationRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BookClassificationRow(
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}bookKey'],
+      )!,
+      categoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}categoryId'],
+      ),
+      tagsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tagsJson'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      confidence: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}confidence'],
+      ),
+      locked: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}locked'],
+      )!,
+      taxonomyVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}taxonomyVersion'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updatedAt'],
+      )!,
+    );
+  }
+
+  @override
+  $BookClassificationsTable createAlias(String alias) {
+    return $BookClassificationsTable(attachedDatabase, alias);
+  }
+}
+
+class BookClassificationRow extends DataClass
+    implements Insertable<BookClassificationRow> {
+  final String bookKey;
+  final String? categoryId;
+  final String tagsJson;
+  final String source;
+  final double? confidence;
+  final bool locked;
+  final int? taxonomyVersion;
+  final int updatedAt;
+  const BookClassificationRow({
+    required this.bookKey,
+    this.categoryId,
+    required this.tagsJson,
+    required this.source,
+    this.confidence,
+    required this.locked,
+    this.taxonomyVersion,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['bookKey'] = Variable<String>(bookKey);
+    if (!nullToAbsent || categoryId != null) {
+      map['categoryId'] = Variable<String>(categoryId);
+    }
+    map['tagsJson'] = Variable<String>(tagsJson);
+    map['source'] = Variable<String>(source);
+    if (!nullToAbsent || confidence != null) {
+      map['confidence'] = Variable<double>(confidence);
+    }
+    map['locked'] = Variable<bool>(locked);
+    if (!nullToAbsent || taxonomyVersion != null) {
+      map['taxonomyVersion'] = Variable<int>(taxonomyVersion);
+    }
+    map['updatedAt'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  BookClassificationsCompanion toCompanion(bool nullToAbsent) {
+    return BookClassificationsCompanion(
+      bookKey: Value(bookKey),
+      categoryId: categoryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(categoryId),
+      tagsJson: Value(tagsJson),
+      source: Value(source),
+      confidence: confidence == null && nullToAbsent
+          ? const Value.absent()
+          : Value(confidence),
+      locked: Value(locked),
+      taxonomyVersion: taxonomyVersion == null && nullToAbsent
+          ? const Value.absent()
+          : Value(taxonomyVersion),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory BookClassificationRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BookClassificationRow(
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      categoryId: serializer.fromJson<String?>(json['categoryId']),
+      tagsJson: serializer.fromJson<String>(json['tagsJson']),
+      source: serializer.fromJson<String>(json['source']),
+      confidence: serializer.fromJson<double?>(json['confidence']),
+      locked: serializer.fromJson<bool>(json['locked']),
+      taxonomyVersion: serializer.fromJson<int?>(json['taxonomyVersion']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookKey': serializer.toJson<String>(bookKey),
+      'categoryId': serializer.toJson<String?>(categoryId),
+      'tagsJson': serializer.toJson<String>(tagsJson),
+      'source': serializer.toJson<String>(source),
+      'confidence': serializer.toJson<double?>(confidence),
+      'locked': serializer.toJson<bool>(locked),
+      'taxonomyVersion': serializer.toJson<int?>(taxonomyVersion),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  BookClassificationRow copyWith({
+    String? bookKey,
+    Value<String?> categoryId = const Value.absent(),
+    String? tagsJson,
+    String? source,
+    Value<double?> confidence = const Value.absent(),
+    bool? locked,
+    Value<int?> taxonomyVersion = const Value.absent(),
+    int? updatedAt,
+  }) => BookClassificationRow(
+    bookKey: bookKey ?? this.bookKey,
+    categoryId: categoryId.present ? categoryId.value : this.categoryId,
+    tagsJson: tagsJson ?? this.tagsJson,
+    source: source ?? this.source,
+    confidence: confidence.present ? confidence.value : this.confidence,
+    locked: locked ?? this.locked,
+    taxonomyVersion: taxonomyVersion.present
+        ? taxonomyVersion.value
+        : this.taxonomyVersion,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  BookClassificationRow copyWithCompanion(BookClassificationsCompanion data) {
+    return BookClassificationRow(
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      categoryId: data.categoryId.present
+          ? data.categoryId.value
+          : this.categoryId,
+      tagsJson: data.tagsJson.present ? data.tagsJson.value : this.tagsJson,
+      source: data.source.present ? data.source.value : this.source,
+      confidence: data.confidence.present
+          ? data.confidence.value
+          : this.confidence,
+      locked: data.locked.present ? data.locked.value : this.locked,
+      taxonomyVersion: data.taxonomyVersion.present
+          ? data.taxonomyVersion.value
+          : this.taxonomyVersion,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BookClassificationRow(')
+          ..write('bookKey: $bookKey, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('tagsJson: $tagsJson, ')
+          ..write('source: $source, ')
+          ..write('confidence: $confidence, ')
+          ..write('locked: $locked, ')
+          ..write('taxonomyVersion: $taxonomyVersion, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    bookKey,
+    categoryId,
+    tagsJson,
+    source,
+    confidence,
+    locked,
+    taxonomyVersion,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BookClassificationRow &&
+          other.bookKey == this.bookKey &&
+          other.categoryId == this.categoryId &&
+          other.tagsJson == this.tagsJson &&
+          other.source == this.source &&
+          other.confidence == this.confidence &&
+          other.locked == this.locked &&
+          other.taxonomyVersion == this.taxonomyVersion &&
+          other.updatedAt == this.updatedAt);
+}
+
+class BookClassificationsCompanion
+    extends UpdateCompanion<BookClassificationRow> {
+  final Value<String> bookKey;
+  final Value<String?> categoryId;
+  final Value<String> tagsJson;
+  final Value<String> source;
+  final Value<double?> confidence;
+  final Value<bool> locked;
+  final Value<int?> taxonomyVersion;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const BookClassificationsCompanion({
+    this.bookKey = const Value.absent(),
+    this.categoryId = const Value.absent(),
+    this.tagsJson = const Value.absent(),
+    this.source = const Value.absent(),
+    this.confidence = const Value.absent(),
+    this.locked = const Value.absent(),
+    this.taxonomyVersion = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  BookClassificationsCompanion.insert({
+    required String bookKey,
+    this.categoryId = const Value.absent(),
+    this.tagsJson = const Value.absent(),
+    this.source = const Value.absent(),
+    this.confidence = const Value.absent(),
+    this.locked = const Value.absent(),
+    this.taxonomyVersion = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : bookKey = Value(bookKey);
+  static Insertable<BookClassificationRow> custom({
+    Expression<String>? bookKey,
+    Expression<String>? categoryId,
+    Expression<String>? tagsJson,
+    Expression<String>? source,
+    Expression<double>? confidence,
+    Expression<bool>? locked,
+    Expression<int>? taxonomyVersion,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookKey != null) 'bookKey': bookKey,
+      if (categoryId != null) 'categoryId': categoryId,
+      if (tagsJson != null) 'tagsJson': tagsJson,
+      if (source != null) 'source': source,
+      if (confidence != null) 'confidence': confidence,
+      if (locked != null) 'locked': locked,
+      if (taxonomyVersion != null) 'taxonomyVersion': taxonomyVersion,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  BookClassificationsCompanion copyWith({
+    Value<String>? bookKey,
+    Value<String?>? categoryId,
+    Value<String>? tagsJson,
+    Value<String>? source,
+    Value<double?>? confidence,
+    Value<bool>? locked,
+    Value<int?>? taxonomyVersion,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return BookClassificationsCompanion(
+      bookKey: bookKey ?? this.bookKey,
+      categoryId: categoryId ?? this.categoryId,
+      tagsJson: tagsJson ?? this.tagsJson,
+      source: source ?? this.source,
+      confidence: confidence ?? this.confidence,
+      locked: locked ?? this.locked,
+      taxonomyVersion: taxonomyVersion ?? this.taxonomyVersion,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookKey.present) {
+      map['bookKey'] = Variable<String>(bookKey.value);
+    }
+    if (categoryId.present) {
+      map['categoryId'] = Variable<String>(categoryId.value);
+    }
+    if (tagsJson.present) {
+      map['tagsJson'] = Variable<String>(tagsJson.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (confidence.present) {
+      map['confidence'] = Variable<double>(confidence.value);
+    }
+    if (locked.present) {
+      map['locked'] = Variable<bool>(locked.value);
+    }
+    if (taxonomyVersion.present) {
+      map['taxonomyVersion'] = Variable<int>(taxonomyVersion.value);
+    }
+    if (updatedAt.present) {
+      map['updatedAt'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BookClassificationsCompanion(')
+          ..write('bookKey: $bookKey, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('tagsJson: $tagsJson, ')
+          ..write('source: $source, ')
+          ..write('confidence: $confidence, ')
+          ..write('locked: $locked, ')
+          ..write('taxonomyVersion: $taxonomyVersion, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -15464,6 +16139,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $BookFingerprintsTable bookFingerprints = $BookFingerprintsTable(
     this,
   );
+  late final $BookClassificationsTable bookClassifications =
+      $BookClassificationsTable(this);
   late final BookDao bookDao = BookDao(this as AppDatabase);
   late final ChapterDao chapterDao = ChapterDao(this as AppDatabase);
   late final BookSourceDao bookSourceDao = BookSourceDao(this as AppDatabase);
@@ -15493,6 +16170,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final ContentQualityDao contentQualityDao = ContentQualityDao(
     this as AppDatabase,
   );
+  late final BookClassificationDao bookClassificationDao =
+      BookClassificationDao(this as AppDatabase);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -15525,6 +16204,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     chapterVerificationCaches,
     sourceQualityStats,
     bookFingerprints,
+    bookClassifications,
   ];
 }
 
@@ -15559,6 +16239,10 @@ typedef $$BooksTableCreateCompanionBuilder = BooksCompanion Function({
   Value<int> durChapterTime,
   Value<int> progressTime,
   Value<String?> wordCount,
+  Value<int?> wordCountInt,
+  Value<String?> shelfStatus,
+  Value<bool> shelfStatusLocked,
+  Value<int?> metadataEnrichedAt,
   Value<bool> canUpdate,
   Value<int> order,
   Value<int> originOrder,
@@ -15600,6 +16284,10 @@ typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
   Value<int> durChapterTime,
   Value<int> progressTime,
   Value<String?> wordCount,
+  Value<int?> wordCountInt,
+  Value<String?> shelfStatus,
+  Value<bool> shelfStatusLocked,
+  Value<int?> metadataEnrichedAt,
   Value<bool> canUpdate,
   Value<int> order,
   Value<int> originOrder,
@@ -15770,6 +16458,26 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
 
   ColumnFilters<String> get wordCount => $composableBuilder(
     column: $table.wordCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get wordCountInt => $composableBuilder(
+    column: $table.wordCountInt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get shelfStatus => $composableBuilder(
+    column: $table.shelfStatus,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get shelfStatusLocked => $composableBuilder(
+    column: $table.shelfStatusLocked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get metadataEnrichedAt => $composableBuilder(
+    column: $table.metadataEnrichedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -15974,6 +16682,26 @@ class $$BooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get wordCountInt => $composableBuilder(
+    column: $table.wordCountInt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get shelfStatus => $composableBuilder(
+    column: $table.shelfStatus,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get shelfStatusLocked => $composableBuilder(
+    column: $table.shelfStatusLocked,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get metadataEnrichedAt => $composableBuilder(
+    column: $table.metadataEnrichedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get canUpdate => $composableBuilder(
     column: $table.canUpdate,
     builder: (column) => ColumnOrderings(column),
@@ -16149,6 +16877,26 @@ class $$BooksTableAnnotationComposer
   GeneratedColumn<String> get wordCount =>
       $composableBuilder(column: $table.wordCount, builder: (column) => column);
 
+  GeneratedColumn<int> get wordCountInt => $composableBuilder(
+    column: $table.wordCountInt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get shelfStatus => $composableBuilder(
+    column: $table.shelfStatus,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get shelfStatusLocked => $composableBuilder(
+    column: $table.shelfStatusLocked,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get metadataEnrichedAt => $composableBuilder(
+    column: $table.metadataEnrichedAt,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<bool> get canUpdate =>
       $composableBuilder(column: $table.canUpdate, builder: (column) => column);
 
@@ -16241,6 +16989,10 @@ class $$BooksTableTableManager
                 Value<int> durChapterTime = const Value.absent(),
                 Value<int> progressTime = const Value.absent(),
                 Value<String?> wordCount = const Value.absent(),
+                Value<int?> wordCountInt = const Value.absent(),
+                Value<String?> shelfStatus = const Value.absent(),
+                Value<bool> shelfStatusLocked = const Value.absent(),
+                Value<int?> metadataEnrichedAt = const Value.absent(),
                 Value<bool> canUpdate = const Value.absent(),
                 Value<int> order = const Value.absent(),
                 Value<int> originOrder = const Value.absent(),
@@ -16281,6 +17033,10 @@ class $$BooksTableTableManager
                 durChapterTime: durChapterTime,
                 progressTime: progressTime,
                 wordCount: wordCount,
+                wordCountInt: wordCountInt,
+                shelfStatus: shelfStatus,
+                shelfStatusLocked: shelfStatusLocked,
+                metadataEnrichedAt: metadataEnrichedAt,
                 canUpdate: canUpdate,
                 order: order,
                 originOrder: originOrder,
@@ -16323,6 +17079,10 @@ class $$BooksTableTableManager
                 Value<int> durChapterTime = const Value.absent(),
                 Value<int> progressTime = const Value.absent(),
                 Value<String?> wordCount = const Value.absent(),
+                Value<int?> wordCountInt = const Value.absent(),
+                Value<String?> shelfStatus = const Value.absent(),
+                Value<bool> shelfStatusLocked = const Value.absent(),
+                Value<int?> metadataEnrichedAt = const Value.absent(),
                 Value<bool> canUpdate = const Value.absent(),
                 Value<int> order = const Value.absent(),
                 Value<int> originOrder = const Value.absent(),
@@ -16363,6 +17123,10 @@ class $$BooksTableTableManager
                 durChapterTime: durChapterTime,
                 progressTime: progressTime,
                 wordCount: wordCount,
+                wordCountInt: wordCountInt,
+                shelfStatus: shelfStatus,
+                shelfStatusLocked: shelfStatusLocked,
+                metadataEnrichedAt: metadataEnrichedAt,
                 canUpdate: canUpdate,
                 order: order,
                 originOrder: originOrder,
@@ -24730,6 +25494,296 @@ typedef $$BookFingerprintsTableProcessedTableManager =
       BookFingerprintRow,
       PrefetchHooks Function()
     >;
+typedef $$BookClassificationsTableCreateCompanionBuilder =
+    BookClassificationsCompanion Function({
+      required String bookKey,
+      Value<String?> categoryId,
+      Value<String> tagsJson,
+      Value<String> source,
+      Value<double?> confidence,
+      Value<bool> locked,
+      Value<int?> taxonomyVersion,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$BookClassificationsTableUpdateCompanionBuilder =
+    BookClassificationsCompanion Function({
+      Value<String> bookKey,
+      Value<String?> categoryId,
+      Value<String> tagsJson,
+      Value<String> source,
+      Value<double?> confidence,
+      Value<bool> locked,
+      Value<int?> taxonomyVersion,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$BookClassificationsTableFilterComposer
+    extends Composer<_$AppDatabase, $BookClassificationsTable> {
+  $$BookClassificationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get locked => $composableBuilder(
+    column: $table.locked,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get taxonomyVersion => $composableBuilder(
+    column: $table.taxonomyVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BookClassificationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $BookClassificationsTable> {
+  $$BookClassificationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get tagsJson => $composableBuilder(
+    column: $table.tagsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get locked => $composableBuilder(
+    column: $table.locked,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get taxonomyVersion => $composableBuilder(
+    column: $table.taxonomyVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BookClassificationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $BookClassificationsTable> {
+  $$BookClassificationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get tagsJson =>
+      $composableBuilder(column: $table.tagsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<double> get confidence => $composableBuilder(
+    column: $table.confidence,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get locked =>
+      $composableBuilder(column: $table.locked, builder: (column) => column);
+
+  GeneratedColumn<int> get taxonomyVersion => $composableBuilder(
+    column: $table.taxonomyVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$BookClassificationsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $BookClassificationsTable,
+          BookClassificationRow,
+          $$BookClassificationsTableFilterComposer,
+          $$BookClassificationsTableOrderingComposer,
+          $$BookClassificationsTableAnnotationComposer,
+          $$BookClassificationsTableCreateCompanionBuilder,
+          $$BookClassificationsTableUpdateCompanionBuilder,
+          (
+            BookClassificationRow,
+            BaseReferences<
+              _$AppDatabase,
+              $BookClassificationsTable,
+              BookClassificationRow
+            >,
+          ),
+          BookClassificationRow,
+          PrefetchHooks Function()
+        > {
+  $$BookClassificationsTableTableManager(
+    _$AppDatabase db,
+    $BookClassificationsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BookClassificationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BookClassificationsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$BookClassificationsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> bookKey = const Value.absent(),
+                Value<String?> categoryId = const Value.absent(),
+                Value<String> tagsJson = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<double?> confidence = const Value.absent(),
+                Value<bool> locked = const Value.absent(),
+                Value<int?> taxonomyVersion = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => BookClassificationsCompanion(
+                bookKey: bookKey,
+                categoryId: categoryId,
+                tagsJson: tagsJson,
+                source: source,
+                confidence: confidence,
+                locked: locked,
+                taxonomyVersion: taxonomyVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookKey,
+                Value<String?> categoryId = const Value.absent(),
+                Value<String> tagsJson = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<double?> confidence = const Value.absent(),
+                Value<bool> locked = const Value.absent(),
+                Value<int?> taxonomyVersion = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => BookClassificationsCompanion.insert(
+                bookKey: bookKey,
+                categoryId: categoryId,
+                tagsJson: tagsJson,
+                source: source,
+                confidence: confidence,
+                locked: locked,
+                taxonomyVersion: taxonomyVersion,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BookClassificationsTable, BookClassificationRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $BookClassificationsTable,
+                    BookClassificationRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BookClassificationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $BookClassificationsTable,
+      BookClassificationRow,
+      $$BookClassificationsTableFilterComposer,
+      $$BookClassificationsTableOrderingComposer,
+      $$BookClassificationsTableAnnotationComposer,
+      $$BookClassificationsTableCreateCompanionBuilder,
+      $$BookClassificationsTableUpdateCompanionBuilder,
+      (
+        BookClassificationRow,
+        BaseReferences<
+          _$AppDatabase,
+          $BookClassificationsTable,
+          BookClassificationRow
+        >,
+      ),
+      BookClassificationRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -24797,4 +25851,6 @@ class $AppDatabaseManager {
       $$SourceQualityStatsTableTableManager(_db, _db.sourceQualityStats);
   $$BookFingerprintsTableTableManager get bookFingerprints =>
       $$BookFingerprintsTableTableManager(_db, _db.bookFingerprints);
+  $$BookClassificationsTableTableManager get bookClassifications =>
+      $$BookClassificationsTableTableManager(_db, _db.bookClassifications);
 }

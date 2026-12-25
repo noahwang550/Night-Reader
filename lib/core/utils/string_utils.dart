@@ -237,6 +237,9 @@ class StringUtils {
     return '$words字';
   }
 
+  /// 把整數字數格式化成「12.3萬字」「3.2千字」「980字」；0 或負數是空字串。
+  static String formatWordCountInt(int words) => _formatIntWordCount(words);
+
   /// 日期、時刻與「3 小時前」這類更新時間。
   static final _datePattern = RegExp(
     r'\d{4}\s*[-/年]\s*\d{1,2}|\d{4}\.\d{1,2}\.\d{1,2}|'
