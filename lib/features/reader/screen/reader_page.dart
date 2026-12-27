@@ -4,10 +4,14 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
+import 'package:dio/dio.dart';
+import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/content_quality/reader_error_diagnoser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/screen/reader_quality_banner.dart';
+import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
@@ -127,6 +131,7 @@ class _ReaderPageState extends State<ReaderPage>
     remedy: _remedy,
     changeSource: _changeSource,
     showNotice: _showNotice,
+    recheckChapter: _recheckCurrentChapter,
     retire: () {
       _host.retire();
       _progressSync.retire();
@@ -1221,6 +1226,97 @@ class _ReaderPageState extends State<ReaderPage>
     } catch (error) {
       _showNotice('換源取得本章失敗：$error');
     }
+  }
+
+  /// 「更多」的「檢查本章正文」：使用者要求時才重新判定已存正文，
+  /// 不看先前快取；跑在提示框裡可取消，結果用提示與上方橫幅呈現。
+  Future<void> _recheckCurrentChapter() async {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    final repository = runtime.repository;
+    if (repository.integrityService == null) {
+      _showNotice('這本書沒有正文檢查服務');
+      return;
+    }
+    final index = _chapterInfo.currentChapterIndex(runtime);
+    final chapter = _chapterInfo.chapterAt(index);
+    if (chapter == null) {
+      _showNotice('找不到章節');
+      return;
+    }
+    final cancel = CancelToken();
+    final dialog = showClosableAppAlert<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context, setState) => PopScope(
+        canPop: false,
+        child: AppAlert<bool>(
+          title: '檢查本章正文',
+          content: const SyncProgressView(value: null, label: '正在重新檢查已存正文…'),
+          actions: [
+            AppAlertAction(
+              label: cancel.isCancelled ? '正在停止…' : '取消',
+              value: true,
+              enabled: !cancel.isCancelled,
+            ),
+          ],
+          onAction: (_) => setState(cancel.cancel),
+        ),
+      ),
+    );
+    ChapterInspectionOutcome? outcome;
+    Object? failure;
+    var cancelled = false;
+    try {
+      outcome = await repository.recheckChapter(index, cancelToken: cancel);
+    } on ChapterCheckCancelledException {
+      cancelled = true;
+    } catch (error) {
+      failure = error;
+    } finally {
+      dialog.close();
+      await dialog.closed;
+    }
+    if (!mounted) return;
+    if (cancelled || cancel.isCancelled) {
+      _showNotice('已取消檢查本章');
+      return;
+    }
+    if (failure != null) {
+      _showNotice('檢查本章失敗：$failure');
+      return;
+    }
+    final summary = outcome!.summary;
+    if (outcome.repairedNow) {
+      // 閱讀器收到 qualityUpdates 的 repaired 後會照原位重載修復版正文。
+      _showNotice('檢查完成：本章正文異常，已自動修復');
+      return;
+    }
+    if (summary.repaired) {
+      _showNotice('檢查完成：本章已是修復版本');
+      return;
+    }
+    if (!summary.isAbnormal) {
+      _showNotice('檢查完成：未發現正文異常');
+      return;
+    }
+    if (!summary.hasRawSnapshot) {
+      _showNotice(
+        '檢查完成：本章正文異常（${summary.primaryReason}），缺少原始頁面快照，可重新取得或換源',
+        action: (
+          label: '處理',
+          onPressed: () => unawaited(_showRepairPanelForCurrent()),
+        ),
+      );
+      return;
+    }
+    _showNotice(
+      '檢查完成：本章正文異常（${summary.primaryReason}）',
+      action: (
+        label: '處理',
+        onPressed: () => unawaited(_showRepairPanelForCurrent()),
+      ),
+    );
   }
 
   void _openChapterWeb() {
