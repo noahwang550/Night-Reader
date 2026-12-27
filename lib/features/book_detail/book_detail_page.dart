@@ -27,8 +27,11 @@ import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
+import 'package:night_reader/core/content_quality/source_quality_health.dart';
+import 'package:night_reader/features/content_quality/book_batch_check_sheet.dart';
 import 'package:night_reader/features/content_quality/book_quality_card.dart';
 import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
+import 'package:night_reader/features/content_quality/source_health_card.dart';
 import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
@@ -92,6 +95,7 @@ class BookDetailPage extends StatefulWidget {
 enum _MenuAction {
   readingStatus,
   checkUpdate,
+  batchCheck,
   autoUpdate,
   download,
   changeCover,
@@ -497,6 +501,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     return [
       _buildSourceIssueSliver(context),
       _buildQualitySliver(context),
+      _buildSourceHealthSliver(context),
       _buildDetailsSliver(context),
       _buildIntroSliver(context),
       SliverToBoxAdapter(child: SizedBox(key: _tocKey)),
@@ -558,6 +563,8 @@ class _BookDetailPageState extends State<BookDetailPage>
               child: BookQualityCard(
                 overview: overview,
                 onOpen: () => unawaited(_showQualityPanel(context, provider)),
+                onBatchCheck: () =>
+                    unawaited(_showBatchCheckSheet(context, provider)),
                 onWholeBookSwitch: provider.book.isLocal
                     ? null
                     : () => _showChangeSourceDialog(context, provider),
@@ -566,6 +573,61 @@ class _BookDetailPageState extends State<BookDetailPage>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSourceHealthSliver(BuildContext context) {
+    return Selector<
+      BookDetailProvider,
+      ({SourceQualityHealth? health, String sourceName, bool local})
+    >(
+      selector: (_, provider) => (
+        health: provider.sourceHealth,
+        sourceName: provider.book.originName,
+        local: provider.book.isLocal,
+      ),
+      builder: (context, state, _) {
+        final health = state.health;
+        if (health == null || state.local) {
+          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        }
+        final provider = context.read<BookDetailProvider>();
+        return SliverFadeIn(
+          key: const ValueKey('source-quality'),
+          sliver: SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+              child: SourceHealthCard(
+                health: health,
+                sourceName: state.sourceName,
+                onSwitchSource: () =>
+                    _showChangeSourceDialog(context, provider),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showBatchCheckSheet(
+    BuildContext context,
+    BookDetailProvider provider,
+  ) async {
+    final integrity = provider.integrityService;
+    if (integrity == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: UiText('這本書沒有正文檢查服務')));
+      return;
+    }
+    await showBookBatchCheckSheet(
+      context: context,
+      book: provider.book,
+      integrity: integrity,
+      onOpenChapter: (summary) =>
+          _openChapterRepair(context, provider, summary),
+      onFinished: () => provider.loadQualityOverview(force: true),
     );
   }
 
@@ -874,6 +936,12 @@ class _BookDetailPageState extends State<BookDetailPage>
                 enabled: !shape.local && !shape.checkingUpdate,
               ),
               GlassMenuItem(
+                value: _MenuAction.batchCheck,
+                label: '批次檢查正文',
+                icon: Icons.fact_check_outlined,
+                enabled: !shape.local && shape.kind == BookSourceKind.novel,
+              ),
+              GlassMenuItem(
                 value: _MenuAction.autoUpdate,
                 label: '自動檢查更新',
                 icon: Icons.autorenew_rounded,
@@ -966,6 +1034,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         }
       case _MenuAction.checkUpdate:
         await _handleCheckUpdate(context, provider);
+      case _MenuAction.batchCheck:
+        await _showBatchCheckSheet(context, provider);
       case _MenuAction.autoUpdate:
         final result = await provider.setCanUpdate(!provider.book.canUpdate);
         if (!context.mounted) return;

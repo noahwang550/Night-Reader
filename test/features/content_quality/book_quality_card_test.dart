@@ -67,4 +67,26 @@ void main() {
     );
     expect(find.text('整本換源'), findsNothing);
   });
+
+  testWidgets('有批次檢查回呼時顯示按鈕', (tester) async {
+    var batch = 0;
+    final overview = BookQualityOverview(
+      totalChecked: 3,
+      items: [_item(1, ContentQualityKind.antiTheft)],
+      updatedAt: DateTime(2026, 12, 23),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BookQualityCard(
+            overview: overview,
+            onOpen: () {},
+            onBatchCheck: () => batch += 1,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('批次檢查'));
+    expect(batch, 1);
+  });
 }
