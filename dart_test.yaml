@@ -6,3 +6,8 @@ tags:
   # tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget
   frame_budget:
     skip: "量測用，平常不跑"
+
+  # 細節檢查（test/polish/）要系統的中文字型；要看時才跑：
+  # flutter test --run-skipped -t polish test/polish
+  polish:
+    skip: "要中文字型，平常不跑"
