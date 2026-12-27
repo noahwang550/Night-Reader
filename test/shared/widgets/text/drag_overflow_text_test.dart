@@ -688,9 +688,7 @@ void main() {
       testWidgets(
         'a whole-glyph edge never cuts a joined letter ($direction)',
         skip:
-            Platform.isWindows || (arabicFontPath?.contains('DejaVu') ?? false)
-            ? '系統字形度量與測試假設不同'
-            : false,
+            Platform.isWindows || (arabicFontPath?.contains('DejaVu') ?? false),
         (tester) async {
           const style = TextStyle(
             fontFamily: arabicFont,
