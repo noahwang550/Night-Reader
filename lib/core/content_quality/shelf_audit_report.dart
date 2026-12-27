@@ -32,6 +32,7 @@ class ShelfAuditProblem {
     this.severity = ShelfAuditSeverity.blocking,
     this.canAutoFix = false,
     this.canChangeSource = true,
+    this.repairError,
   });
 
   final ShelfAuditIssue kind;
@@ -40,12 +41,32 @@ class ShelfAuditProblem {
   final bool canAutoFix;
   final bool canChangeSource;
 
+  /// 上一次修復這個問題失敗的原因（成功修好後會清掉）。
+  final String? repairError;
+
+  String get displayMessage => repairError == null || repairError!.isEmpty
+      ? message
+      : '$message（修復失敗：$repairError）';
+
+  ShelfAuditProblem copyWith({
+    String? repairError,
+    bool clearRepairError = false,
+  }) => ShelfAuditProblem(
+    kind: kind,
+    message: message,
+    severity: severity,
+    canAutoFix: canAutoFix,
+    canChangeSource: canChangeSource,
+    repairError: clearRepairError ? null : (repairError ?? this.repairError),
+  );
+
   Map<String, Object?> toJson() => {
     'kind': kind.name,
     'message': message,
     'severity': severity.name,
     'canAutoFix': canAutoFix,
     'canChangeSource': canChangeSource,
+    if (repairError != null) 'repairError': repairError,
   };
 
   factory ShelfAuditProblem.fromJson(Map<String, dynamic> json) {
@@ -62,6 +83,7 @@ class ShelfAuditProblem {
           : ShelfAuditSeverity.blocking,
       canAutoFix: json['canAutoFix'] == true,
       canChangeSource: json['canChangeSource'] != false,
+      repairError: json['repairError'] as String?,
     );
   }
 }
@@ -77,6 +99,7 @@ class ShelfAuditEntry {
     this.repairedTitle,
     this.ignored = false,
     this.suggestedSourceName,
+    this.durationMs = 0,
   });
 
   final String bookUrl;
@@ -88,6 +111,7 @@ class ShelfAuditEntry {
   final String? repairedTitle;
   final bool ignored;
   final String? suggestedSourceName;
+  final int durationMs;
 
   bool get ok => problems.isEmpty;
   bool get hasBlocking => problems.any(
@@ -104,6 +128,7 @@ class ShelfAuditEntry {
     if (repairedTitle != null) 'repairedTitle': repairedTitle,
     'ignored': ignored,
     if (suggestedSourceName != null) 'suggestedSourceName': suggestedSourceName,
+    if (durationMs > 0) 'durationMs': durationMs,
   };
 
   factory ShelfAuditEntry.fromJson(Map<String, dynamic> json) =>
@@ -120,11 +145,13 @@ class ShelfAuditEntry {
         repairedTitle: json['repairedTitle'] as String?,
         ignored: json['ignored'] == true,
         suggestedSourceName: json['suggestedSourceName'] as String?,
+        durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       );
 
   ShelfAuditEntry copyWith({
     bool? ignored,
     List<ShelfAuditProblem>? problems,
+    int? durationMs,
   }) => ShelfAuditEntry(
     bookUrl: bookUrl,
     name: name,
@@ -135,6 +162,7 @@ class ShelfAuditEntry {
     repairedTitle: repairedTitle,
     ignored: ignored ?? this.ignored,
     suggestedSourceName: suggestedSourceName,
+    durationMs: durationMs ?? this.durationMs,
   );
 }
 

@@ -46,6 +46,14 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
   int _done = 0;
   int _total = 0;
   bool _cancelled = false;
+  bool _paused = false;
+  bool _repairing = false;
+  bool _repairCancelled = false;
+  int _repairDone = 0;
+  int _repairTotal = 0;
+  int _repairFixed = 0;
+  int _repairFailed = 0;
+  String? _repairSummary;
   final Set<String> _busy = <String>{};
   final Set<String> _ignored = <String>{};
 
@@ -74,17 +82,25 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
     await _runAudit();
   }
 
-  Future<void> _runAudit() async {
-    if (_running) return;
+  Future<void> _runAudit({bool forceRecheck = false}) async {
+    if (_running || _repairing) return;
     setState(() {
       _running = true;
       _done = 0;
       _total = widget.provider.books.length;
       _cancelled = false;
+      _paused = false;
+      _repairSummary = null;
     });
     try {
       final report = await widget.service.auditAll(
+        forceRecheck: forceRecheck,
         isCancelled: () => _cancelled || !mounted,
+        isPaused: () => _paused || !mounted,
+        onReport: (partial) {
+          if (!mounted) return;
+          setState(() => _report = partial);
+        },
         onProgress: (done, total) {
           if (!mounted) return;
           setState(() {
@@ -128,30 +144,95 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
     final book = _findBook(entry.bookUrl);
     if (book == null) return;
     await _withEntryBusy(entry.bookUrl, () async {
-      final outcome = await widget.service.autoFix(book);
+      final outcome = await widget.service.autoFix(book, entry: entry);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: UiText(outcome.message)));
+      if (outcome.entry != null) {
+        _replaceEntry(entry.bookUrl, outcome.entry!);
+      }
       await widget.provider.loadBooks();
       if (!mounted) return;
-      final updated = _findBook(book.bookUrl);
-      if (updated != null) {
-        final refreshed = await widget.service.auditBook(
-          updated,
-          ignored: _ignored.contains(updated.bookUrl),
-        );
-        _replaceEntry(refreshed);
+      if (outcome.entry == null) {
+        final updated = _findBook(book.bookUrl);
+        if (updated != null) {
+          final refreshed = await widget.service.auditBook(
+            updated,
+            ignored: _ignored.contains(updated.bookUrl),
+            forceRecheck: true,
+          );
+          _replaceEntry(entry.bookUrl, refreshed);
+        }
       }
     });
   }
 
-  void _replaceEntry(ShelfAuditEntry entry) {
+  Future<void> _repairAll() async {
+    final report = _report;
+    if (report == null || _running || _repairing) return;
+    final fixable = report.problems.where((entry) => !entry.ignored).toList();
+    if (fixable.isEmpty) return;
+    setState(() {
+      _repairing = true;
+      _repairCancelled = false;
+      _paused = false;
+      _repairDone = 0;
+      _repairTotal = fixable.length;
+      _repairFixed = 0;
+      _repairFailed = 0;
+      _repairSummary = null;
+    });
+    try {
+      final result = await widget.service.repairAll(
+        report,
+        isCancelled: () => _repairCancelled || !mounted,
+        isPaused: () => _paused || !mounted,
+        onProgress: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _repairDone = done;
+            _repairTotal = total;
+          });
+        },
+        onReport: (partial) {
+          if (!mounted) return;
+          setState(() => _report = partial);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _report = result.report;
+        _repairFixed = result.fixedCount;
+        _repairFailed = result.failedCount;
+        _repairSummary =
+            '全部修復${result.cancelled ? '（已取消）' : ''}：成功 ${result.fixedCount} 本，失敗 ${result.failedCount} 本';
+      });
+      await widget.provider.loadBooks();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: UiText(_repairSummary!)));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: UiText('全部修復失敗：$error')));
+    } finally {
+      if (mounted) setState(() => _repairing = false);
+    }
+  }
+
+  void _replaceEntry(String oldBookUrl, ShelfAuditEntry entry) {
     final report = _report;
     if (!mounted || report == null) return;
-    final entries = [
-      for (final item in report.entries)
-        item.bookUrl == entry.bookUrl ? entry : item,
-    ];
+    final entries = <ShelfAuditEntry>[];
+    for (final item in report.entries) {
+      if (item.bookUrl == oldBookUrl || item.bookUrl == entry.bookUrl) {
+        if (!entries.any((existing) => existing.bookUrl == entry.bookUrl)) {
+          entries.add(entry);
+        }
+      } else {
+        entries.add(item);
+      }
+    }
     final updated = ShelfAuditReport(
       startedAt: report.startedAt,
       finishedAt: DateTime.now().millisecondsSinceEpoch,
@@ -193,7 +274,7 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
       if (!mounted) return;
       final report = _report;
       if (report != null) {
-        _replaceEntry(entry.copyWith(problems: const []));
+        _replaceEntry(entry.bookUrl, entry.copyWith(problems: const []));
       }
     });
   }
@@ -210,7 +291,7 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
           _ignored.remove(entry.bookUrl);
         }
       });
-      _replaceEntry(entry.copyWith(ignored: next));
+      _replaceEntry(entry.bookUrl, entry.copyWith(ignored: next));
     });
   }
 
@@ -222,17 +303,59 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
     return AppBottomSheet(
       title: '書架檢查',
       maxHeightFactor: 0.86,
-      trailing: GlassTextButton(
-        label: _running ? '檢查中…' : '重新檢查',
-        onPressed: _running ? null : _runAudit,
-      ),
+      trailing: _repairing
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassTextButton(
+                  label: _paused ? '繼續' : '暫停',
+                  onPressed: _repairCancelled
+                      ? null
+                      : () => setState(() => _paused = !_paused),
+                ),
+                const SizedBox(width: 4),
+                GlassTextButton(
+                  label: _repairCancelled ? '取消中…' : '取消',
+                  destructive: true,
+                  onPressed: _repairCancelled
+                      ? null
+                      : () => setState(() => _repairCancelled = true),
+                ),
+              ],
+            )
+          : _running
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassTextButton(
+                  label: _paused ? '繼續' : '暫停',
+                  onPressed: _cancelled
+                      ? null
+                      : () => setState(() => _paused = !_paused),
+                ),
+                const SizedBox(width: 4),
+                GlassTextButton(
+                  label: '取消',
+                  destructive: true,
+                  onPressed: _cancelled
+                      ? null
+                      : () => setState(() => _cancelled = true),
+                ),
+              ],
+            )
+          : GlassTextButton(
+              label: '重新檢查',
+              onPressed: () => unawaited(_runAudit(forceRecheck: true)),
+            ),
       children: [
         GroupedSection(
           topGap: 0,
           children: [
             GroupedRow(
-              title: _running
-                  ? '正在檢查 $_done / $_total'
+              title: _repairing
+                  ? '正在修復 $_repairDone / $_repairTotal（成功 $_repairFixed，失敗 $_repairFailed）'
+                  : _running
+                  ? (_paused ? '已暫停 $_done / $_total' : '正在檢查 $_done / $_total')
                   : report == null
                   ? '尚未檢查'
                   : report.allClean
@@ -241,6 +364,12 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
               translateTitle: false,
               showChevron: false,
             ),
+            if (!_running && !_repairing && _repairSummary != null)
+              GroupedRow(
+                title: _repairSummary!,
+                translateTitle: false,
+                showChevron: false,
+              ),
           ],
         ),
         if (_running)
@@ -248,6 +377,25 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: LinearProgressIndicator(
               value: _total == 0 ? null : _done / _total,
+            ),
+          ),
+        if (_repairing)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: LinearProgressIndicator(
+              value: _repairTotal == 0 ? null : _repairDone / _repairTotal,
+            ),
+          ),
+        if (!_running && !_repairing && report != null && problems.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GlassTextButton(
+                label: '全部自動修復（${problems.length} 本）',
+                emphasized: true,
+                onPressed: () => unawaited(_repairAll()),
+              ),
             ),
           ),
         if (!_running && report != null && problems.isEmpty)
@@ -263,7 +411,7 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
                 title: entry.name.isEmpty ? '（無書名）' : entry.name,
                 subtitle: [
                   if (entry.originName.isNotEmpty) entry.originName,
-                  ...entry.problems.map((problem) => problem.message),
+                  ...entry.problems.map((problem) => problem.displayMessage),
                 ].join('\n'),
                 translateTitle: false,
                 translateSubtitle: false,
@@ -288,21 +436,29 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
                         GlassTextButton(
                           label: '自動修復',
                           emphasized: true,
-                          onPressed: () => unawaited(_autoFix(entry)),
+                          onPressed: _repairing
+                              ? null
+                              : () => unawaited(_autoFix(entry)),
                         ),
                       if (!(_findBook(entry.bookUrl)?.isLocal ?? false))
                         GlassTextButton(
                           label: '換源',
-                          onPressed: () => unawaited(_changeSource(entry)),
+                          onPressed: _repairing
+                              ? null
+                              : () => unawaited(_changeSource(entry)),
                         ),
                       GlassTextButton(
                         label: '移除',
                         destructive: true,
-                        onPressed: () => unawaited(_remove(entry)),
+                        onPressed: _repairing
+                            ? null
+                            : () => unawaited(_remove(entry)),
                       ),
                       GlassTextButton(
                         label: _ignored.contains(entry.bookUrl) ? '取消忽略' : '忽略',
-                        onPressed: () => unawaited(_ignore(entry)),
+                        onPressed: _repairing
+                            ? null
+                            : () => unawaited(_ignore(entry)),
                       ),
                     ],
                   ),
