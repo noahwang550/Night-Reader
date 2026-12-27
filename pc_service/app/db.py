@@ -78,6 +78,24 @@ CREATE TABLE IF NOT EXISTS scans (
     error TEXT
 );
 
+CREATE TABLE IF NOT EXISTS dedupe_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    dry_run INTEGER NOT NULL DEFAULT 0,
+    report_json TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dedupe_ai_cache (
+    cache_key TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    chosen_id INTEGER NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS transfer_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     token_hash TEXT NOT NULL UNIQUE,
@@ -108,6 +126,8 @@ CREATE TABLE IF NOT EXISTS archive_cache (
     entries_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_blobs_stats ON blobs(codec, raw_size, stored_size);
 """
 
 
@@ -126,6 +146,17 @@ class Database:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(books)")}
             if "cover_hash" not in columns:
                 conn.execute("ALTER TABLE books ADD COLUMN cover_hash TEXT")
+            conn.execute(
+                "UPDATE scans SET status='interrupted', finished_at=?, "
+                "error=COALESCE(error, '服务重启，上次扫描已中断') WHERE status='running'",
+                (utcnow_iso(),),
+            )
+            conn.execute(
+                "UPDATE dedupe_runs SET status='interrupted', finished_at=?, "
+                "error=COALESCE(error, '服务重启，上次去重已中断') WHERE status='running'",
+                (utcnow_iso(),),
+            )
+            conn.commit()
             conn.execute("PRAGMA user_version = 2")
 
     @contextmanager

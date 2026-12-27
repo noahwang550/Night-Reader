@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -57,6 +58,10 @@ class Settings:
     max_extract_files: int = DEFAULT_MAX_EXTRACT_FILES
     max_archive_entries: int = DEFAULT_MAX_ARCHIVE_ENTRIES
     calibre_convert: str | None = None
+    delete_originals: bool = False
+    auto_dedupe: bool = False
+    scan_workers: int = field(default_factory=lambda: max(1, min(8, os.cpu_count() or 1)))
+    zstd_level: int = 4
     ai_enabled: bool = False
     ai_base_url: str = ""
     ai_api_key: str = ""
@@ -98,6 +103,10 @@ class Settings:
             max_extract_files=_env_int("PC_SERVICE_MAX_EXTRACT_FILES", DEFAULT_MAX_EXTRACT_FILES),
             max_archive_entries=_env_int("PC_SERVICE_MAX_ARCHIVE_ENTRIES", DEFAULT_MAX_ARCHIVE_ENTRIES),
             calibre_convert=os.environ.get("CALIBRE_EBOOK_CONVERT", "").strip() or None,
+            delete_originals=_env_bool("PC_SERVICE_DELETE_ORIGINALS", False),
+            auto_dedupe=_env_bool("PC_SERVICE_AUTO_DEDUPE", False),
+            scan_workers=max(1, min(32, _env_int("PC_SERVICE_SCAN_WORKERS", max(1, min(8, os.cpu_count() or 1))))),
+            zstd_level=max(1, min(22, _env_int("PC_SERVICE_ZSTD_LEVEL", 4))),
             ai_enabled=_env_bool("PC_SERVICE_AI_ENABLED", False),
             ai_base_url=os.environ.get("PC_SERVICE_AI_BASE_URL", "").strip(),
             ai_api_key=os.environ.get("PC_SERVICE_AI_API_KEY", "").strip(),
@@ -120,6 +129,22 @@ class Settings:
         except (OSError, json.JSONDecodeError):
             return
         ai = data.get("ai")
+        scan = data.get("scan")
+        if isinstance(scan, dict):
+            if os.environ.get("PC_SERVICE_DELETE_ORIGINALS") is None and "delete_originals" in scan:
+                self.delete_originals = bool(scan.get("delete_originals"))
+            if os.environ.get("PC_SERVICE_AUTO_DEDUPE") is None and "auto_dedupe" in scan:
+                self.auto_dedupe = bool(scan.get("auto_dedupe"))
+            if os.environ.get("PC_SERVICE_SCAN_WORKERS") is None and "workers" in scan:
+                try:
+                    self.scan_workers = max(1, min(32, int(scan.get("workers"))))
+                except (TypeError, ValueError):
+                    pass
+            if os.environ.get("PC_SERVICE_ZSTD_LEVEL") is None and "zstd_level" in scan:
+                try:
+                    self.zstd_level = max(1, min(22, int(scan.get("zstd_level"))))
+                except (TypeError, ValueError):
+                    pass
         if isinstance(ai, dict):
             # Env variables win when explicitly provided; file config fills the rest.
             env_enabled = os.environ.get("PC_SERVICE_AI_ENABLED")
@@ -156,6 +181,24 @@ class Settings:
         tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.config_file)
 
+    def save_scan_config(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        existing: dict = {}
+        if self.config_file.exists():
+            try:
+                existing = json.loads(self.config_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                existing = {}
+        scan = existing.get("scan") if isinstance(existing.get("scan"), dict) else {}
+        scan["delete_originals"] = bool(self.delete_originals)
+        scan["auto_dedupe"] = bool(self.auto_dedupe)
+        scan["workers"] = int(self.scan_workers)
+        scan["zstd_level"] = int(self.zstd_level)
+        existing["scan"] = scan
+        tmp = self.config_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.config_file)
+
     @property
     def db_path(self) -> Path:
         """Path of the single portable container (.nrlib)."""
@@ -180,6 +223,57 @@ class Settings:
         if self.public_base_url:
             return self.public_base_url.rstrip("/")
         return f"http://{detect_lan_ip()}:{self.port}"
+
+
+def is_loopback_host(host: str | None) -> bool:
+    """True when *host* only accepts connections from the same machine."""
+    raw = (host or "").strip().lower().strip("[]")
+    if raw in ("", "localhost", "loopback"):
+        return True
+    try:
+        return ipaddress.ip_address(raw).is_loopback
+    except ValueError:
+        return False
+
+
+def network_diagnostics(settings: Settings) -> dict:
+    """Describe listen address, LAN reachability and firewall hints for the UI/health."""
+    listen_host = str(settings.host or "")
+    loopback = is_loopback_host(listen_host)
+    lan_ip = detect_lan_ip()
+    lan_url = f"http://{lan_ip}:{settings.port}"
+    public_url = settings.public_base_url_resolved()
+    warning = None
+    if loopback:
+        warning = (
+            f"服务仅监听回环地址 {listen_host}:{settings.port}，手机扫码无法访问；"
+            "请用 --host 0.0.0.0 启动服务。"
+        )
+    firewall_command = (
+        "New-NetFirewallRule -DisplayName \"Night Reader PC Service\" "
+        f"-Direction Inbound -Protocol TCP -LocalPort {settings.port} "
+        "-Profile Private -Action Allow"
+    )
+    return {
+        "listen_host": listen_host,
+        "listen_port": int(settings.port),
+        "lan_ip": lan_ip,
+        "lan_url": lan_url,
+        "public_base_url": public_url,
+        "loopback_only": loopback,
+        "lan_reachable": not loopback,
+        "warning": warning,
+        "firewall": {
+            "protocol": "TCP",
+            "port": int(settings.port),
+            "profile": "Private",
+            "hint": (
+                f"若手机无法打开扫码页面，请确认同一 WiFi 且 Windows 防火墙允许 "
+                f"TCP {settings.port} 入站（专用网络）。"
+            ),
+            "powershell": firewall_command,
+        },
+    }
 
 
 def detect_lan_ip() -> str:

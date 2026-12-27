@@ -1,6 +1,6 @@
 # 夜读 PC 本地书库服务
 
-Night-Reader 附带的 Windows 本地书库模块：扫描本机多个文件夹，整理 TXT / EPUB / 漫画 / 压缩包 / 可转换文档，去重、分类、生成二维码并通过同一 WiFi 把书传送到手机「夜读」App。
+Night-Reader 附带的 Windows 本地书库模块：扫描本机多个文件夹，整理 TXT / EPUB / 漫画 / 压缩包 / 可转换文档，提取或生成封面、自动分类、去重、生成二维码并通过同一 WiFi 把书传送到手机「夜读」App。
 
 模块位于 `pc_service/`，使用 Python FastAPI + SQLite + 本地静态 Web UI，与 Flutter App 构建完全独立，不参与 `flutter build`。
 
@@ -35,14 +35,14 @@ python -m venv .venv
 .\start.ps1 --port 8765 --data-dir D:\NightReaderData --folder D:\Books --folder E:\Novels
 ```
 
-- `--host`：默认 `0.0.0.0`，只允许本机时用 `127.0.0.1`（此时手机无法连接）。
+- `--host`：默认 `0.0.0.0`，只允许本机时用 `127.0.0.1`（此时手机无法连接；启动日志与 `/api/health` 会明确警告「手机扫码无法访问」）。
 - `--port`：默认 `8765`。
 - `--data-dir`：服务数据目录，默认 `pc_service/.data`（放 `library.nrlib` 与可选的 `config.json`、`snapshots/`）。
 - `--library`：直接指定 `.nrlib` 书库容器路径（例如移动硬盘上的 `E:\NightReader\library.nrlib`）；默认 `<data-dir>/library.nrlib`。
 - `--folder`：可重复；启动时确保加入书库（不会自动扫描，需点「扫描书库」）。
 - `--public-base-url`：生成二维码/深链的地址，例如 `http://192.168.1.10:8765`；默认自动探测局域网 IP。
 
-可用环境变量配置：`PC_SERVICE_DATA_DIR`、`PC_SERVICE_HOST`、`PC_SERVICE_PORT`、`PC_SERVICE_PUBLIC_BASE_URL`、`PC_SERVICE_LAN_IP`、`PC_SERVICE_TRANSFER_TTL_SECONDS`、`PC_SERVICE_TRANSFER_MAX_BYTES`、`PC_SERVICE_TRANSFER_EXTENSIONS`、`PC_SERVICE_MAX_ARCHIVE_DEPTH`、`PC_SERVICE_MAX_EXTRACT_BYTES`、`PC_SERVICE_MAX_EXTRACT_FILES`、`PC_SERVICE_MAX_ARCHIVE_ENTRIES`、`CALIBRE_EBOOK_CONVERT`、`PC_SERVICE_AI_*`。AI 配置也可写在数据目录的 `config.json` 的 `ai` 段。
+可用环境变量配置：`PC_SERVICE_DATA_DIR`、`PC_SERVICE_HOST`、`PC_SERVICE_PORT`、`PC_SERVICE_PUBLIC_BASE_URL`、`PC_SERVICE_LAN_IP`、`PC_SERVICE_TRANSFER_TTL_SECONDS`、`PC_SERVICE_TRANSFER_MAX_BYTES`、`PC_SERVICE_TRANSFER_EXTENSIONS`、`PC_SERVICE_MAX_ARCHIVE_DEPTH`、`PC_SERVICE_MAX_EXTRACT_BYTES`、`PC_SERVICE_MAX_EXTRACT_FILES`、`PC_SERVICE_MAX_ARCHIVE_ENTRIES`、`PC_SERVICE_SCAN_WORKERS`（默认 `min(8, CPU)`）、`PC_SERVICE_ZSTD_LEVEL`（默认 4）、`PC_SERVICE_DELETE_ORIGINALS`（默认关闭）、`CALIBRE_EBOOK_CONVERT`、`PC_SERVICE_AI_*`。扫描与 AI 配置也可写在数据目录的 `config.json` 的 `scan` / `ai` 段。
 
 ### Windows 防火墙
 
@@ -66,7 +66,7 @@ New-NetFirewallRule -DisplayName "NightReader PC Library 8765" -Direction Inboun
 | 文本 | `.txt` | 自动识别编码（UTF-8/UTF-16/GB18030/Big5/Shift-JIS 等），提取书名/作者/简介头部元数据、侧车封面、字数、文本指纹 | 是 |
 | 电子书 | `.epub` | 解析 OPF 书名、作者、简介、主题（分类/标签）、系列、封面、正文统计；识别 `meta` 状态 | 是 |
 | 漫画 | `.cbz`，以及仅含图片（可带 `ComicInfo.xml`）的 `.zip` | 读取 `ComicInfo.xml`，按自然顺序第一张图片作封面；`word_count=0` | 是（格式记为 `cbz`） |
-| 压缩包 | `.zip`（非漫画）、`.rar`、`.7z`、`.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz` | 临时解压到 `data/tmp/` 后递归发现书与嵌套压缩包，入库到 `.nrlib` 后清理临时文件；源文件不动 | 不适用（解压出的书按其自身格式） |
+| 压缩包 | `.zip`（非漫画）、`.rar`、`.7z`、`.tar`、`.tar.gz`/`.tgz`、`.tar.bz2`/`.tbz2`、`.tar.xz`/`.txz` | 临时解压到 `data/tmp/` 后递归发现书与嵌套压缩包，入库到 `.nrlib` 后清理临时文件；可选在入库并校验后删除源文件（`scan.delete_originals`，默认关闭） | 不适用（解压出的书按其自身格式） |
 | 仅元数据 / 可转换 | `.mobi`、`.azw3`、`.azw`、`.docx`、`.fb2`、`.pdf` | 入库并提取可得的元数据（DOCX/FB2 含字数与文本指纹，MOBI EXTH 元数据，PDF 标题/作者尽力解析）；书籍本身不直接上传 | 有 Calibre `ebook-convert` 时自动/手动转成 EPUB 后可上传；没有则标「需转换/不可上传」 |
 
 压缩包细节：
@@ -100,13 +100,20 @@ New-NetFirewallRule -DisplayName "NightReader PC Library 8765" -Direction Inboun
 
 ## 去重规则
 
-扫描完成后对全库重新计算重复组（不删除任何记录与源文件）：
+扫描完成后对全库重新计算重复组：
 
 1. `sha256`：文件字节完全一致；
 2. `text_fingerprint`：规范化文本指纹一致（同书不同格式，例如 TXT 与 EPUB）；
-3. `title_author`：规范化书名 + 作者一致（书名去空白/标点/大小写后至少 2 个字符；作者缺失时只在双方都缺失时匹配）。
+3. `title_author`：规范化书名 + 作者一致（书名去空白/标点/大小写后至少 2 个字符；作者会去掉「作者：」前缀与「著/编/译」后缀，缺失或 Unknown 的作者仅在双方都缺失时匹配；若同一书名只有一个已知作者，缺失作者副本会归入该组）。
 
 EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图说明仍可能让指纹不同，此时可由书名/作者规则或手动「设为保留版本」处理。
+
+### 自动去重清理
+
+- Web UI「重复管理」可先「预览清理（Dry-run）」或直接「自动清理重复」；也可用 `POST /api/duplicates/auto`（JSON：`{"dry_run": false, "vacuum": false, "sync": false}`，后台异步，`sync=true` 同步返回报告），状态与最近报告在 `GET /api/duplicates/auto`。扫描设置 `scan.auto_dedupe`（默认关闭，环境变量 `PC_SERVICE_AUTO_DEDUPE`）可在扫描后自动执行。
+- 每组按确定性评分选出最佳副本：内容完整度（字数/章节数/最新章节）、质量（文本编码、是否空文本/乱码/广告等质量标记）、元数据完整度（封面、分类、简介、作者、状态、字数）、格式优先级（有效 EPUB > TXT > CBZ > 其他可转换格式）、完整性与文件大小；同分保留较新记录，手动「设为保留版本」会锁定不被替换。
+- 配置 OpenAI 兼容 AI 后，仅在确定性评分接近的歧义组调用 AI 裁决（只发送候选 id、书名、作者、格式、大小、字数、章节数、最新章节、简介片段与质量标记，绝不发送全文/正文/路径）；响应必须是严格 JSON `{"chosen_id": <候选 id>}` 且属于该组，结果缓存于 `dedupe_ai_cache`。未配置 AI 时报告 `AI未配置` 并只用确定性评分；请求失败或返回非法结果也回退确定性评分。
+- 清理前确认保留副本与内容 blob 已提交；每批事务内删除其余书籍记录与关联传输 token，最后回收孤立 blob（可加 `vacuum=true` 压缩容器）。同一组永远至少保留一本；缺失 blob 的组整体跳过，不删除任何副本。操作记录到 `dedupe_runs` 并可重复执行（幂等）。
 
 重复组内自动选出「保留版本」（`is_primary=1`），其余记录保留并标记 `duplicate_of` 与 `dup_reasons`（`sha256`、`text_fingerprint`、`title_author`）。最佳格式优先级：`EPUB > TXT > CBZ > AZW3 > MOBI > FB2 > DOCX > PDF > 其他`，同格式再比较封面/简介/作者/字数/文件大小。Web UI「重复管理」可按组查看并手动「设为保留版本」（`primary_locked`，重扫后保持）。
 
@@ -133,9 +140,10 @@ EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图�
 
 - 默认 `ai.enabled=false`；即使配置了 API Key，未显式启用也不会调用。
 - 在 Web UI「设置」或 `data/config.json` 的 `ai` 段配置 OpenAI 兼容接口：`base_url`、`api_key`、`model`、`enabled`、`send_intro`（默认 true）、`send_metadata`（默认 true）。环境变量 `PC_SERVICE_AI_ENABLED/BASE_URL/API_KEY/MODEL/SEND_INTRO/SEND_METADATA` 可覆盖。
-- 仅在规则分类结果为「未分类」时调用 AI 补充分类；规则已命中不请求。
+- 扫描时仅在规则结果为「未分类」时调用 AI；扫描结束后 `POST /api/library/enrich`（`use_ai=true`）可对仍为回退分类的书批量补充分类；规则命中不请求。
+- 无论 AI 是否配置，每本书最终都有分类：先结合目录名/文件名括号标签做规则匹配，仍未命中时归入 `其他`（不会保留「未分类」）。
 - **不发送全文、正文、文件路径或封面**；只发送书名、作者、简介（默认开启，最多 1500 字符）和元数据（主题、标签、系列、出版社、语言、文件名标签、状态）。`send_intro=false` 可不发简介；`send_metadata=false` 不发元数据。
-- 未配置（缺 base_url/api_key/model）、请求失败、返回非法分类时静默回退规则结果，不中断扫描。
+- 重复清理的 AI 歧义裁决同样只发送紧凑元数据（简介片段最多 300 字符），不发送全文或路径；`GET /api/health` 会返回监听地址、局域网 URL、回环地址警告与防火墙 TCP 端口提示。
 
 ## 存储容器与极致压缩
 
@@ -194,7 +202,8 @@ EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图�
 浏览器打开 `http://127.0.0.1:8765`：
 
 - **书库**：分类树、状态/格式/重复筛选、标签、搜索（书名/作者/简介/标签）、网格/列表切换、分页、每本书封面/书名/作者/分类/字数/状态/格式/重复标记；点卡片看详情。
-- **文件夹**：添加/移除本机文件夹，查看书籍数与上次扫描时间，单独或全部扫描。
+- **文件夹**：添加/移除本机文件夹，查看书籍数与上次扫描时间，单独或全部扫描；「入库并校验后删除源文件」开关（默认关闭，保存到 `config.json` 的 `scan` 段）。
+- **快速扫描**：8+ 进程并行读取/哈希/提取元数据/生成封面/zstd 压缩，主进程批量写 SQLite；按内容 SHA-256 复用重复文件处理结果；保存扫描阶段、当前文件、百分比、速度与剩余时间，并在所有页面右下角显示。扫描启动时自动把遗留的 `running` 记录标为 `interrupted`，重扫会跳过已入库且未变更的书。每次扫描结束自动回填缺失封面与分类（已有书也补齐）。
 - **扫描报告**：扫描进度（阶段、当前文件、进度条）、新增/更新/未变/重复/解压统计、跳过项（加密包、嵌套过深、解压失败等）、错误与元数据警告、归档明细。
 - **重复管理**：按组列出重复关系与原因，标记保留版本。
 - **详情**：编辑书名/作者/简介/标签/分类/状态并锁定；查看重复成员并切换保留版本；「转换为 EPUB」；「发送到手机」。
