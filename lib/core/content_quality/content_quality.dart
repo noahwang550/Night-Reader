@@ -17,6 +17,19 @@ enum ContentQualityKind {
   bool get isWrongBookLike => this == wrongBook || this == duplicate;
 }
 
+/// 異常種類的中文標籤（UI 共用，不可翻譯）。
+String contentQualityKindLabel(ContentQualityKind kind) => switch (kind) {
+  ContentQualityKind.wrongBook => '疑似串書（內容是別的書）',
+  ContentQualityKind.duplicate => '與其他章節重複',
+  ContentQualityKind.garbled => '亂碼／防盜字元',
+  ContentQualityKind.antiTheft => '防盜注入文字',
+  ContentQualityKind.paywall => '付費提示',
+  ContentQualityKind.loginRequired => '需要登入',
+  ContentQualityKind.lengthOutlier => '字數異常',
+  ContentQualityKind.empty => '內容為空',
+  ContentQualityKind.clean => '正常',
+};
+
 enum ContentQualityConfidence { none, low, medium, high }
 
 /// 偵測到的細項。同一章可能同時有多個。

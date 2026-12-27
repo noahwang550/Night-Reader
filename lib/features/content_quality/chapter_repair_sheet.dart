@@ -321,6 +321,7 @@ class _ChapterRepairPanelState extends State<ChapterRepairPanel> {
         summary.displayedSourceName == null
             ? '已修復'
             : '顯示來源：${summary.displayedSourceName}',
+      if (!summary.hasRawSnapshot) '沒有原始頁面快照，重新抓取或換源時可補存',
       ?_statusMessage,
     ];
     return Column(

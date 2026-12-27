@@ -35,6 +35,7 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
+import 'package:night_reader/core/content_quality/source_quality_health.dart';
 import 'package:night_reader/core/content_quality/book_preflight_service.dart';
 import 'package:night_reader/core/content_quality/book_title_validator.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -262,32 +263,57 @@ class BookDetailProvider extends ChangeNotifier {
   final Set<BookDetailAction> _running = {};
 
   BookQualityOverview? _qualityOverview;
+  SourceQualityHealth? _sourceHealth;
   bool _qualityLoading = false;
+  bool _qualityReloadPending = false;
   ChapterIntegrityService? get integrityService => _integrity;
   BookQualityOverview? get qualityOverview => _qualityOverview;
+  SourceQualityHealth? get sourceHealth => _sourceHealth;
   bool get qualityLoading => _qualityLoading;
 
-  /// 掃描這本書已存章節的正文品質（不發網路請求）；書詳情用。
+  /// 掃描這本書已存章節的正文品質（不發網路請求）並讀取書源品質統計；書詳情用。
   Future<void> loadQualityOverview({bool force = false}) async {
     final integrity = _integrity;
     if (integrity == null || _book.isLocal) {
-      if (_qualityOverview != null) {
+      _qualityReloadPending = false;
+      if (_qualityOverview != null || _sourceHealth != null) {
         _qualityOverview = null;
+        _sourceHealth = null;
         notifyListeners();
       }
       return;
     }
-    if (_qualityLoading) return;
+    if (_qualityLoading) {
+      if (force) _qualityReloadPending = true;
+      return;
+    }
     if (!force && _qualityOverview != null) return;
     _qualityLoading = true;
     notifyListeners();
+    final origin = _book.origin;
+    final bookUrl = _book.bookUrl;
     try {
-      _qualityOverview = await integrity.scanBook(_book);
+      final overview = await integrity.scanBook(_book);
+      final rows = await integrity.dao.getSourceQualityStats(
+        sourceOrigin: origin,
+      );
+      if (_disposed || _book.origin != origin || _book.bookUrl != bookUrl) {
+        return;
+      }
+      _qualityOverview = overview;
+      _sourceHealth = SourceQualityHealth.fromRows(
+        bookUrl: bookUrl,
+        rows: rows,
+      );
     } catch (error, stackTrace) {
       AppLog.e('正文品質掃描失敗: $error', error: error, stackTrace: stackTrace);
     } finally {
       _qualityLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
+      if (_qualityReloadPending && !_disposed) {
+        _qualityReloadPending = false;
+        unawaited(loadQualityOverview(force: true));
+      }
     }
   }
 
@@ -513,6 +539,7 @@ class BookDetailProvider extends ChangeNotifier {
     // 和這頁自己換源一樣，存下新書源的封面。
     if (switched) unawaited(_storeDisplayCover());
     _applyFilter();
+    unawaited(loadQualityOverview(force: true));
   }
 
   Future<void> retryInitialization() => _init();
@@ -617,6 +644,7 @@ class BookDetailProvider extends ChangeNotifier {
       if (_disposed) return;
     }
     notifyListeners();
+    if (moved) unawaited(loadQualityOverview(force: true));
   }
 
   Future<void> _loadSource() async {
@@ -983,6 +1011,7 @@ class BookDetailProvider extends ChangeNotifier {
       }
       unawaited(_storeDisplayCover());
       _applyFilter();
+      unawaited(loadQualityOverview(force: true));
       AppEventBus().fire(AppEventBus.upBookshelf);
       return BookDetailOperationResult.success('已切換到 ${_book.originName}');
     } catch (error, stackTrace) {
