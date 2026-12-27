@@ -6,9 +6,11 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
+import '../../theme/app_style.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
 
@@ -38,6 +40,17 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
   /// Telegram 分段控制的軌道高度，載入形狀與實際控制共用。
   static const double trackHeight = 36;
 
+  /// 軌道實際多高：字放大到放不進 [trackHeight] 時跟著長高。放在固定高度的
+  /// 地方時照這個高度留位置。
+  static double trackHeightOf(BuildContext context) => math.max(
+    trackHeight,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) + _kThumbInset * 2,
+  );
+
+  /// 另一列單獨一格時，連軌道內距一起算，讓選取塊對齊這一列的第一格。
+  static double singleTrackWidth(double width, int count) =>
+      (width - _kThumbInset * 2) / count + _kThumbInset * 2;
+
   /// 骨架整條軌道畫一塊膠囊：撐滿時和 [width] 一樣寬；不撐滿時和 build
   /// 一樣，每段照最寬的標籤（含左右留白）等寬。
   @override
@@ -48,17 +61,14 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
     final trackWidth = expand
         ? width
         : segments.length *
-                  segments.indexed
-                      .map(
-                        (entry) => _SegmentLabel.widthOf(
-                          context,
-                          entry.$2,
-                          emphasized: entry.$2.value == selected,
-                          dense: dense,
-                        ),
-                      )
-                      .reduce(math.max) +
+                  _widestSegment(
+                    context,
+                    segments,
+                    (index) => segments[index].value == selected,
+                    dense: dense,
+                  ) +
               _kThumbInset * 2;
+    final trackHeight = trackHeightOf(context);
     return GroupedItemShape(
       trackHeight,
       width: expand ? null : trackWidth,
@@ -100,8 +110,7 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
   State<GlassSegmented<T>> createState() => _GlassSegmentedState<T>();
 }
 
-/// 軌道高度與選取塊內縮（Telegram 36pt 膠囊、2pt 內縮）。
-const double _kTrackHeight = GlassSegmented.trackHeight;
+/// 選取塊內縮（Telegram 36pt 膠囊、2pt 內縮）。
 const double _kThumbInset = 2.0;
 
 class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
@@ -243,7 +252,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       chrome.groupedSurface,
     );
     final thumb = isLight
-        ? chrome.groupedSurface
+        ? StylePalette.of(context).selectedPill ?? chrome.groupedSurface
         : Color.alphaBlend(
             scheme.onSurface.withValues(alpha: 0.14),
             chrome.groupedSurface,
@@ -272,16 +281,12 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     if (!widget.expand) {
       // 非撐滿模式的段寬照文字原寬計算，避免 IntrinsicWidth 向
       // DragOverflowText 的 LayoutBuilder 要求無法提供的 intrinsic 尺寸。
-      final widest = widget.segments.indexed
-          .map(
-            (entry) => _SegmentLabel.widthOf(
-              context,
-              entry.$2,
-              emphasized: entry.$1 == emphasized,
-              dense: widget.dense,
-            ),
-          )
-          .fold<double>(0, math.max);
+      final widest = _widestSegment(
+        context,
+        widget.segments,
+        (index) => index == emphasized,
+        dense: widget.dense,
+      );
       final naturalWidth = widest * widget.segments.length;
       final content = row;
       row = LayoutBuilder(
@@ -294,6 +299,20 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       );
     }
 
+    // 軌道高 36，可點的範圍上下各補到 44。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: _buildTrack(context, row, selectedIndex, track, thumb),
+    );
+  }
+
+  Widget _buildTrack(
+    BuildContext context,
+    Widget row,
+    int? selectedIndex,
+    Color track,
+    Color thumb,
+  ) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // 語意由各分段提供，外層不再暴露一個整體的點擊動作。
@@ -306,7 +325,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       onHorizontalDragEnd: _onDragEnd,
       onHorizontalDragCancel: _onDragCancel,
       child: SizedBox(
-        height: _kTrackHeight,
+        height: GlassSegmented.trackHeightOf(context),
         child: CustomPaint(
           painter: _TrackPainter(
             position: _position,
@@ -315,7 +334,6 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
             pressed: _dragPosition != null,
             trackColor: track,
             thumbColor: thumb,
-            shadowColor: chrome.glassShadow,
           ),
           child: Padding(
             padding: const EdgeInsets.all(_kThumbInset),
@@ -326,6 +344,23 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
     );
   }
 }
+
+/// 最寬的那個標籤的寬度（含左右留白），[emphasized] 是第幾段要用粗體。
+double _widestSegment<T>(
+  BuildContext context,
+  List<GlassSegment<T>> segments,
+  bool Function(int index) emphasized, {
+  required bool dense,
+}) => segments.indexed
+    .map(
+      (entry) => _SegmentLabel.widthOf(
+        context,
+        entry.$2,
+        emphasized: emphasized(entry.$1),
+        dense: dense,
+      ),
+    )
+    .reduce(math.max);
 
 class _SegmentLabel extends StatelessWidget {
   const _SegmentLabel({
@@ -416,7 +451,6 @@ class _TrackPainter extends CustomPainter {
     required this.pressed,
     required this.trackColor,
     required this.thumbColor,
-    required this.shadowColor,
   }) : super(repaint: position);
 
   final Animation<double> position;
@@ -425,7 +459,6 @@ class _TrackPainter extends CustomPainter {
   final bool pressed;
   final Color trackColor;
   final Color thumbColor;
-  final Color shadowColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -450,8 +483,6 @@ class _TrackPainter extends CustomPainter {
       rect,
       Radius.circular(rect.height / 2),
     );
-    final shadow = BoxShadow(color: shadowColor, blurRadius: 6).toPaint();
-    canvas.drawRRect(thumb.shift(const Offset(0, 2)), shadow);
     canvas.drawRRect(thumb, Paint()..color = thumbColor);
   }
 
@@ -462,6 +493,5 @@ class _TrackPainter extends CustomPainter {
       oldDelegate.visible != visible ||
       oldDelegate.pressed != pressed ||
       oldDelegate.trackColor != trackColor ||
-      oldDelegate.thumbColor != thumbColor ||
-      oldDelegate.shadowColor != shadowColor;
+      oldDelegate.thumbColor != thumbColor;
 }

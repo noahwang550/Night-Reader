@@ -24,7 +24,6 @@ import 'package:night_reader/core/engine/web_book/illustration_fetcher.dart';
 import 'package:night_reader/core/engine/web_book/web_book_service.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
@@ -242,7 +241,7 @@ class BookSourceService {
   /// 搜尋書籍 (對標 searchBookAwait)
   ///
   /// [filter]、[shouldBreak] 會跟著送進書源 isolate，要在只捕捉書名、作者
-  /// 這類資料的頂層函式裡建立（`CODING_STANDARDS.md`）。
+  /// 這類資料的頂層函式裡建立。
   Future<List<SearchBook>> searchBooks(
     BookSource source,
     String key, {
@@ -308,7 +307,8 @@ class BookSourceService {
   ///
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
   /// 併掉）就不存（[BookSourceDao.saveEdited]）。同步搬書源不給：舊網址的
-  /// 書源可能已經刪了、只剩書記著它，照樣要搬。
+  /// 書源可能已經刪了、只剩書記著它，照樣要搬。[reconcile] 在寫入的同一個
+  /// 交易裡核對那一筆：換網址要先等下載停下，等的時候別處改的才不會被蓋掉。
   ///
   /// 登入資訊與變數只在 [carryLoginData] 時搬，書架上的書一律搬；沒給時看
   /// 新舊網址是不是同一個網站（[CredentialSites]：同一個可註冊網域換子網域
@@ -318,11 +318,16 @@ class BookSourceService {
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    SourceReconcile? reconcile,
     bool? carryLoginData,
   }) async {
     final sourceDao = getIt<BookSourceDao>();
     if (previousUrl == null || previousUrl == source.bookSourceUrl) {
-      return sourceDao.saveEdited(source, editedFrom: editedFrom);
+      return sourceDao.saveEdited(
+        source,
+        editedFrom: editedFrom,
+        reconcile: reconcile,
+      );
     }
     final books = await getIt<BookDao>().bookUrlsFromOrigin(previousUrl);
     final otherSources = [
@@ -338,6 +343,7 @@ class BookSourceService {
         source,
         previousUrl: previousUrl,
         editedFrom: editedFrom,
+        reconcile: reconcile,
       );
       if (carryLoginData ??
           CredentialSites.of([previousUrl]).allowsUrl(source.bookSourceUrl)) {
@@ -427,10 +433,6 @@ class BookSourceService {
   /// 依 URL 取得書源
   Future<BookSource?> getSourceByUrl(String url) =>
       getIt<BookSourceDao>().getByUrl(url);
-
-  /// 取得書籍所有章節（用於不帶完整 provider 的頁面）
-  Future<List<BookChapter>> getBookChapters(String bookUrl) =>
-      getIt<ChapterDao>().getByBook(bookUrl);
 }
 
 /// 搜尋找到第一本就停，給 [BookSourceService.searchBooks] 的 `shouldBreak`。

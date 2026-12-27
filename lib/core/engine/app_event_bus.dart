@@ -11,22 +11,12 @@ class AppEventBus {
 
   // Event Names
   static const String upBookshelf = 'upBookshelf';
-  static const String mediaButton = 'mediaButton';
-  static const String recreate = 'RECREATE';
-  static const String aloudState = 'aloud_state';
-  static const String ttsProgress = 'ttsStart';
-  static const String upConfig = 'upConfig';
-  static const String webService = 'webService';
-  static const String upDownload = 'upDownload';
-  static const String upDownloadState = 'upDownloadState';
-  static const String saveContent = 'saveContent';
-  static const String searchResult = 'searchResult';
-  static const String updateReadActionBar = 'updateReadActionBar';
 
   /// 書籍詳情讀到或存好封面；data 是 [BookCoverEvent]。
   static const String bookCover = 'bookCover';
 
-  /// 一本書換了書源（網址可能也換了，舊的那筆已刪掉）；data 是
+  /// 一本書換了書源（網址可能也換了，舊的那筆已刪掉），或本地書的原檔放不回
+  /// 原位、換到新檔案（網址跟著換，還是同一本）；data 是
   /// [BookSwitchedEvent]。
   static const String bookSwitched = 'bookSwitched';
 
@@ -42,10 +32,6 @@ class AppEventBus {
 
   void fire(String name, {dynamic data}) {
     _eventBus.fire(AppEvent(name, data: data));
-  }
-
-  Stream<AppEvent> on() {
-    return _eventBus.on<AppEvent>();
   }
 
   Stream<AppEvent> onName(String name) {

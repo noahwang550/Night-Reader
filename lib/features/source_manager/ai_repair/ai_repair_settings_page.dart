@@ -1,17 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_connection_check.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/recommendation/widgets/recommendation_ai_rerank_tile.dart';
 import 'package:night_reader/features/bookshelf/widgets/ai_book_classification_tile.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
 /// （ADR 0054、0060、0082、0091），依 AI 功能說明。
@@ -87,13 +88,22 @@ const List<HelpSection> aiSentSections = [
 /// 「找書的模型」選單裡「同修書源」那一項的值（空字串是自己輸入）。
 const String _sameAsRepair = '\u0000same';
 
-/// AI 服務設定（docs/design/screens.md「AI 服務」）：常用服務、服務網址、
+/// AI 服務設定：常用服務、服務網址、
 /// 金鑰、模型（從服務列出的清單選）、找書的模型、思考程度、同時修幾個網站，
 /// 一改就存。
 class AiRepairSettingsPage extends StatefulWidget {
-  const AiRepairSettingsPage({super.key, this.settings, this.listModels});
+  const AiRepairSettingsPage({
+    super.key,
+    this.settings,
+    this.listModels,
+    this.onCopyToAi,
+  });
 
   final AiRepairSettings? settings;
+
+  /// 從還沒設定服務的「AI 修復」進來時給：最下面多一列「改用複製給 AI」，
+  /// 點了不設定服務、改用剪貼簿修同一個書源。
+  final VoidCallback? onCopyToAi;
 
   /// 向服務要模型清單；沒給時用 [AiChatClient.listModels]（測試換掉它）。
   final Future<List<String>> Function(AiService service)? listModels;
@@ -112,7 +122,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
   bool _listing = false;
 
   /// 服務換了（選了別的常用服務、改了網址或金鑰）就加一：還在等的模型清單
-  /// 回來時已經是舊服務的，丟掉（Codex 審查：選了會把舊服務的模型寫進新服務）。
+  /// 回來時已經是舊服務的，丟掉（程式審查：選了會把舊服務的模型寫進新服務）。
   int _serviceVersion = 0;
 
   String _model = '';
@@ -173,9 +183,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 思考程度：低的回得快、可能比較常走錯方向；服務預設不送這個參數。
@@ -205,7 +213,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           GlassMenuItem(
             value: preset.name,
             label: preset.name,
-            subtitle: preset.model == null ? null : '${preset.model}，夜讀實測過',
             checked: identical(preset, current),
           ),
         const GlassMenuDivider(),
@@ -254,10 +261,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
     List<String> models = const [];
     try {
       models = await (widget.listModels ?? _listModels)(service);
-    } on AiServiceException catch (error) {
-      if (mounted) _say('列不出模型：${error.message}');
-    } catch (error) {
-      if (mounted) _say('列不出模型：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('取得模型清單', error, stackTrace));
     } finally {
       if (mounted) setState(() => _listing = false);
     }
@@ -272,9 +277,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                 GlassMenuItem(
                   value: model,
                   label: model,
-                  subtitle: aiModelTested(service.baseUrl, model)
-                      ? '夜讀實測過'
-                      : null,
                   checked: model == current,
                 ),
               const GlassMenuDivider(),
@@ -296,25 +298,16 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
       setState(() => choose(picked));
       return;
     }
-    final typed = await showStatefulAppAlert<String>(
+    final typed = await showAppPrompt(
       context: context,
-      fieldTexts: [current],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '模型名稱',
-          content: AlertTextField(controller: fields.single, autofocus: true),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
+      title: '模型名稱',
+      initialText: current,
+      // 找書的模型空著就是和修書源用同一個。
+      hintText: find ? '同修書源' : null,
+      allowEmpty: find,
     );
     if (typed != null && mounted && version == _serviceVersion) {
-      setState(() => choose(typed.trim()));
+      setState(() => choose(typed));
     }
   }
 
@@ -331,7 +324,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           GlassMenuItem(
             value: value,
             label: '$value 個',
-            subtitle: value == aiDefaultConcurrency ? '預設' : null,
             checked: value == _concurrency,
           ),
       ],
@@ -341,18 +333,19 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
     unawaited(_settings.saveConcurrency(picked));
   }
 
+  /// 修書源的模型與找書的模型都驗：找書另選的模型不一定支援工具呼叫；只填
+  /// 了其中一個也能測。
+  Set<String> get _modelsToTest => {
+    for (final model in [_model, _findModel])
+      if (model.isNotEmpty) model,
+  };
+
+  bool get _canTest =>
+      !_testing && _service.baseUrl.isNotEmpty && _modelsToTest.isNotEmpty;
+
   Future<void> _test() async {
     final service = _service;
-    // 修書源的模型與找書的模型都驗：找書另選的模型不一定支援工具呼叫；只填
-    // 了其中一個也能測。
-    final models = {
-      for (final model in [service.model, _findModel])
-        if (model.isNotEmpty) model,
-    };
-    if (service.baseUrl.isEmpty || models.isEmpty) {
-      _say('先填服務網址與模型');
-      return;
-    }
+    final models = _modelsToTest;
     FocusScope.of(context).unfocus();
     setState(() => _testing = true);
     try {
@@ -367,10 +360,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
         );
       }
       if (mounted) _say('連線與工具呼叫正常：${models.join('、')}');
-    } on AiServiceException catch (error) {
-      if (mounted) _say(error.message);
-    } catch (error) {
-      if (mounted) _say('連不上：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('測試連線', error, stackTrace));
     } finally {
       if (mounted) setState(() => _testing = false);
     }
@@ -481,11 +472,22 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                 title: _testing ? '連線中…' : '測試連線',
                 accent: true,
                 showChevron: false,
-                enabled: !_testing,
-                onTap: _testing ? null : () => unawaited(_test()),
+                enabled: _canTest,
+                onTap: _canTest ? () => unawaited(_test()) : null,
               ),
             ],
           ),
+          if (widget.onCopyToAi case final copyToAi?)
+            GroupedSection(
+              children: [
+                GroupedRow(
+                  title: '改用複製給 AI',
+                  accent: true,
+                  showChevron: false,
+                  onTap: copyToAi,
+                ),
+              ],
+            ),
         ],
       ),
     );

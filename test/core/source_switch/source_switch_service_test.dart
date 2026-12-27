@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -7,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -131,6 +133,7 @@ class _SitesBookSourceService extends BookSourceService {
   _SitesBookSourceService(
     this.tocs, {
     this.unreadable = const {},
+    this.incomplete = const {},
     this.searchErrors = const {},
     this.listed = ('測試書', '作者'),
     this.content = '這是一段足夠長的章節正文內容，用來通過可讀性檢查。',
@@ -138,6 +141,7 @@ class _SitesBookSourceService extends BookSourceService {
 
   final Map<String, List<String>> tocs;
   final Set<String> unreadable;
+  final Set<String> incomplete;
   final Map<String, Object> searchErrors;
   final (String, String) listed;
   final String content;
@@ -183,15 +187,20 @@ class _SitesBookSourceService extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
     bool requireComplete = false,
-  }) async => [
-    for (final (i, title) in tocs[source.bookSourceUrl]!.indexed)
-      BookChapter(
-        url: '${book.bookUrl}/c$i',
-        title: title,
-        bookUrl: book.bookUrl,
-        index: i,
-      ),
-  ];
+  }) async {
+    if (requireComplete && incomplete.contains(source.bookSourceUrl)) {
+      throw SourceException('目錄分頁失敗', sourceUrl: source.bookSourceUrl);
+    }
+    return [
+      for (final (i, title) in tocs[source.bookSourceUrl]!.indexed)
+        BookChapter(
+          url: '${book.bookUrl}/c$i',
+          title: title,
+          bookUrl: book.bookUrl,
+          index: i,
+        ),
+    ];
+  }
 
   @override
   Future<String> getContent(
@@ -207,11 +216,8 @@ class _SitesBookSourceService extends BookSourceService {
   }
 }
 
-/// 第 1 到 [count] 章的章名，[extra] 接在最後。
-List<String> _titles(int count, [List<String> extra = const []]) => [
-  for (var i = 1; i <= count; i++) '第$i章',
-  ...extra,
-];
+/// 第 1 到 [count] 章的章名。
+List<String> _titles(int count) => [for (var i = 1; i <= count; i++) '第$i章'];
 
 class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   _EnabledBookSourceDao(this.sources);
@@ -229,6 +235,10 @@ class _EnabledBookSourceDao extends Fake implements BookSourceDao {
     return null;
   }
 }
+
+Matcher _switchFails(String message) => throwsA(
+  isA<SourceException>().having((e) => e.message, 'message', message),
+);
 
 BookSource _source(String url, String name) {
   return BookSource(bookSourceUrl: url, bookSourceName: name);
@@ -308,6 +318,23 @@ void main() {
         _source(url, url)
           ..customOrder = order
           ..bookSourceGroup = group;
+
+    test('缺頁的書源即使對得上章名、章數更多，也只能換到完整目錄', () async {
+      final sites = _SitesBookSourceService(
+        {'a': _titles(12), 'b': _titles(8)},
+        incomplete: {'a'},
+      );
+      final prepared = await switcher(sites, [
+        ordered('a', 0),
+        ordered('b', 1),
+      ]).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+      expect(prepared?.source.bookSourceUrl, 'b');
+      expect(sites.contentFetched, ['b']);
+      final none = await switcher(sites, [
+        ordered('a', 0),
+      ]).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+      expect(none, isNull);
+    });
 
     test('讀到的那一章章名對不上的不換：手動換源會照位置換算，自動換源沒人看', () async {
       final sites = _SitesBookSourceService({
@@ -552,6 +579,22 @@ void main() {
       await db.close();
     });
 
+    test('手動換源重抓目錄時有一頁失敗就不換', () async {
+      final sites = _SitesBookSourceService(
+        {'new-origin': _titles(10)},
+        incomplete: {'new-origin'},
+      );
+      final service = SourceSwitchService(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+      );
+      await expectLater(
+        service.prepareSwitch(_currentBook(), _candidate('new-origin')),
+        _switchFails('目錄分頁失敗'),
+      );
+      expect(sites.contentFetched, isEmpty);
+    });
+
     test('換源清單抓好的目錄交進來就不再抓一次', () async {
       final candidate = _candidate('new-origin');
       final sourceService = _FakeBookSourceService(
@@ -752,6 +795,240 @@ void main() {
     tearDown(() async {
       await db.close();
     });
+
+    test('換源準備好後移出又加回同網址的書，不能套用舊換源', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.deleteByUrl(old.bookUrl);
+      await db.bookDao.upsert(old);
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        _switchFails('書籍已變更，請重新換源'),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
+    });
+
+    test('自動換源等待時書被移出又加回，不換也不丟錯誤', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.deleteByUrl(old.bookUrl);
+      await db.bookDao.upsert(old);
+      final switched = await service.commitSwitch(
+        old,
+        prepared,
+        bookDao: db.bookDao,
+        refresh: () async => (book: old, prepared: prepared),
+      );
+      expect(switched, isFalse);
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
+    });
+
+    test('換到的書源已有同一本在書架上，告訴讀者，兩本都留著', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: candidate.bookUrl,
+          origin: candidate.origin,
+          originName: '新源',
+          name: '測試書',
+          author: '作者',
+          chapterIndex: 8,
+          charOffset: 36,
+          isInBookshelf: true,
+        ),
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        _switchFails('這個書源的同一本書已在書架上'),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
+    });
+
+    test('自動換源時目標已有同一本在書架上，不換也不丟錯誤', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.upsert(
+        prepared.migratedBook.copyWith(
+          isInBookshelf: true,
+          chapterIndex: 8,
+          charOffset: 36,
+        ),
+      );
+      final switched = await service.commitSwitch(
+        old,
+        prepared,
+        bookDao: db.bookDao,
+        refresh: () async => (book: old, prepared: prepared),
+      );
+      expect(switched, isFalse);
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
+    });
+
+    for (final action in ['刪書', '同網址重加', '更新進度', '先存好新封面']) {
+      test('換源搬封面時$action，保留最新資料', () async {
+        final old = _currentBook()
+          ..customCoverUrl = 'https://cover.example/1.jpg';
+        await db.bookDao.upsert(old);
+        await db.chapterDao.insertChapters(_chapters(old.bookUrl, 100));
+        final candidate = _candidate('new-origin');
+        final url = candidate.bookUrl;
+        final began = Completer<void>();
+        final finish = Completer<void>();
+        final service = SourceSwitchService(
+          service: _FakeBookSourceService(chapters: _chapters(url, 100)),
+          sourceDao: db.bookSourceDao,
+          assetRetirer: (previous, next) async {
+            began.complete();
+            await finish.future;
+            next.customCoverLocalPath = 'moved.jpg';
+          },
+        );
+        final prepared = await service.prepareSwitch(old, candidate);
+        final commit = service.commitSwitch(old, prepared, bookDao: db.bookDao);
+        await began.future;
+        expect((await db.bookDao.getByUrl(url))!.chapterIndex, 5);
+        if (action == '先存好新封面') {
+          await db.bookDao.saveStoredCover(
+            prepared.migratedBook.copyWith(customCoverLocalPath: 'fresh.jpg'),
+          );
+        } else if (action != '更新進度') {
+          await db.bookDao.deleteByUrl(url);
+          if (action == '同網址重加') {
+            await db.bookDao.upsert(
+              prepared.migratedBook.copyWith(name: '新加入'),
+            );
+          }
+        } else {
+          await db.bookDao.updateProgress(url, 8, '第9章', 36);
+        }
+        final during = await db.bookDao.getByUrl(url);
+        finish.complete();
+        expect(await commit, isTrue);
+        final after = await db.bookDao.getByUrl(url);
+        if (action == '先存好新封面') {
+          expect(after!.customCoverLocalPath, 'fresh.jpg');
+        } else if (action == '同網址重加') {
+          expect(after!.name, '新加入');
+          expect(after.customCoverLocalPath, isNull);
+        } else if (action == '刪書') {
+          expect(during, isNull);
+          expect(after, isNull);
+        } else {
+          expect((during!.chapterIndex, during.charOffset), (8, 36));
+          expect((after!.chapterIndex, after.charOffset), (8, 36));
+          expect(after.customCoverLocalPath, 'moved.jpg');
+        }
+      });
+    }
+
+    test('等待換源時目標已加入書架，不蓋掉另一本的進度', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.upsert(
+        prepared.migratedBook.copyWith(
+          isInBookshelf: true,
+          chapterIndex: 8,
+          charOffset: 36,
+        ),
+      );
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        _switchFails('這個書源的同一本書已在書架上'),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
+    });
+
+    // 重試也換不成，所以書剛好也被改過時，第一次就說明是已在書架上。
+    for (final changed in ['這本書', '書架上那本']) {
+      for (final auto in [false, true]) {
+        test('${auto ? '自動' : '手動'}換源時目標已在書架上、$changed也被改過，'
+            '${auto ? '不換也不丟錯誤' : '第一次就說明已在書架上'}', () async {
+          final old = _currentBook();
+          await db.bookDao.upsert(old);
+          final candidate = _candidate('new-origin');
+          final service = SourceSwitchService(
+            service: _FakeBookSourceService(
+              chapters: _chapters(candidate.bookUrl, 100),
+            ),
+            sourceDao: db.bookSourceDao,
+          );
+          final prepared = await service.prepareSwitch(old, candidate);
+          final onShelf = prepared.migratedBook.copyWith(
+            isInBookshelf: true,
+            chapterIndex: 8,
+            charOffset: 36,
+          );
+          await db.bookDao.upsert(onShelf);
+          // 移出又加回：版本號跟著變。
+          final moved = changed == '這本書' ? old : onShelf;
+          await db.bookDao.deleteByUrl(moved.bookUrl);
+          await db.bookDao.upsert(moved);
+          final commit = service.commitSwitch(
+            old,
+            prepared,
+            bookDao: db.bookDao,
+            refresh: auto ? () async => (book: old, prepared: prepared) : null,
+          );
+          if (auto) {
+            expect(await commit, isFalse);
+          } else {
+            await expectLater(commit, _switchFails('這個書源的同一本書已在書架上'));
+          }
+          expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+          final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+          expect((target.chapterIndex, target.charOffset), (8, 36));
+        });
+      }
+    }
 
     test('遷移到不同 bookUrl 時原子寫入目標正文並刪除舊來源資料', () async {
       final oldBook = _currentBook();
@@ -1077,6 +1354,39 @@ void main() {
       );
     });
 
+    // 舊書源的正文換源時刪掉了，只剩新書源讀到的那一章：書架上的書照新書源
+    // 整本重抓（ADR 0008、0069）。手動換源（書籍詳情、閱讀器）與自動換源都
+    // 經 commitSwitch，在這裡排一次。
+    for (final (name, shelf, expected) in [
+      ('書架上的書換好照新書源整本重抓', true, ['new-origin/book/1']),
+      ('不在書架上的書（只是打開來看）不排下載', false, <String>[]),
+    ]) {
+      test(name, () async {
+        final oldBook = _currentBook()..isInBookshelf = shelf;
+        await db.bookDao.upsert(oldBook);
+        await db.chapterDao.insertChapters(_chapters(oldBook.bookUrl, 3));
+        final downloads = <String>[];
+        final candidate = _candidate('new-origin');
+        final service = SourceSwitchService(
+          service: _FakeBookSourceService(
+            chapters: _chapters(candidate.bookUrl, 4),
+          ),
+          sourceDao: db.bookSourceDao,
+          keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
+        );
+        final prepared = await service.prepareSwitch(oldBook, candidate);
+
+        await service.commitSwitch(
+          oldBook,
+          prepared,
+          bookDao: db.bookDao,
+          chapterDao: db.chapterDao,
+        );
+
+        expect(downloads, expected);
+      });
+    }
+
     test('PreparedSourceSwitch 不接受不可讀正文', () {
       final migratedBook = _currentBook().copyWith(
         bookUrl: 'new-origin/book/1',
@@ -1238,6 +1548,14 @@ void main() {
         throwsA(anything),
       );
 
+      expect(
+        await db.bookDao.revisionOf(oldBook.bookUrl),
+        resolution.fromRevision,
+      );
+      expect(
+        await db.bookDao.revisionOf(candidate.bookUrl),
+        resolution.toRevision,
+      );
       expect(await db.bookDao.getByUrl(oldBook.bookUrl), isNotNull);
       expect(await db.chapterDao.getByBook(oldBook.bookUrl), hasLength(3));
       expect(

@@ -1,54 +1,35 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 
-import 'package:night_reader/shared/theme/app_text_styles.dart';
-
-/// 正文取不到、閱讀器沒有東西可畫時，紙中間的提示。
+/// 開書取不到正文時紙中間的原因與動作。
 final class ReaderUnavailableMessage extends StatelessWidget {
   const ReaderUnavailableMessage({
     super.key,
-    required this.message,
-    required this.textColor,
+    this.message = '閱讀內容暫時無法顯示，請稍後再試',
+    this.description,
     this.detail,
+    this.actions = const [],
   });
 
   final String message;
-  final Color textColor;
+  final String? description;
+  final List<AppStateAction> actions;
 
   /// 診斷出的可能原因與建議動作（例如書源連不上、需要登入）。
   final String? detail;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              color: textColor.withValues(alpha: 0.72),
-            ),
-            const SizedBox(height: 10),
-            UiText(
-              message,
-              style: AppTextStyles.bodyBase.copyWith(color: textColor),
-              textAlign: TextAlign.center,
-            ),
-            if (detail != null && detail!.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              UiText(
-                detail!,
-                style: AppTextStyles.bodySm.copyWith(
-                  color: textColor.withValues(alpha: 0.72),
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ],
-        ),
-      ),
+    final text = [
+      if (description != null && description!.isNotEmpty) description!,
+      if (detail != null && detail!.isNotEmpty) detail!,
+    ].join('\n');
+    return AppStateView(
+      icon: Icons.error_outline_rounded,
+      title: message,
+      description: text.isEmpty ? null : text,
+      tone: AppStateTone.error,
+      actions: actions,
     );
   }
 }

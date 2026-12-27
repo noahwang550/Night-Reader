@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +9,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+
+import '../../support/real_work.dart';
 
 const _firstBackground = Color(0xFFEEDDCC);
 const _secondBackground = Color(0xFF223344);
@@ -62,6 +66,20 @@ void main() {
           .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
           .outgoing !=
       null;
+
+  int selectedTab(WidgetTester tester) =>
+      tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
+
+  /// 一幀一幀播到換頁收掉快照的那一幀。
+  Future<void> finishSwitch(WidgetTester tester) async {
+    var frames = 0;
+    while (switching(tester)) {
+      await tester.pump(const Duration(milliseconds: 16));
+      frames++;
+      expect(frames, lessThan(200));
+    }
+  }
+
   FloatingTabBarFade fade(WidgetTester tester) =>
       tester.widget<FloatingTabBarFade>(find.byType(FloatingTabBarFade));
 
@@ -132,6 +150,71 @@ void main() {
       ],
     ),
   );
+
+  testWidgets('返回書架後隱藏分頁不再收字，開書再返回也不叫出鍵盤', (tester) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: MainPage(
+          destinations: [
+            const MainDestination(
+              icon: Icons.book_outlined,
+              label: '書架',
+              page: _ListPage('甲', _firstBackground),
+            ),
+            MainDestination(
+              icon: Icons.explore_outlined,
+              label: '發現',
+              page: Scaffold(body: TextField(focusNode: focus)),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('發現'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '書源');
+    tester.testTextInput.hide();
+    expect(focus.hasFocus, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('甲0'), findsOneWidget);
+    expect(focus.hasFocus, isFalse);
+    expect(focus.canRequestFocus, isFalse);
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push<void>(
+      MaterialPageRoute(builder: (_) => const Scaffold(body: Text('正文'))),
+    );
+    await tester.pumpAndSettle();
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.text('發現'));
+    await tester.pumpAndSettle();
+    expect(find.text('書源'), findsOneWidget);
+    expect(focus.hasFocus, isFalse);
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
+  testWidgets('切換分頁及途中改選不重建主頁外框', (tester) async {
+    await tester.pumpWidget(threeTabs());
+    await tester.pumpAndSettle();
+    final shell = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    for (final label in ['三', '二']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tester.widget<Scaffold>(find.byType(Scaffold).first), same(shell));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('乙0'), findsOneWidget);
+  });
 
   group('tapping a tab', () {
     testWidgets('plays the chosen transition without passing the middle tab', (
@@ -217,8 +300,6 @@ void main() {
       expect(builds, before);
     });
 
-    int capsule(WidgetTester tester) =>
-        tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
     AppTransitionSwitch transition(WidgetTester tester) =>
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
     double left(WidgetTester tester) =>
@@ -268,7 +349,7 @@ void main() {
       // 第一幀很重（拍快照、排新分頁）；第一次來到「三」時再停
       // [AppMotion.stillGap]，換頁前的畫面停在原處，膠囊不等、已經往「三」。
       await tester.pump();
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
       expect(left(tester), 0);
       // 新分頁原樣畫在舊頁快照底下：字先上過螢幕。
@@ -287,7 +368,7 @@ void main() {
       // 回到畫過的「一」：畫完第一幀就開始換，不再停。
       await tester.tap(find.text('一'));
       await tester.pump();
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 16));
       expect(left(tester), greaterThan(0));
@@ -315,7 +396,7 @@ void main() {
       expect(transition(tester).trip, trip + 1);
       expect(transition(tester).held, isTrue);
       expect(left(tester), 0);
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
       // 第一次到「二」：和一般換頁一樣先停 [AppMotion.stillGap]。
       await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
       expect(left(tester), 0);
@@ -327,7 +408,7 @@ void main() {
       expect(transition(tester).trip, trip + 1);
       expect(switching(tester), isFalse);
       expect(find.text('乙0'), findsOneWidget);
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
     });
 
     testWidgets('taps while a switch still rests only change where it goes', (
@@ -346,7 +427,7 @@ void main() {
       await tester.tap(find.text('三'));
       await tester.pump();
       expect(left(tester), 0);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
 
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
@@ -387,7 +468,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('甲0'), findsOneWidget);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(find.text('再按一次退出'), findsNothing);
     });
 
@@ -407,14 +488,14 @@ void main() {
       await tester.pump();
       await gesture.moveTo(middle);
       await tester.pump();
-      expect(capsule(tester), 1);
+      expect(selectedTab(tester), 1);
       expect(switching(tester), isTrue);
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await gesture.moveTo(to);
       await tester.pump();
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       await tester.pumpAndSettle();
       expect(find.text('丙0'), findsOneWidget);
 
@@ -422,8 +503,43 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 2);
+      expect(selectedTab(tester), 2);
       expect(find.text('丙0'), findsOneWidget);
+    });
+
+    testWidgets('拖到最後一格正中放手，下次滑頁時膠囊仍跟手', (tester) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      final first = tester.getCenter(find.text('一'));
+      final last = tester.getCenter(find.text('三'));
+      final drag = await tester.startGesture(first);
+      await drag.moveBy(const Offset(30, 0));
+      await tester.pump();
+      await drag.moveTo(last + const Offset(20, 0));
+      await tester.pumpAndSettle();
+      await drag.up();
+      await tester.pumpAndSettle();
+      final lens = find
+          .descendant(
+            of: find.byType(FloatingTabBar),
+            matching: find.byType(AnimatedScale),
+          )
+          .first;
+      final start = tester.getCenter(lens).dx;
+      final page = find.byType(PageView);
+      final swipe = await tester.startGesture(tester.getCenter(page));
+      await swipe.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await swipe.moveBy(const Offset(160, 0));
+      await tester.pump();
+      final position = tester.widget<PageView>(page).controller!.page!;
+      expect(position, lessThan(2));
+      expect(
+        tester.getCenter(lens).dx,
+        closeTo(start - (2 - position) * (last.dx - first.dx) / 2, 1),
+      );
+      await swipe.up();
+      await tester.pumpAndSettle();
     });
 
     testWidgets('dragging over a tab and back within one frame ends where '
@@ -443,7 +559,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(switching(tester), isFalse);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
       expect(find.text('甲0'), findsOneWidget);
     });
 
@@ -456,16 +572,6 @@ void main() {
       expect(switching(tester), isFalse);
       expect(find.text('丙0'), findsOneWidget);
     });
-
-    /// 一幀一幀播到換頁收掉快照的那一幀。
-    Future<void> finishSwitch(WidgetTester tester) async {
-      var frames = 0;
-      while (switching(tester)) {
-        await tester.pump(const Duration(milliseconds: 16));
-        frames++;
-        expect(frames, lessThan(200));
-      }
-    }
 
     testWidgets('a tab tapped right after a switch ends goes there', (
       tester,
@@ -481,7 +587,7 @@ void main() {
       expect(switching(tester), isTrue);
       await tester.pumpAndSettle();
       expect(find.text('甲0'), findsOneWidget);
-      expect(capsule(tester), 0);
+      expect(selectedTab(tester), 0);
     });
 
     testWidgets('the page takes touches right after a switch ends', (
@@ -537,9 +643,6 @@ void main() {
       'progress': progress,
       'swipeEdge': 0,
     };
-
-    int selectedTab(WidgetTester tester) =>
-        tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
 
     Future<void> openThirdTab(WidgetTester tester) async {
       await tester.pumpWidget(threeTabs());
@@ -648,16 +751,6 @@ void main() {
       await send(tester, 'cancelBackGesture');
       await tester.pumpAndSettle();
     });
-
-    /// 一幀一幀播到換頁收掉快照的那一幀。
-    Future<void> finishSwitch(WidgetTester tester) async {
-      var frames = 0;
-      while (switching(tester)) {
-        await tester.pump(const Duration(milliseconds: 16));
-        frames++;
-        expect(frames, lessThan(200));
-      }
-    }
 
     testWidgets('a tab tapped right after a committed gesture goes there', (
       tester,
@@ -801,5 +894,496 @@ void main() {
 
     await swipePage(-600);
     expect(find.text('乙0'), findsOneWidget);
+  });
+
+  group('a tab built ahead', () {
+    Widget prebuilt(Future<void> Function(BuildContext) ready) => MaterialApp(
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      home: MainPage(
+        destinations: [
+          const MainDestination(
+            icon: Icons.book_outlined,
+            label: '一',
+            page: _ListPage('甲', _firstBackground),
+          ),
+          MainDestination(
+            icon: Icons.explore_outlined,
+            label: '二',
+            page: const _ListPage('乙', _secondBackground),
+            prebuild: ready,
+          ),
+          const MainDestination(
+            icon: Icons.person_outline,
+            label: '三',
+            page: _ListPage('丙', _firstBackground),
+            scrollsToTopWhenLeft: true,
+          ),
+        ],
+      ),
+    );
+
+    AppTransitionSwitch transition(WidgetTester tester) =>
+        tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
+    double left(WidgetTester tester) =>
+        tester.getRect(find.byType(RawImage)).left;
+    bool ticking(WidgetTester tester) => TickerMode.valuesOf(
+      tester.element(find.text('乙0', skipOffstage: false)),
+    ).enabled;
+
+    double? page(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView)).controller!.page;
+
+    /// 推到頁面剛借去「二」、那一幀還沒畫的時候。蓋上去的圖照一般的畫法
+    /// 拍，要真的等一下才拿得到。
+    Future<void> pumpToPrebuild(WidgetTester tester) async {
+      for (var i = 0; i < 60 && page(tester) != 1; i++) {
+        await finishSnapshots(tester);
+        if (page(tester) == 1) break;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(page(tester), 1);
+    }
+
+    testWidgets('is drawn once under the shown tab without moving anything, '
+        'and the first switch to it does not rest', (tester) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+      await tester.pump();
+      // 「二」原樣畫在「一」的快照底下：建好、排好、字上過螢幕；膠囊不動。
+      expect(switching(tester), isTrue);
+      expect(transition(tester).held, isTrue);
+      expect(find.text('乙0'), findsOneWidget);
+      expect(left(tester), 0);
+      expect(selectedTab(tester), 0);
+
+      // 畫完這一幀就換回「一」，「二」留著、不在畫面上，動畫停著。
+      await tester.pump();
+      expect(switching(tester), isFalse);
+      expect(find.text('甲0'), findsOneWidget);
+      expect(find.text('乙0'), findsNothing);
+      expect(find.text('乙0', skipOffstage: false), findsOneWidget);
+      expect(selectedTab(tester), 0);
+      expect(ticking(tester), isFalse);
+      await tester.pumpAndSettle();
+
+      // 第一次切到「二」和畫過的分頁一樣：畫完第一幀就開始，不停
+      // [AppMotion.stillGap]。
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(left(tester), isNot(0));
+      expect(ticking(tester), isTrue);
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(find.text('乙0'), findsOneWidget);
+    });
+
+    testWidgets('a switch before it is built rests like any first visit', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      expect(find.text('乙0', skipOffstage: false), findsNothing);
+
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
+      expect(left(tester), 0);
+      await tester.pumpAndSettle();
+      expect(find.text('乙0'), findsOneWidget);
+
+      // 資料這時才讀好：已經畫過了，不再借頁面。
+      ready.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(switching(tester), isFalse);
+      expect(selectedTab(tester), 1);
+    });
+
+    testWidgets('a tap while it is being built switches from there', (
+      tester,
+    ) async {
+      await tester.pumpWidget(prebuilt((_) async {}));
+      await pumpToPrebuild(tester);
+
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      expect(transition(tester).held, isTrue);
+      expect(selectedTab(tester), 2);
+      expect(find.text('丙0'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(switching(tester), isFalse);
+      expect(find.text('丙0'), findsOneWidget);
+      expect(selectedTab(tester), 2);
+
+      // 「二」那一幀還沒畫完就換走了，不算畫過：第一次切過去照樣先停。
+      await tester.tap(find.text('二'));
+      await tester.pump();
+      await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
+      expect(left(tester), 0);
+      await tester.pumpAndSettle();
+      expect(find.text('乙0'), findsOneWidget);
+    });
+
+    testWidgets('waits while another page covers the tabs, without drawing, '
+        'and builds it once that page is gone', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('蓋著')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 蓋著時資料讀好：等著，但不為了等而一直畫（畫面會停下來）。
+      ready.complete();
+      await tester.pumpAndSettle();
+      // 只讓時間過去、不畫：過了好幾次重看的間隔都沒有要畫的幀。
+      await tester.binding.delayed(const Duration(seconds: 1));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(find.text('乙0', skipOffstage: false), findsNothing);
+
+      // 返回的轉場播著時不建，播完才建。
+      navigator.pop();
+      var transitionFrames = 0;
+      while (find.text('蓋著').evaluate().isNotEmpty) {
+        await finishSnapshots(tester);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('乙0', skipOffstage: false), findsNothing);
+        transitionFrames++;
+      }
+      expect(transitionFrames, greaterThan(10));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 40; i++) {
+        await finishSnapshots(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('乙0', skipOffstage: false), findsOneWidget);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
+    testWidgets('building it while on a tab that scrolls to top when left '
+        'keeps that tab where it was', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('丙3'), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(find.text('丙0'), findsNothing);
+
+      ready.complete();
+      await pumpToPrebuild(tester);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(selectedTab(tester), 2);
+      expect(find.text('乙0', skipOffstage: false), findsOneWidget);
+      expect(find.text('丙0'), findsNothing, reason: '「三」沒有被捲回頂端');
+    });
+
+    const step = Duration(milliseconds: 10);
+
+    /// 時間過去 [duration]，只畫 App 自己排的幀，傳回畫了幾幀。預先建分頁要先
+    /// 拍目前的畫面；每一步都等拍好的圖交回，不該建的時候誤拍了也看得到。
+    Future<int> pass(
+      WidgetTester tester,
+      Duration duration, {
+      bool Function()? until,
+    }) async {
+      var frames = 0;
+      for (
+        var t = Duration.zero;
+        t < duration && !(until?.call() ?? false);
+        t += step
+      ) {
+        await finishSnapshots(tester);
+        if (tester.binding.hasScheduledFrame) {
+          frames++;
+          await tester.pump(step);
+        } else {
+          await tester.binding.delayed(step);
+        }
+      }
+      return frames;
+    }
+
+    bool built(String text) =>
+        find.text(text, skipOffstage: false).evaluate().isNotEmpty;
+
+    NavigatorState navigatorOf(WidgetTester tester) =>
+        tester.state<NavigatorState>(find.byType(Navigator));
+
+    Future<void> cover(WidgetTester tester) async {
+      unawaited(
+        navigatorOf(tester).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('蓋著')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('covered for a long time, it waits for the page to leave '
+        'without a timer or a frame, then builds on its own', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      // 資料讀好前就開了別的頁（例如開 App 後馬上開書）。
+      await cover(tester);
+      ready.complete();
+      final timers = <Duration>[];
+      final frames = await runZoned(
+        () => pass(tester, const Duration(seconds: 5)),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            timers.add(duration);
+            return parent.createTimer(zone, duration, callback);
+          },
+        ),
+      );
+      expect(timers, isEmpty, reason: '等待期間沒有定時喚醒');
+      expect(frames, 0, reason: '等待期間沒有多畫幀');
+      expect(built('乙0'), isFalse);
+
+      navigatorOf(tester).pop();
+      await pass(
+        tester,
+        const Duration(seconds: 2),
+        until: () => find.text('蓋著').evaluate().isEmpty,
+      );
+      expect(built('乙0'), isFalse, reason: '返回的轉場播著時不建');
+      await pass(tester, const Duration(milliseconds: 150));
+      expect(built('乙0'), isTrue, reason: '露出來就建，不等下一次輪到');
+      expect(find.text('甲0'), findsOneWidget);
+      expect(switching(tester), isFalse);
+      expect(selectedTab(tester), 0);
+      expect(await pass(tester, const Duration(seconds: 1)), 0);
+    });
+
+    testWidgets('two tabs waiting at the same time are both built', (
+      tester,
+    ) async {
+      final ready = [Completer<void>(), Completer<void>()];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MainPage(
+            destinations: [
+              const MainDestination(
+                icon: Icons.book_outlined,
+                label: '一',
+                page: _ListPage('甲', _firstBackground),
+              ),
+              MainDestination(
+                icon: Icons.explore_outlined,
+                label: '二',
+                page: const _ListPage('乙', _secondBackground),
+                prebuild: (_) => ready[0].future,
+              ),
+              MainDestination(
+                icon: Icons.person_outline,
+                label: '三',
+                page: const _ListPage('丙', _firstBackground),
+                prebuild: (_) => ready[1].future,
+              ),
+            ],
+          ),
+        ),
+      );
+      await cover(tester);
+      ready[0].complete();
+      await pass(tester, const Duration(milliseconds: 100));
+      ready[1].complete();
+      await pass(tester, const Duration(milliseconds: 100));
+      navigatorOf(tester).pop();
+      await pass(tester, const Duration(seconds: 3));
+      expect(built('乙0'), isTrue);
+      expect(built('丙0'), isTrue);
+      expect(find.text('甲0'), findsOneWidget);
+      expect(switching(tester), isFalse);
+    });
+
+    testWidgets('waits for a sheet over the tabs to finish closing', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      unawaited(
+        showModalBottomSheet<void>(
+          context: tester.element(find.text('甲0')),
+          builder: (_) => const Text('面板'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      ready.complete();
+      expect(await pass(tester, const Duration(seconds: 1)), 0);
+      expect(built('乙0'), isFalse);
+
+      navigatorOf(tester).pop();
+      await pass(
+        tester,
+        const Duration(seconds: 2),
+        until: () {
+          final closed = find.text('面板').evaluate().isEmpty;
+          if (!closed) expect(built('乙0'), isFalse, reason: '面板還在收起');
+          return closed;
+        },
+      );
+      await pass(tester, const Duration(milliseconds: 150));
+      expect(built('乙0'), isTrue);
+    });
+
+    testWidgets('a dialog taken away without a pop lets it build', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      final dialog = DialogRoute<void>(
+        context: tester.element(find.text('甲0')),
+        builder: (_) => const Text('對話框'),
+      );
+      unawaited(navigatorOf(tester).push(dialog));
+      await tester.pumpAndSettle();
+      ready.complete();
+      expect(await pass(tester, const Duration(seconds: 1)), 0);
+      expect(built('乙0'), isFalse);
+
+      navigatorOf(tester).removeRoute(dialog);
+      await pass(tester, const Duration(milliseconds: 150));
+      expect(built('乙0'), isTrue);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
+    testWidgets('waits for whole-page editing and a finger on the pages', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      final editing = FloatingTabBarScope.maybeOf(
+        tester.element(find.text('甲0')),
+      )!;
+      editing.value = true;
+      await tester.pumpAndSettle();
+      ready.complete();
+      expect(await pass(tester, const Duration(seconds: 1)), 0);
+      expect(built('乙0'), isFalse);
+
+      // 離開編輯的下一刻手指就按著往右拉：拉不動也算在捲。
+      editing.value = false;
+      await tester.pump();
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(PageView)),
+      );
+      await gesture.moveBy(const Offset(60, 0));
+      await gesture.moveBy(const Offset(60, 0));
+      await pass(tester, const Duration(seconds: 1));
+      expect(built('乙0'), isFalse, reason: '手指還在左右滑');
+      await gesture.up();
+      await pass(tester, const Duration(milliseconds: 800));
+      expect(built('乙0'), isTrue);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
+    testWidgets('waits for a switch between other tabs to end', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump(const Duration(milliseconds: 16));
+      ready.complete();
+      await pass(
+        tester,
+        const Duration(seconds: 3),
+        until: () {
+          final done = !switching(tester);
+          if (!done) expect(built('乙0'), isFalse);
+          return done;
+        },
+      );
+      await pass(tester, const Duration(milliseconds: 800));
+      expect(built('乙0'), isTrue);
+      expect(find.text('丙0'), findsOneWidget);
+      expect(selectedTab(tester), 2);
+    });
+
+    testWidgets('an animation that never ends on the shown tab does not hold '
+        'it back', (tester) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: MainPage(
+            destinations: [
+              const MainDestination(
+                icon: Icons.book_outlined,
+                label: '一',
+                page: Center(child: CircularProgressIndicator()),
+              ),
+              MainDestination(
+                icon: Icons.explore_outlined,
+                label: '二',
+                page: const _ListPage('乙', _secondBackground),
+                prebuild: (_) => ready.future,
+              ),
+            ],
+          ),
+        ),
+      );
+      unawaited(
+        navigatorOf(tester).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('蓋著')),
+          ),
+        ),
+      );
+      await pass(tester, const Duration(seconds: 1));
+      ready.complete();
+      await pass(tester, const Duration(seconds: 1));
+      expect(built('乙0'), isFalse);
+      navigatorOf(tester).pop();
+      await pass(tester, const Duration(seconds: 3));
+      expect(built('乙0'), isTrue);
+    });
+
+    testWidgets('waits through the background and lets go when removed', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await cover(tester);
+      ready.complete();
+      await pass(tester, const Duration(milliseconds: 50));
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await pass(tester, const Duration(milliseconds: 50));
+      }
+      expect(built('乙0'), isFalse);
+      navigatorOf(tester).pop();
+      // 返回的轉場播到一半，整個 App 拆掉：之後才到的通知不能再動它。
+      await pass(tester, const Duration(milliseconds: 100));
+      expect(built('乙0'), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pass(tester, const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    });
   });
 }

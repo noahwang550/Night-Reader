@@ -1,6 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 從外層主題算出一層自己的主題：底部面板墊高一階（[sheetThemeOf]）、
 /// 閱讀選單的配色。
@@ -38,12 +41,6 @@ class PopupOrigin {
   Widget wrap(Widget child) {
     final derive = this.derive;
     return derive == null ? child : DerivedTheme(derive: derive, child: child);
-  }
-
-  /// [context] 底下的位置在打開處會看到的主題。
-  ThemeData themeOf(BuildContext context) {
-    final theme = Theme.of(context);
-    return derive?.call(theme) ?? theme;
   }
 }
 
@@ -107,7 +104,8 @@ Widget _liveBarrier(
 );
 
 /// 底部面板與動作表的路由：遮罩跟著當下主題（[_liveBarrier]），其餘照
-/// [showModalBottomSheet]。
+/// [showModalBottomSheet]。時長與曲線照節奏表的 [AppMotion.sheetIn]、
+/// [AppMotion.sheetOut]、[AppMotion.sheetCurve]（數字同 Flutter 預設）。
 class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
   _AppSheetRoute({
     required super.builder,
@@ -121,16 +119,28 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.clipBehavior,
     super.constraints,
     super.isDismissible,
-    super.enableDrag,
     super.showDragHandle,
     super.useSafeArea,
     required this._barrier,
     required this.liveBarrier,
     required this.derive,
-  });
+    required this.noticeTheme,
+  }) : super(
+         // 往下拉由 [_SheetDragRelay] 接，路由自己的那一份關掉。
+         enableDrag: false,
+         sheetAnimationStyle: const AnimationStyle(
+           duration: AppMotion.sheetIn,
+           reverseDuration: AppMotion.sheetOut,
+           curve: AppMotion.sheetCurve,
+           reverseCurve: AppMotion.sheetCurve,
+         ),
+       );
 
   /// 打開處那一層主題（[PopupOrigin.derive]）。
   final ThemeDerivation? derive;
+
+  /// 面板那一層的主題，底部提示照它浮在面板上（[NoticeLayer]）。
+  final ThemeDerivation? noticeTheme;
 
   /// 遮罩照主題取色（[AppChrome.barrier]）；呼叫端自己指定顏色時是 false，
   /// 一直用那個顏色。
@@ -140,6 +150,20 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   @override
   Color get barrierColor => _barrier;
+
+  // 提示原本畫在頁面的 Scaffold 上，被面板蓋住；面板上再蓋一層提示。
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Stack(
+    fit: StackFit.expand,
+    children: [
+      super.buildPage(context, animation, secondaryAnimation),
+      capturedThemes!.wrap(NoticeLayer(surfaceTheme: noticeTheme)),
+    ],
+  );
 
   @override
   Widget buildModalBarrier() {
@@ -156,6 +180,9 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
 /// 照 [showModalBottomSheet] 打開底部面板，但從 [PopupOrigin] 打開、遮罩
 /// 跟著當下主題（[_AppSheetRoute]）。[builder] 拿到的位置在面板路由裡，
 /// 內容要自己包 [PopupOrigin.wrap]。
+///
+/// [isDismissible] 為 true 時面板上任何地方往下拉都能收起（[_SheetDragRelay]）；
+/// 不能點外面關掉的面板也不能往下拉掉。
 Future<T?> pushAppSheet<T>({
   required PopupOrigin origin,
   required WidgetBuilder builder,
@@ -171,13 +198,23 @@ Future<T?> pushAppSheet<T>({
   ShapeBorder? shape,
   Clip? clipBehavior,
   BoxConstraints? constraints,
+  ThemeDerivation? noticeTheme,
 }) {
   final context = origin.context;
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   final localizations = MaterialLocalizations.of(context);
   return navigator.push(
     _AppSheetRoute<T>(
-      builder: builder,
+      builder: (context) => _SheetDragRelay(
+        enabled: isDismissible,
+        // 全部面板只在這一層讓出鍵盤，拖曳仍照看得到的高度判斷。
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Builder(builder: builder),
+        ),
+      ),
       capturedThemes: InheritedTheme.capture(
         from: context,
         to: navigator.context,
@@ -193,15 +230,221 @@ Future<T?> pushAppSheet<T>({
       clipBehavior: clipBehavior,
       constraints: constraints,
       isDismissible: isDismissible,
-      // 不能點外面關掉時也不能往下拉掉（例如還沒儲存的表單）。
-      enableDrag: isDismissible,
       showDragHandle: showDragHandle,
       useSafeArea: useSafeArea,
       barrier: barrierColor ?? AppChrome.of(context).barrier,
       liveBarrier: barrierColor == null,
       derive: origin.derive,
+      noticeTheme: noticeTheme ?? origin.derive,
     ),
   );
+}
+
+/// 底部面板的往下拉：手指放在面板任何地方往下拉，面板都跟手走；放開後照
+/// [BottomSheet] 的門檻決定收起或彈回（拉過一半或往下甩超過每秒 700 px 收起）。
+///
+/// 放在 [BottomSheet] 的內容裡，借它的動畫控制器與 `onDragStart`、
+/// `onDragEnd`（面板的位置才和手指一比一，放開後接得上收起或彈回）。
+/// 手勢從兩條路進來，做的事一樣：
+///
+/// - 不會捲的地方（頁首、把手、內容比面板矮）：這裡自己的垂直拖曳。
+/// - 會捲的內容：內容捲到頂後，同一次手勢繼續往下多出來的量
+///   （[OverscrollNotification]）才帶動面板；往上拉不動面板。拉下去之後把
+///   手指往回收，內容照常捲、面板留在原處，放開時照那刻的位置決定。
+///
+/// 「一半」是看得到的那一半：鍵盤開著時，面板在鍵盤後面的那一截（有輸入框
+/// 的面板為了鍵盤墊高的部分）不算進去。照整個面板的高度算的話，看得到的
+/// 部分拉過一半放開還會彈回（例如替換規則面板打著字往下拉）。
+///
+/// 收起走 [Navigator.maybePop]：用 [PopScope] 擋住返回的面板（例如儲存中）
+/// 拉過一半放開也會彈回，不會被關掉。
+///
+/// 內容區的捲動手感也在這裡定：不畫拉伸或發光、一律夾住不彈跳（iOS 也
+/// 一樣），面板在動時內容不會同時被拉長。
+class _SheetDragRelay extends StatefulWidget {
+  const _SheetDragRelay({required this.enabled, required this.child});
+
+  /// false 時只設內容區的捲動手感，面板不能往下拉掉。
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<_SheetDragRelay> createState() => _SheetDragRelayState();
+}
+
+class _SheetDragRelayState extends State<_SheetDragRelay> {
+  /// 照 [BottomSheet]：放開時往下甩得比這個快（px/s）就收起。
+  static const double _minFlingVelocity = 700;
+
+  /// 照 [BottomSheet]：面板被拉到只剩這個比例以下就收起。
+  static const double _closeProgressThreshold = 0.5;
+
+  /// 這一次手勢正在帶動面板。
+  bool _dragging = false;
+  BottomSheet? _sheet;
+  double _height = 0;
+
+  /// 放開時面板的位置（動畫控制器的值）低於這個就收起：看得到的部分只剩
+  /// 不到一半（[_closeProgressThreshold]），鍵盤後面的那一截不算。
+  double _closeBelow = _closeProgressThreshold;
+
+  /// 手指的速度，放開時內容區沒送出結束通知（內容往上滑出去）也有值可用。
+  VelocityTracker? _tracker;
+
+  @override
+  Widget build(BuildContext context) {
+    final behavior = ScrollConfiguration.of(context).copyWith(
+      overscroll: false,
+      physics: const ClampingScrollPhysics(
+        parent: RangeMaintainingScrollPhysics(),
+      ),
+    );
+    final content = ScrollConfiguration(
+      behavior: behavior,
+      child: widget.child,
+    );
+    if (!widget.enabled) return content;
+    return Listener(
+      onPointerDown: (event) =>
+          _tracker = VelocityTracker.withKind(event.kind)
+            ..addPosition(event.timeStamp, event.position),
+      onPointerMove: (event) =>
+          _tracker?.addPosition(event.timeStamp, event.position),
+      onPointerUp: (event) {
+        _tracker?.addPosition(event.timeStamp, event.position);
+        _end(_tracker?.getVelocity() ?? Velocity.zero);
+      },
+      onPointerCancel: (_) => _end(Velocity.zero),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: RawGestureDetector(
+          excludeFromSemantics: true,
+          gestures: <Type, GestureRecognizerFactory>{
+            VerticalDragGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                  VerticalDragGestureRecognizer
+                >(() => VerticalDragGestureRecognizer(debugOwner: this), (
+                  instance,
+                ) {
+                  instance.onStart = _begin;
+                  instance.onUpdate = (details) {
+                    _update(details.primaryDelta ?? 0);
+                  };
+                  instance.onEnd = (details) {
+                    _end(details.velocity);
+                  };
+                  instance.onCancel = () {
+                    _end(Velocity.zero);
+                  };
+                  instance.onlyAcceptDragOnThreshold = true;
+                }),
+          },
+          child: content,
+        ),
+      ),
+    );
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    // 只看最外層的垂直內容區：裡面再包的輸入框、清單不帶動面板。
+    if (notification.depth != 0 ||
+        notification.metrics.axisDirection != AxisDirection.down) {
+      return false;
+    }
+    if (notification is OverscrollNotification) {
+      final drag = notification.dragDetails;
+      // 手指拉的、拉過了頂端；慣性滑到頂端的那一下不算。
+      if (drag == null || notification.overscroll >= 0) return false;
+      if (!_dragging) {
+        _begin(
+          DragStartDetails(
+            sourceTimeStamp: drag.sourceTimeStamp,
+            globalPosition: drag.globalPosition,
+            localPosition: drag.localPosition,
+          ),
+        );
+      }
+      _update(-notification.overscroll);
+    } else if (notification is ScrollEndNotification) {
+      final drag = notification.dragDetails;
+      if (drag != null) _end(drag.velocity);
+    }
+    return false;
+  }
+
+  void _begin(DragStartDetails details) {
+    if (_dragging) return;
+    final sheet = context.findAncestorWidgetOfExactType<BottomSheet>();
+    final controller = sheet?.animationController;
+    final box = context
+        .findAncestorStateOfType<State<BottomSheet>>()
+        ?.context
+        .findRenderObject();
+    if (sheet == null ||
+        controller == null ||
+        box is! RenderBox ||
+        controller.status == AnimationStatus.reverse) {
+      return;
+    }
+    _sheet = sheet;
+    _height = box.size.height;
+    // 面板底下被鍵盤蓋住的那一截看不到，門檻只照鍵盤上面看得到的高度算。
+    final hidden = MediaQuery.viewInsetsOf(context).bottom;
+    final visible = _height - hidden;
+    _closeBelow = hidden > 0 && visible > 0
+        ? 1 - (1 - _closeProgressThreshold) * visible / _height
+        : _closeProgressThreshold;
+    _dragging = true;
+    sheet.onDragStart?.call(details);
+  }
+
+  void _update(double delta) {
+    final controller = _sheet?.animationController;
+    if (!_dragging ||
+        controller == null ||
+        _height <= 0 ||
+        controller.status == AnimationStatus.reverse) {
+      return;
+    }
+    controller.value -= delta / _height;
+  }
+
+  void _end(Velocity velocity) {
+    if (!_dragging) return;
+    _dragging = false;
+    final sheet = _sheet!;
+    final controller = sheet.animationController!;
+    if (controller.status == AnimationStatus.reverse) return;
+    final closing =
+        velocity.pixelsPerSecond.dy > _minFlingVelocity ||
+        controller.value < _closeBelow;
+    if (!closing) controller.forward();
+    final dy = velocity.pixelsPerSecond.dy;
+    sheet.onDragEnd?.call(
+      DragEndDetails(
+        velocity: Velocity(pixelsPerSecond: Offset(0, dy)),
+        primaryVelocity: dy,
+      ),
+      isClosing: closing,
+    );
+    if (closing) _close(controller);
+  }
+
+  /// 收起；被 [PopScope] 擋住時彈回原位。
+  Future<void> _close(AnimationController controller) async {
+    final route = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    if (route == null || !route.isCurrent) {
+      controller.forward();
+      return;
+    }
+    await navigator.maybePop();
+    if (mounted &&
+        route.isActive &&
+        controller.status != AnimationStatus.reverse) {
+      controller.forward();
+    }
+  }
 }
 
 /// 提示框這類對話框路由的遮罩跟著當下主題（[_liveBarrier]）；[barrierThemes]
@@ -263,7 +506,10 @@ class _AppDialogRoute<T> extends DialogRoute<T> with LiveDialogBarrier<T> {
     required this.barrierDerive,
     required Color super.barrierColor,
     required super.barrierDismissible,
-  }) : super(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop);
+  }) : super(
+         traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+         animationStyle: const AnimationStyle(duration: AppMotion.menu),
+       );
 
   @override
   final CapturedThemes barrierThemes;

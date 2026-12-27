@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -11,6 +10,8 @@ import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+
+import 'paint_samples.dart';
 
 void main() {
   testWidgets(
@@ -49,7 +50,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(settled, isFalse, reason: '還在呼完這一口');
       // 從最深起步的第一口：右緣晚半輪才開始，收住最多一輪半。
-      await tester.pump(Skeleton.breathCycle * 1.5);
+      await tester.pump(AppMotion.skeletonBreathCycle * 1.5);
       expect(settled, isTrue);
       expect(tester.hasRunningAnimations, isFalse, reason: '收住後畫面靜止');
       expect(breath.isBreathing, isFalse);
@@ -187,7 +188,7 @@ void main() {
       await tester.pump(frame);
       var settled = false;
       unawaited(breath.settle().then((_) => settled = true));
-      await tester.pump(Skeleton.breathCycle * 2);
+      await tester.pump(AppMotion.skeletonBreathCycle * 2);
       expect(settled, isTrue);
       expect(depths(breath), everyElement(1), reason: '後來的收住蓋過等著的開始');
       expect(breath.isBreathing, isFalse);
@@ -257,14 +258,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.hasRunningAnimations, isTrue);
-    final bytes = await tester.runAsync(() async {
-      final image =
-          await (boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary)
-              .toImage();
-      return image.toByteData();
-    });
-    int red(int x) => bytes!.getUint8((10 * 400 + x) * 4);
+    int red(int x) => skeletonRed(x, 10);
     expect(red(5), lessThan(10), reason: '左邊在最深附近');
     expect(red(395), greaterThan(80), reason: '右邊已經在淺處');
   });
@@ -327,14 +321,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    final bytes = await tester.runAsync(() async {
-      final image =
-          await (boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary)
-              .toImage();
-      return image.toByteData();
-    });
-    int red(int x, int y) => bytes!.getUint8((y * 400 + x) * 4);
+    int red(int x, int y) => skeletonRed(x, y);
     for (final x in [10, 60, 120, 180]) {
       expect(red(x, 10), closeTo(red(x, 40), 2), reason: 'x=$x');
     }
@@ -367,15 +354,15 @@ void main() {
     const frame = Duration(milliseconds: 16);
     // 開 App 進場一輪呼吸的格數，加一格捨入：收住最多再呼一輪。
     final cycleFrames =
-        (LaunchEntranceMotion.breathCycle.inMicroseconds / frame.inMicroseconds)
+        (AppMotion.launchBreathCycle.inMicroseconds / frame.inMicroseconds)
             .ceil() +
         1;
     // 黑色骨架照一般節奏呼吸時，一格最多變約 4/255（曲線最陡處）；開 App
     // 的呼吸快幾倍，一格就多變幾倍，再加一的捨入。
     final maxStep =
         (4 *
-                Skeleton.breathCycle.inMicroseconds /
-                LaunchEntranceMotion.breathCycle.inMicroseconds)
+                AppMotion.skeletonBreathCycle.inMicroseconds /
+                AppMotion.launchBreathCycle.inMicroseconds)
             .ceil() +
         1;
     final boundary = GlobalKey();
@@ -439,15 +426,7 @@ void main() {
     /// 第 [row] 條骨架在 [xs] 的紅色：黑色骨架疊在白底上，越小越深，
     /// 最深是 0。
     Future<List<int>> sample(WidgetTester tester, {int row = 0}) async {
-      final bytes = await tester.runAsync(() async {
-        final image =
-            await (boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        return image.toByteData();
-      });
-      final y = 10 + row * 20;
-      return [for (final x in xs) bytes!.getUint8((y * 400 + x) * 4)];
+      return [for (final x in xs) skeletonRed(x, 10 + row * 20)];
     }
 
     Future<void> setUpView(WidgetTester tester) async {
@@ -456,9 +435,17 @@ void main() {
       addTearDown(tester.view.reset);
     }
 
+    // 各段從畫完那格才起算，分別進位，另留準備完成和動畫起始各一格。
+    int framesFor(Duration duration) =>
+        (duration.inMicroseconds / frame.inMicroseconds).ceil();
+    final launchFrames =
+        framesFor(AppMotion.skeletonReveal) +
+        2 * framesFor(AppMotion.stillGap) +
+        2;
+
     /// 一格一格推進到開 App 的骨架長完、停過 idle、開始呼吸的那一格。
     Future<void> grow(WidgetTester tester) async {
-      for (var i = 0; i < 100 && !motion.breathing.value; i++) {
+      for (var i = 0; i < launchFrames && !motion.breathing.value; i++) {
         await tester.pump(frame);
       }
       expect(motion.breathing.value, isTrue);
@@ -495,6 +482,7 @@ void main() {
       // 長出期間不呼吸：每一格都停在最深。
       var frames = 0;
       while (!motion.skeleton.isCompleted) {
+        expect(frames, lessThan(launchFrames), reason: '骨架沒有長完');
         expect(await sample(tester), everyElement(0), reason: '長出第 $frames 格');
         await tester.pump(frame);
         frames++;
@@ -505,6 +493,7 @@ void main() {
       expect(previous, everyElement(0));
       var still = 0;
       while (!motion.breathing.value) {
+        expect(frames + still, lessThan(launchFrames), reason: '長完後沒有開始呼吸');
         await tester.pump(frame);
         expect(await sample(tester), everyElement(0), reason: '長完停的第 $still 格');
         still++;
@@ -897,7 +886,7 @@ void main() {
       decoded.value = true;
       await tester.pump();
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(contentOpacity(tester), inExclusiveRange(0, 1));
       expect(find.byType(SkeletonBox), findsOneWidget);
 
@@ -936,7 +925,7 @@ void main() {
       decoded.value = true;
       await tester.pump();
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(contentOpacity(tester), inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
       expect(find.byType(SkeletonBox), findsNothing);
@@ -991,37 +980,24 @@ void main() {
   });
 
   // 骨架每一幀重用同一支畫筆（_breathingPaint）：上一筆留下的半透明顏色會
-  // 乘到漸層上，讓呼吸的骨架變淡（PR #150 審查時 Codex 重現的）。
+  // 乘到漸層上，讓呼吸的骨架變淡（PR #150 審查時重現的）。
   group('the reused brush', () {
     for (final dark in [false, true]) {
       final label = dark ? 'dark' : 'light';
       final background = dark ? Colors.black : Colors.white;
 
-      Future<List<int>> redAt(
-        WidgetTester tester,
-        GlobalKey boundary,
-        List<Offset> points,
-      ) async => (await tester.runAsync(() async {
-        final image =
-            await (boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        final bytes = await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        image.dispose();
+      List<int> redAt(List<Offset> points) {
         return [
           for (final p in points)
-            bytes!.getUint8(((p.dy.toInt()) * 200 + p.dx.toInt()) * 4),
+            skeletonRed(p.dx.toInt(), p.dy.toInt(), background: background),
         ];
-      }))!;
+      }
 
       testWidgets('breathing after animations come back is as deep as a '
           'fresh skeleton ($label)', (tester) async {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         Widget page({required bool still, required Key key}) => MaterialApp(
           theme: ThemeData(
             brightness: dark ? Brightness.dark : Brightness.light,
@@ -1032,7 +1008,6 @@ void main() {
               disableAnimations: still,
             ),
             child: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Align(
@@ -1049,9 +1024,9 @@ void main() {
         // 減少動態時畫的是半透明的單色，接著換回呼吸。
         await tester.pumpWidget(page(still: true, key: const ValueKey(1)));
         await tester.pumpWidget(page(still: false, key: const ValueKey(1)));
-        final reused = await redAt(tester, boundary, const [Offset(10, 10)]);
+        final reused = redAt(const [Offset(10, 10)]);
         await tester.pumpWidget(page(still: false, key: const ValueKey(2)));
-        final fresh = await redAt(tester, boundary, const [Offset(10, 10)]);
+        final fresh = redAt(const [Offset(10, 10)]);
         expect(reused, fresh);
       });
 
@@ -1060,14 +1035,12 @@ void main() {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(
               brightness: dark ? Brightness.dark : Brightness.light,
             ),
             home: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Skeleton(
@@ -1093,7 +1066,7 @@ void main() {
             ),
           ),
         );
-        final [shape, reference] = await redAt(tester, boundary, const [
+        final [shape, reference] = redAt(const [
           Offset(10, 30),
           Offset(10, 50),
         ]);

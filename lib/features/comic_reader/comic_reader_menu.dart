@@ -36,7 +36,7 @@ class ComicMenuProgress {
   int get hashCode => Object.hash(chapterIndex, pageIndex, pageCount);
 }
 
-/// 漫畫閱讀器的下方選單（`docs/design/comics.md`「閱讀選單」）：沿用文字
+/// 漫畫閱讀器的下方選單：沿用文字
 /// 閱讀器的外框與進出場——上排圓鈕（自動捲動、日夜切換），膠囊裡上一話、
 /// 本話第幾張的拖動條、下一話，以及目錄、漫畫偏好。
 class ComicReaderBottomMenu extends StatefulWidget {
@@ -55,6 +55,7 @@ class ComicReaderBottomMenu extends StatefulWidget {
     required this.onSeekPage,
     required this.onOpenChapters,
     required this.onPreferences,
+    this.onHidden,
   });
 
   final ValueListenable<bool> controlsVisible;
@@ -72,6 +73,7 @@ class ComicReaderBottomMenu extends StatefulWidget {
   final ValueChanged<int> onSeekPage;
   final VoidCallback onOpenChapters;
   final VoidCallback onPreferences;
+  final VoidCallback? onHidden;
 
   @override
   State<ComicReaderBottomMenu> createState() => _ComicReaderBottomMenuState();
@@ -88,6 +90,7 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
     final tint = menuStyle.glassTintOf(context);
     return ReaderMenuEntrance(
       visible: widget.controlsVisible,
+      onHidden: widget.onHidden,
       edge: AxisDirection.down,
       child: DerivedTheme(
         derive: ReaderMenuStyle.menuThemeOf,
@@ -186,14 +189,16 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
       0,
       count < 1 ? 0 : count - 1,
     );
-    final buttonStyle = TextButton.styleFrom(
-      foregroundColor: menuStyle.foreground,
-      disabledForegroundColor: menuStyle.foreground.withValues(
-        alpha: AppDisabled.opacity,
+    final buttonStyle = PressScaleButton.style.merge(
+      TextButton.styleFrom(
+        foregroundColor: menuStyle.foreground,
+        disabledForegroundColor: menuStyle.foreground.withValues(
+          alpha: AppDisabled.opacity,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        minimumSize: const Size(AppGlass.buttonSize, AppGlass.buttonSize),
+        shape: const StadiumBorder(),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      minimumSize: const Size(AppGlass.buttonSize, AppGlass.buttonSize),
-      shape: const StadiumBorder(),
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -206,12 +211,15 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
         ),
         Row(
           children: [
-            TextButton(
-              onPressed: progress.chapterIndex > 0
-                  ? widget.onPrevChapter
-                  : null,
-              style: buttonStyle,
-              child: const UiText('上一話'),
+            PressScaleButton(
+              builder: (_, states) => TextButton(
+                statesController: states,
+                onPressed: progress.chapterIndex > 0
+                    ? widget.onPrevChapter
+                    : null,
+                style: buttonStyle,
+                child: const UiText('上一話'),
+              ),
             ),
             Expanded(
               child: SliderTheme(
@@ -240,12 +248,15 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
                 ),
               ),
             ),
-            TextButton(
-              onPressed: progress.chapterIndex < widget.chapterCount - 1
-                  ? widget.onNextChapter
-                  : null,
-              style: buttonStyle,
-              child: const UiText('下一話'),
+            PressScaleButton(
+              builder: (_, states) => TextButton(
+                statesController: states,
+                onPressed: progress.chapterIndex < widget.chapterCount - 1
+                    ? widget.onNextChapter
+                    : null,
+                style: buttonStyle,
+                child: const UiText('下一話'),
+              ),
             ),
           ],
         ),

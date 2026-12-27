@@ -5,7 +5,6 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
-import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -14,6 +13,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 import 'explore_book_details.dart';
 import 'explore_show_provider.dart';
@@ -109,8 +109,8 @@ class _ExploreShowViewState extends State<ExploreShowView> {
         ReadableWidth.insetOf(context);
   }
 
-  /// 第一頁載入時顯示書單骨架，書到了以淡入取代。書列在骨架底下一格建一
-  /// 列（[CoverRevealSlot]）、畫面上的封面解碼好才換場：原本書單到的那一格
+  /// 第一頁載入時留白，書到了照骨架換場換上。書列在底下一格建一列
+  /// （[CoverRevealSlot]）、畫面上的封面解碼好才換場：原本書單到的那一格
   /// 一次建出畫面上的九本，電腦上就要 45–65ms（ADR 0029）。
   Widget _buildBody(BuildContext context, ExploreShowProvider provider) {
     return SkeletonSwitcher(
@@ -118,11 +118,9 @@ class _ExploreShowViewState extends State<ExploreShowView> {
       waitForCovers: CoverWait.brief,
       // 書單直接畫在頁面底色上：換場只遮骨架一層（ADR 0029）。
       backdrop: Theme.of(context).scaffoldBackgroundColor,
-      skeleton: ExploreBookListSkeleton(
-        padding: _listPadding(context),
-        books: provider.books,
-        inBookshelf: provider.isInBookshelf,
-      ),
+      // 還不知道有哪些書：載入中留白，書到了直接換場成書單
+      //
+      skeleton: const SizedBox.shrink(),
       builder: (_) => _buildLoaded(context, provider),
     );
   }
@@ -137,21 +135,17 @@ class _ExploreShowViewState extends State<ExploreShowView> {
     if (provider.errorMessage != null && provider.books.isEmpty) {
       return padState(
         AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '分類載入失敗',
           description: provider.errorMessage,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
-          secondaryAction: AppStateAction(
-            label: '查看錯誤',
-            icon: Icons.info_outline,
-            onPressed: () =>
-                _showErrorDialog(context, provider.errorMessage ?? ''),
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.refresh,
+            ),
+          ],
         ),
       );
     }
@@ -161,12 +155,13 @@ class _ExploreShowViewState extends State<ExploreShowView> {
         AppStateView(
           icon: Icons.inbox_outlined,
           title: '這個分類目前沒有內容',
-          description: '書源可能尚未提供資料，也可以稍後再試。',
-          primaryAction: AppStateAction(
-            label: '重新整理',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重新整理',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.refresh,
+            ),
+          ],
         ),
       );
     }
@@ -214,7 +209,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
             return CoverRevealSlot(
               key: ValueKey(book.bookUrl),
               placeholderBuilder: (context) => SizedBox(
-                height: ExploreBookListSkeleton.rowHeightFor(
+                height: exploreBookRowHeight(
                   context,
                   book,
                   isInBookshelf: provider.isInBookshelf(book),
@@ -254,18 +249,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
                 ),
               ),
             )
-          : const Center(child: CircularProgressIndicator()),
-    );
-  }
-
-  void _showErrorDialog(BuildContext context, String message) {
-    showAppAlert<void>(
-      context: context,
-      title: '錯誤原因',
-      content: SelectableText(message),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+          : const Center(child: LoadingSpinner()),
     );
   }
 }

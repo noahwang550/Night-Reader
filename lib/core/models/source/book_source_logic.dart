@@ -256,6 +256,52 @@ class SourceRuntimeHealth {
   );
 }
 
+/// 哪一段失效、怎麼說明；發現那邊失效不影響搜尋與閱讀，其他的隔離。先列的先算。
+const _brokenParts = [
+  (
+    discoveryDetailBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryDetailBroken,
+    '發現書籍詳情失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryTocBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryTocBroken,
+    '發現書籍目錄失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryContentBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryContentBroken,
+    '發現書籍正文失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    discoveryBrokenSourceGroupTag,
+    SourceHealthCategory.discoveryBroken,
+    '發現已失效，不影響一般搜尋與閱讀',
+    quarantined: false,
+  ),
+  (
+    detailBrokenSourceGroupTag,
+    SourceHealthCategory.detailBroken,
+    '詳情頁失效，來源已隔離',
+    quarantined: true,
+  ),
+  (
+    tocBrokenSourceGroupTag,
+    SourceHealthCategory.tocBroken,
+    '目錄失效，來源已隔離',
+    quarantined: true,
+  ),
+  (
+    contentBrokenSourceGroupTag,
+    SourceHealthCategory.contentBroken,
+    '正文失效，來源已隔離',
+    quarantined: true,
+  ),
+];
+
 RegExp _anyMarker(List<String> markers) =>
     RegExp(markers.map(RegExp.escape).join('|'), caseSensitive: false);
 
@@ -266,7 +312,7 @@ final RegExp _anyVideoMarker = _anyMarker(_videoSourceMarkers);
 /// 只看名稱、分組、網址（ADR 0056）。發現網址：小說站的分類清單本來就有
 /// 「动漫衍生」「影视剧本」這類小說分類。搜尋網址常是整段程式，聚合源在裡面
 /// 列出「听书」「漫画」這些模式。說明是作者的備註，常寫「会同时搜索小说和
-/// 视频」「支持小说/漫画」：源倉庫 2026-11-10 的 424 個漫畫、有聲、影視
+/// 视频」「支持小说/漫画」：書源分享站 2026-11-10 的 424 個漫畫、有聲、影視
 /// 相關書源裡，只靠說明比對到的 11 個沒有一個真的是那一類。
 List<String?> _markerFields(BookSourceBase source) => <String?>[
   source.bookSourceName,
@@ -305,7 +351,7 @@ void classifySourceTypeByMarkers(BookSourceBase source) {
 
 /// schema 15 的夜讀照字樣分類時把聚合源也改了（多半改成有聲，帶影視字樣的
 /// 當成不支援而停用），影視源則每次照字樣認（ADR 0056）。升到 schema 16 時：
-/// 聚合源被改成有聲的改回小說（作者寫有聲、又逐本書設類型的聚合源在源倉庫
+/// 聚合源被改成有聲的改回小說（作者寫有聲、又逐本書設類型的聚合源在書源分享站
 /// 一個都沒有；改成漫畫的分不出是不是作者寫的，留著）；類型寫 0、帶影視
 /// 字樣的記成影視；被說明或搜尋網址的字樣誤判、停用的重新啟用
 /// （[upgradeLegacyNonNovelSource]）。沒有標記的不重判漫畫與有聲：校驗照
@@ -347,6 +393,24 @@ Set<String> splitSourceGroups(String? value) {
       .map((group) => group.trim())
       .where((group) => group.isNotEmpty)
       .toSet();
+}
+
+/// 系統用來判斷書源狀態的標記，在分組面板只能用來篩選。
+bool isSourceStatusGroup(String name) =>
+    sourceRuntimeStatusTags.contains(name) ||
+    isForeignCheckMarkGroup(name) ||
+    name == aiUnfixableSourceGroupTag;
+
+/// 使用者建立或重新命名分組時的驗證錯誤；分組欄位用逗號、分號分隔，校驗
+/// 狀態也由同一欄位辨識，因此這些名稱不能當作使用者分組。
+String? sourceGroupNameError(String value) {
+  final name = value.trim();
+  if (name.isEmpty) return '請輸入分組名稱';
+  if (RegExp(r'[,;，；]').hasMatch(name)) return '分組名稱不能包含分隔符';
+  if (isSourceStatusGroup(name)) {
+    return '這是校驗狀態，不能作為分組名稱';
+  }
+  return null;
 }
 
 /// 網站那邊的三種問題，照這個順序認（舊版一次標了好幾個時取前面的）。
@@ -635,87 +699,16 @@ extension BookSourceLogic on BookSourceBase {
       );
     }
 
-    if (tagged(discoveryDetailBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryDetailBroken,
-        label: discoveryDetailBrokenSourceGroupTag,
-        description: '發現書籍詳情失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
+    for (final (tag, category, description, :quarantined) in _brokenParts) {
+      if (!tagged(tag)) continue;
+      return SourceRuntimeHealth(
+        category: category,
+        label: tag,
+        description: description,
+        allowsSearch: !quarantined,
+        allowsReading: !quarantined,
         cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryTocBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryTocBroken,
-        label: discoveryTocBrokenSourceGroupTag,
-        description: '發現書籍目錄失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryContentBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryContentBroken,
-        label: discoveryContentBrokenSourceGroupTag,
-        description: '發現書籍正文失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(discoveryBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.discoveryBroken,
-        label: discoveryBrokenSourceGroupTag,
-        description: '發現已失效，不影響一般搜尋與閱讀',
-        allowsSearch: true,
-        allowsReading: true,
-        cleanupCandidate: false,
-        quarantined: false,
-      );
-    }
-
-    if (tagged(detailBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.detailBroken,
-        label: detailBrokenSourceGroupTag,
-        description: '詳情頁失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
-      );
-    }
-
-    if (tagged(tocBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.tocBroken,
-        label: tocBrokenSourceGroupTag,
-        description: '目錄失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
-      );
-    }
-
-    if (tagged(contentBrokenSourceGroupTag)) {
-      return const SourceRuntimeHealth(
-        category: SourceHealthCategory.contentBroken,
-        label: contentBrokenSourceGroupTag,
-        description: '正文失效，來源已隔離',
-        allowsSearch: false,
-        allowsReading: false,
-        cleanupCandidate: false,
-        quarantined: true,
+        quarantined: quarantined,
       );
     }
 
@@ -746,8 +739,4 @@ extension BookSourceLogic on BookSourceBase {
   /// 有沒有擋下。
   bool get isReadingEnabledByRuntime =>
       isOpenableSource && runtimeHealth.allowsReading;
-
-  bool get isCleanupCandidate => runtimeHealth.cleanupCandidate;
-
-  bool get isQuarantined => runtimeHealth.quarantined;
 }

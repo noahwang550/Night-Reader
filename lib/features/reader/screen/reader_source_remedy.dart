@@ -1,28 +1,35 @@
 import 'dart:async';
 
+import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/source_switch/chapter_borrow.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_departure.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_borrow_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_chapter_info.dart';
 import 'package:night_reader/features/reader/screen/reader_change_source.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
-import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/features/source_login/source_browser_page.dart';
+import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
-/// 讀不到正文時的補救（ADR 0038）：開書失敗時正文底下的按鈕列（前往驗證、
-/// 登入、重試、換源、單章借源、返回），閱讀中提示旁的「登入」「前往驗證」
+/// 讀不到正文時的補救（ADR 0038）：開書失敗時紙中間的原因與動作（重試、
+/// 換源、單章借源，需要時重試換成登入或前往驗證），閱讀中提示旁的「登入」「前往驗證」
 /// 「借源」，查這本書有登入的書源，登入或驗證回來後重開、跳到取不到的那一
 /// 章或重抓這一章；借源（ADR 0080）借好後同樣重開、跳過去或重排這一章。
 final class ReaderSourceRemedy {
@@ -37,7 +44,6 @@ final class ReaderSourceRemedy {
     required this._showNotice,
     required this._jumpToChapter,
     required this._jumpToChapterAndWait,
-    required this._exit,
     required this._restoreMenuWhenUncovered,
   });
 
@@ -48,7 +54,7 @@ final class ReaderSourceRemedy {
   final ReaderChapterInfo _info;
   final ReaderChangeSource _changeSource;
   final ReaderBorrowChapter _borrowChapter;
-  final void Function(String message, {ReaderNoticeAction? action}) _showNotice;
+  final void Function(String message, {NoticeAction? action}) _showNotice;
 
   /// 跳到別章，同從目錄點一章（取不到的是別章時）。
   final void Function(int index) _jumpToChapter;
@@ -56,97 +62,108 @@ final class ReaderSourceRemedy {
   /// 跳到別章、等跳完（借來取不到的那一章之後）。
   final Future<void> Function(int index) _jumpToChapterAndWait;
 
-  /// 離開閱讀器（按鈕列的「返回」）。
-  final VoidCallback _exit;
-
   /// 推上去的頁關掉後滑回選單（從選單開的登入）。
   final VoidCallback _restoreMenuWhenUncovered;
 
-  Widget errorActions(ReaderRuntime runtime) {
+  /// 開書那一章是不是因為手機沒有網路取不到；頁面拆掉時才取消。
+  final OfflineFailures _offline = OfflineFailures();
+  ReaderUnavailable? _seenUnavailable;
+
+  /// runtime 有變時呼叫：記下新的一次開書失敗；開好了就清掉。
+  void syncUnavailable() {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    if (runtime.state.hasStableWorld) {
+      _offline.clear();
+      return;
+    }
+    final unavailable = runtime.unavailable;
+    if (unavailable == null || identical(unavailable, _seenUnavailable)) return;
+    _seenUnavailable = unavailable;
+    _offline.failed(
+      unavailable.location.chapterIndex,
+      network: isNetworkFailure(unavailable.cause),
+    );
+  }
+
+  /// 開書取不到正文時的原因與動作。
+  Widget failure(ReaderRuntime runtime) {
     final message = runtime.state.unavailableMessage ?? '';
     if (_verificationFor(message) case final request?) {
-      // 書源要在網頁上驗證：「前往驗證」排第一，關掉就重開（ADR 0038）。
-      return _readerErrorActions(
+      // 書源要在網頁上驗證：「前往驗證」取代「重試」，關掉就重開（ADR 0038）。
+      return _failureWith(
         runtime,
-        first: (
+        SourceFailureRemedy(
           label: '前往驗證',
           icon: Icons.open_in_browser_rounded,
-          onPressed: () => unawaited(_verify(request)),
+          run: (_) async {
+            await _openVerification(request);
+            return true;
+          },
         ),
       );
     }
     if (LoginCheckException.describes(message)) {
-      // 要登入才讀得到：「登入」排第一，登入完自動重開（ADR 0038）。
+      // 要登入才讀得到：「登入」取代「重試」，登入完自動重開（ADR 0038）。
       return FutureBuilder<BookSource?>(
         future: loginSource(),
-        builder: (_, snapshot) => _readerErrorActions(
-          runtime,
-          first: switch (snapshot.data) {
-            final source? => (
-              label: '登入',
-              icon: Icons.login_rounded,
-              onPressed: () => unawaited(login(source)),
-            ),
-            null => null,
-          },
-        ),
+        builder: (_, snapshot) => _failureWith(runtime, switch (snapshot.data) {
+          final source? => SourceFailureRemedy(
+            label: '登入',
+            icon: Icons.login_rounded,
+            run: (_) => openSourceLogin(_context(), source),
+          ),
+          null => null,
+        }),
       );
     }
-    return _readerErrorActions(runtime);
+    return _failureWith(runtime, null);
   }
 
-  /// 開書失敗的按鈕列；[first] 是能解決這次失敗的那一顆（登入、前往驗證），
-  /// 有的話排第一、重試退成次要。
-  Widget _readerErrorActions(
-    ReaderRuntime runtime, {
-    ({String label, IconData icon, VoidCallback onPressed})? first,
-  }) {
-    void retry() => unawaited(_retryReader(runtime));
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        if (first != null) ...[
-          FilledButton.icon(
-            onPressed: first.onPressed,
-            icon: Icon(first.icon),
-            label: UiText(first.label),
-          ),
-          OutlinedButton.icon(
-            onPressed: retry,
-            icon: const Icon(Icons.refresh),
-            label: const UiText('重試'),
-          ),
-        ] else
-          FilledButton.icon(
-            onPressed: retry,
-            icon: const Icon(Icons.refresh),
-            label: const UiText('重試'),
-          ),
-        // 本地書沒有換源，灰著留在原位（ADR 0059）。
-        OutlinedButton.icon(
-          onPressed: _book.isLocal ? null : _changeSource.show,
-          icon: const Icon(Icons.swap_horiz),
-          label: const UiText('換源'),
+  /// 三格固定（ADR 0059）：重試（或 [remedy]）、換源、單章借源；返回在左上角。
+  Widget _failureWith(ReaderRuntime runtime, SourceFailureRemedy? remedy) =>
+      RemedyOrRetry(
+        remedy: remedy,
+        onRetry: () => unawaited(_retryReader(runtime)),
+        builder: (_, first) => OfflineRetry(
+          failures: _offline,
+          place: runtime.unavailableLocation?.chapterIndex,
+          onRetry: () => unawaited(_retryReader(runtime)),
+          builder: (_, offline) => _failureMessage(runtime, first, offline),
         ),
-        // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
-        OutlinedButton.icon(
-          onPressed: switch (runtime.unavailableLocation) {
-            final failed? when _canBorrow(runtime, failed.chapterIndex) =>
-              () => unawaited(_borrowUnavailable(runtime, failed)),
-            _ => null,
-          },
-          icon: const Icon(Icons.content_paste_go_rounded),
-          label: const UiText('單章借源'),
-        ),
-        TextButton.icon(
-          onPressed: _exit,
-          icon: const Icon(Icons.arrow_back),
-          label: const UiText('返回'),
-        ),
-      ],
-    );
+      );
+
+  Widget _failureMessage(
+    ReaderRuntime runtime,
+    AppStateAction first,
+    bool offline,
+  ) {
+    final actions = [
+      first,
+      // 本地書沒有換源，灰著留在原位。
+      AppStateAction(
+        label: '換源',
+        icon: Icons.swap_horiz_rounded,
+        onPressed: _book.isLocal ? null : _changeSource.show,
+      ),
+      // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
+      AppStateAction(
+        label: '單章借源',
+        icon: Icons.content_paste_go_rounded,
+        onPressed: switch (runtime.unavailableLocation) {
+          final failed? when _canBorrow(runtime, failed.chapterIndex) =>
+            () => unawaited(_borrowUnavailable(runtime, failed)),
+          _ => null,
+        },
+      ),
+    ];
+    return offline
+        ? ReaderUnavailableMessage(
+            message: offlineTitle,
+            description: offlineHint,
+            actions: actions,
+          )
+        : ReaderUnavailableMessage(actions: actions);
   }
 
   bool _canBorrow(ReaderRuntime runtime, int chapterIndex) {
@@ -215,21 +232,61 @@ final class ReaderSourceRemedy {
     return !runtime.disposed;
   }
 
+  /// 開書失敗頁的「重試」，登入、驗證回來也走這裡：照開書要開的那一處
+  /// （[ReaderRuntime.unavailableLocation]）重開。畫面上的位置這時還是建立
+  /// 閱讀器時給的，開書前才拿到的較新位置（例如剛同步來的）不在那裡；照它
+  /// 重開會退回舊的那一章，讀到之後存進度就蓋掉較新的。
   Future<void> _retryReader(ReaderRuntime runtime) async {
     if (runtime.chapterCount <= 0) {
       await runtime.openBook();
       return;
     }
+    if (runtime.state.lifecycle == ReaderLifecycle.unavailable) {
+      if (runtime.unavailableLocation case final failed?) {
+        await runtime.openBook(at: failed);
+        return;
+      }
+    }
     await runtime.reloadContentPreservingLocation();
+  }
+
+  /// 某一章取不到的提示旁沒有登入、驗證可給時的動作：能借這一章就是別的
+  /// 書源借這一章（ADR 0080）；不能借（付費章節、沒有正文可借）而且不是本地
+  /// 書就是「換源」，換到取不到的那一章；本地書沒有換源（ADR 0059）。不是
+  /// 哪一章取不到的提示（[chapterIndex] 是 null）沒有動作。
+  NoticeAction? _failedChapterAction(int? chapterIndex) {
+    final runtime = _host.runtime;
+    if (chapterIndex == null || runtime == null) return null;
+    if (_canBorrow(runtime, chapterIndex)) {
+      return (
+        label: '借源',
+        onPressed: () => unawaited(_borrowFailed(chapterIndex)),
+      );
+    }
+    if (_book.isLocal) return null;
+    // 換過去停在取不到的那一章，不是目前讀到的位置（例如捲到下一章是付費
+    // 章節時，畫面還停在上一章）。
+    return (
+      label: '換源',
+      onPressed: () =>
+          unawaited(_changeSource.show(chapterIndex: chapterIndex)),
+    );
   }
 
   void drainNotice() {
     final notice = _host.runtime?.takeUserNotice();
     if (!_mounted() || notice == null || notice.message.isEmpty) return;
-    final (:message, :chapterIndex) = notice;
+    _reportFailure(notice.message, notice.chapterIndex, _showNotice);
+  }
+
+  void _reportFailure(
+    String message,
+    int? chapterIndex,
+    void Function(String message, {NoticeAction? action}) report,
+  ) {
     if (_verificationFor(message) case final request?) {
       // 書源要在網頁上驗證：提示旁給「前往驗證」，關掉就重抓取不到的那一章。
-      _showNotice(
+      report(
         message,
         action: (
           label: '前往驗證',
@@ -240,27 +297,14 @@ final class ReaderSourceRemedy {
       return;
     }
     if (!LoginCheckException.describes(message)) {
-      final runtime = _host.runtime;
-      // 別的書源借這一章（ADR 0080）。
-      _showNotice(
-        message,
-        action:
-            chapterIndex != null &&
-                runtime != null &&
-                _canBorrow(runtime, chapterIndex)
-            ? (
-                label: '借源',
-                onPressed: () => unawaited(_borrowFailed(chapterIndex)),
-              )
-            : null,
-      );
+      report(message, action: _failedChapterAction(chapterIndex));
       return;
     }
     // 要登入才讀得到：提示旁給「登入」，登入完重抓取不到的那一章（ADR 0038）。
     unawaited(
       loginSource().then((source) {
         if (!_mounted()) return;
-        _showNotice(
+        report(
           message,
           action: source == null
               ? null
@@ -333,14 +377,17 @@ final class ReaderSourceRemedy {
     SourceBrowseRequest request, {
     int? failedChapter,
   }) async {
-    await openSourceVerification(
-      _context(),
-      sourceUrl: _book.origin,
-      sourceName: _book.originName,
-      request: request,
-    );
+    await _openVerification(request);
     if (_mounted()) await _refetchFailed(failedChapter);
   }
+
+  Future<void> _openVerification(SourceBrowseRequest request) =>
+      openSourceVerification(
+        _context(),
+        sourceUrl: _book.origin,
+        sourceName: _book.originName,
+        request: request,
+      );
 
   /// 登入或驗證回來之後重抓：開書失敗的重開；取不到的是別章
   /// （[failedChapter]，例如跳章或捲到下一章時）就跳過去；否則重抓這一章、
@@ -358,15 +405,56 @@ final class ReaderSourceRemedy {
     }
   }
 
+  ProgressNotice? _refetch;
+
+  void dispose() {
+    _refetch?.close();
+    _offline.dispose();
+  }
+
   /// 書源回了擋爬蟲頁或不完整的正文時，向書源重抓這一章、停在原位；
   /// 抓不到時保留原本的正文並顯示原因。
   Future<void> refetchCurrentChapter() async {
     final runtime = _host.runtime;
     if (runtime == null || !runtime.state.hasStableWorld) return;
-    _showNotice('正在重新取得本章…');
-    final succeeded = await runtime.reloadContentPreservingLocation(
-      refetch: true,
-    );
-    if (_mounted() && succeeded) _showNotice('已重新取得本章');
+    _refetch?.close();
+    final progress = _refetch = AppNotice.of(_context()).progress('正在重新取得本章…');
+    bool active() => _mounted() && _refetch == progress;
+    var reported = false;
+    try {
+      final succeeded = await runtime.reloadContentPreservingLocation(
+        refetch: true,
+        onUnavailable: (error, chapter) {
+          if (!active()) return;
+          reported = true;
+          _reportFailure(error.message, chapter, (_, {action}) {
+            if (!active()) return;
+            progress.finish(
+              failureMessage('重新取得本章', error),
+              action: action == null
+                  ? null
+                  : (
+                      label: _context().ui(action.label),
+                      onPressed: () {
+                        if (active()) action.onPressed();
+                      },
+                    ),
+            );
+          });
+        },
+      );
+      if (!active() || (!succeeded && !reported)) {
+        progress.close();
+      } else if (succeeded) {
+        progress.finish('已重新取得本章');
+      }
+    } catch (error, stackTrace) {
+      final message = failureMessage('重新取得本章', error, stackTrace);
+      if (active()) {
+        progress.finish(message);
+      } else {
+        progress.close();
+      }
+    }
   }
 }

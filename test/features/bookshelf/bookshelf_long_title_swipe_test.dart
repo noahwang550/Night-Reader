@@ -1,8 +1,6 @@
 // 書架列表檢視的書卡上橫拖是主畫面換分頁（bookshelf_card_swipe_test）。
 // 書名放不下時收在「…」、不能拖，在書名上橫拖一樣是換分頁。
 
-import 'dart:ui' as ui;
-
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -10,16 +8,10 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/shelf_fakes.dart';
 
 void main() {
-  const longTitle = '三體之後：一部很長很長很長的書名測試，還有更多更多更多更多更多的字';
-
-  /// 手機上清單與 PageView 用裝置的觸控門檻（Android 約 8）。
-  void useDeviceTouchSlop(WidgetTester tester) {
-    tester.view.gestureSettings = ui.GestureSettings(
-      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
-    );
-  }
+  const longTitle = '霧港之後：一部很長很長很長的書名測試，還有更多更多更多更多更多的字';
 
   double page(WidgetTester tester) =>
       tester.widget<PageView>(find.byType(PageView).first).controller!.page!;
@@ -34,7 +26,7 @@ void main() {
         Book(
           bookUrl: '${kBookUrl}long-title/',
           origin: kOrigin,
-          originName: '筆趣閣',
+          originName: '範例書閣',
           name: longTitle,
           author: '測試',
           latestChapterTitle: '第1章',

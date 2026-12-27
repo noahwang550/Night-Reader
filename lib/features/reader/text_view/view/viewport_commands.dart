@@ -7,6 +7,7 @@ import 'package:night_reader/features/reader/features/settings/reader_page_turn_
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
@@ -46,13 +47,26 @@ bool isPageMoveComplete({
   return atBookBoundary;
 }
 
-/// 進行中的一次翻頁；退回舊捲動路徑時記下新的目標、距離與動畫。
+/// 進行中的一次翻頁；連點時目標與距離會一路累加。
 final class PageTurn {
-  PageTurn({required this.target, required this.requestedDistance});
+  PageTurn({
+    required this.forward,
+    required this.target,
+    required this.requestedDistance,
+    required this.isCurrent,
+  });
 
+  final bool forward;
+  final bool Function() isCurrent;
+  final Completer<bool> finished = Completer<bool>();
   double target;
   double requestedDistance;
-  Future<void>? animation;
+  late Future<void> animation;
+
+  bool finish(bool completed) {
+    if (!finished.isCompleted) finished.complete(completed);
+    return completed;
+  }
 }
 
 /// 正文的捲動命令（翻頁、自動捲動、朗讀跟隨）照收到的順序一個一個跑；
@@ -121,8 +135,6 @@ final class ViewportCommands {
     required this._horizontalPageTurn,
     required this._horizontalCharRangeVisible,
   });
-
-  static const Duration _viewportMotionDuration = Duration(milliseconds: 260);
 
   final ReaderScrollController? Function() _scroll;
   final LayoutPipeline Function() _pipeline;
@@ -195,12 +207,20 @@ final class ViewportCommands {
   _horizontalCharRangeVisible;
 
   final ViewportCommandQueue _commands = ViewportCommandQueue();
+  PageTurn? _pageTurn;
+  Completer<MaterializationWait>? _pageWait;
+
+  /// 原操作已失效。只放掉這次翻頁的等待，背景取得的正文仍可供新操作使用。
+  void cancelPageWait() {
+    final wait = _pageWait;
+    _pageWait = null;
+    wait?.complete(MaterializationWait.cancelled);
+  }
 
   /// 接上閱讀器下命令的那一端。
   void attach(ReaderViewportController? controller) {
     controller
-      ?..scrollBy = _scrollBy
-      ..continuousScrollBy = _continuousScrollBy
+      ?..continuousScrollBy = _continuousScrollBy
       ..moveToNextPage = _moveToNextPage
       ..moveToPrevPage = _moveToPrevPage
       ..settleScroll = _settleScroll
@@ -226,7 +246,6 @@ final class ViewportCommands {
   /// 拆掉 [attach] 接上的；別人已經換上的不動。
   void detach(ReaderViewportController? controller) {
     if (controller == null) return;
-    if (controller.scrollBy == _scrollBy) controller.scrollBy = null;
     if (controller.continuousScrollBy == _continuousScrollBy) {
       controller.continuousScrollBy = null;
     }
@@ -257,26 +276,29 @@ final class ViewportCommands {
     );
   }
 
-  Future<bool> _scrollBy(double delta) =>
-      _enqueueCommand((current) => _scrollByNow(delta, current));
+  Future<bool> _continuousScrollBy(double delta) => _enqueueCommand(
+    (current) => _continuousScrollByNow(delta, current, resumeAtFrontier: true),
+  );
 
-  Future<bool> _continuousScrollBy(double delta) =>
-      _enqueueCommand((current) => _continuousScrollByNow(delta, current));
+  Future<bool> _moveToNextPage() => _movePage(forward: true);
 
-  Future<bool> _moveToNextPage({bool Function()? isWanted}) =>
-      _movePage(forward: true, isWanted: isWanted);
+  Future<bool> _moveToPrevPage() => _movePage(forward: false);
 
-  Future<bool> _moveToPrevPage({bool Function()? isWanted}) =>
-      _movePage(forward: false, isWanted: isWanted);
-
-  /// 翻頁照收到的順序一件一件翻；連點時每一下各翻一頁，不丟頁也不重複。
-  /// 反方向的一下也排隊，照點擊順序執行。
-  Future<bool> _movePage({required bool forward, bool Function()? isWanted}) {
+  /// 同方向的翻頁動畫還在跑時，這一下直接把目標再往後推一頁、從目前
+  /// 位置接著捲，不等前一下停下來；推不了（正文還沒排好）才排隊。
+  /// 翻頁後面已經有排隊的命令（例如反方向的一下）時也排隊，照點擊順序
+  /// 執行。
+  Future<bool> _movePage({required bool forward}) {
+    final turn = _pageTurn;
+    if (turn != null &&
+        turn.forward == forward &&
+        _commands.queued <= 1 &&
+        turn.isCurrent() &&
+        _extendPageTurn(turn)) {
+      return turn.finished.future;
+    }
     return _enqueueCommand(
-      (current) => _movePageNow(
-        forward: forward,
-        isCurrent: isWanted == null ? current : () => current() && isWanted(),
-      ),
+      (current) => _movePageNow(forward: forward, isCurrent: current),
     );
   }
 
@@ -309,19 +331,27 @@ final class ViewportCommands {
     return true;
   }
 
-  Future<bool> _scrollByNow(double delta, bool Function() isCurrent) async {
-    if (!isCurrent() || !_jumpBy(delta)) return false;
-    await _onSettled();
-    return isCurrent();
-  }
-
   Future<bool> _continuousScrollByNow(
     double delta,
-    bool Function() isCurrent,
-  ) async {
-    if (!isCurrent() || !_jumpBy(delta)) return false;
-    _onScrolled();
-    return isCurrent();
+    bool Function() isCurrent, {
+    bool resumeAtFrontier = false,
+  }) async {
+    if (!isCurrent()) return false;
+    if (_jumpBy(delta)) {
+      _onScrolled();
+      return isCurrent();
+    }
+    if (!resumeAtFrontier || delta <= 0 || !(_scroll()?.hasClients ?? false)) {
+      return false;
+    }
+    // 只嘗試當幀的距離。等下一章時留在原處，不占著命令佇列等下載。
+    if (!_pipeline().edgeFinal(forward: true)) return true;
+    if (_admission.atForwardBookBoundary) {
+      _emitBookBoundaryNotice(forward: true);
+    } else {
+      _onUnreachable(forward: true);
+    }
+    return false;
   }
 
   double? _pageTurnDistance({required bool overlap}) {
@@ -333,13 +363,44 @@ final class ViewportCommands {
     );
   }
 
+  /// 把進行中的翻頁再推一頁。只在新目標之前的正文已經排好、而且在目前
+  /// 捲動範圍內時才推，否則回傳 false 讓這一下排隊。
+  bool _extendPageTurn(PageTurn turn) {
+    final controller = _scroll();
+    final distance = _pageTurnDistance(overlap: true);
+    if (controller == null || !controller.hasClients || distance == null) {
+      return false;
+    }
+    final position = controller.position;
+    if (!position.isPageTurning) return false;
+    final target = turn.target + (turn.forward ? distance : -distance);
+    if (target < position.minScrollExtent ||
+        target > position.maxScrollExtent) {
+      return false;
+    }
+    final top = math.min(position.pixels, target);
+    final bottom = math.max(position.pixels, target) + _viewportHeight();
+    final pipeline = _pipeline();
+    pipeline.requestWindow(top, bottom);
+    if (!pipeline.windowReady(top, bottom)) return false;
+    turn
+      ..target = target
+      ..requestedDistance += distance
+      ..animation = position.animatePageTo(
+        target,
+        duration: _pageTurnDuration(),
+        curve: AppMotion.readerPageTurnCurve,
+      );
+    return true;
+  }
+
   Future<bool> _ensurePageDistanceAvailable({
     required bool forward,
     required double distance,
     required bool Function() isCurrent,
   }) async {
     final controller = _scroll();
-    if (!isCurrent() || distance <= 0 || !(controller?.hasClients ?? false)) {
+    if (distance <= 0 || !(controller?.hasClients ?? false)) {
       return false;
     }
     final geometryRevision = _documentIndex.revisionNumber;
@@ -356,7 +417,16 @@ final class ViewportCommands {
         }
         return isCurrent();
       }
-      final wait = await pipeline.waitForProgress(isCurrent);
+      final cancelled = _pageWait = Completer<MaterializationWait>();
+      final MaterializationWait wait;
+      try {
+        wait = await Future.any([
+          pipeline.waitForProgress(isCurrent),
+          cancelled.future,
+        ]);
+      } finally {
+        _pageWait = null;
+      }
       switch (wait) {
         case MaterializationWait.progressed:
           continue;
@@ -412,7 +482,12 @@ final class ViewportCommands {
 
     final duration = _pageTurnDuration();
     final effect = _pageTurnEffect();
-    final turn = PageTurn(target: target, requestedDistance: distance);
+    final turn = PageTurn(
+      forward: forward,
+      target: target,
+      requestedDistance: distance,
+      isCurrent: isCurrent,
+    );
     final outcome = await _pageFlip(
       forward: forward,
       target: target,
@@ -435,29 +510,46 @@ final class ViewportCommands {
       }
       turn
         ..target = legacyTarget
-        ..requestedDistance = legacyDistance
-        ..animation = position.animatePageTo(
+        ..requestedDistance = legacyDistance;
+      _pageTurn = turn;
+      try {
+        turn.animation = position.animatePageTo(
           legacyTarget,
           duration: duration,
-          curve: Curves.easeOutCubic,
+          curve: AppMotion.readerPageTurnCurve,
         );
-      await turn.animation;
+        // 連點會換掉 turn.animation；等到最後一段動畫結束才算翻完。
+        while (true) {
+          final animation = turn.animation;
+          await animation;
+          if (!isCurrent()) return turn.finish(false);
+          if (identical(animation, turn.animation)) break;
+        }
+        _pageTurn = null;
+      } catch (_) {
+        turn.finish(false);
+        rethrow;
+      } finally {
+        if (identical(_pageTurn, turn)) _pageTurn = null;
+      }
       if (!isCurrent()) return false;
     }
     // 沒停在目標上代表手指拖動接手了；位置歸使用者，由拖動結束時儲存。
     if (!controller.hasClients ||
         (position.pixels - turn.target).abs() >= minimumViewportMovement) {
-      return false;
+      return turn.finish(false);
     }
     await _onSettled();
-    if (!isCurrent() || !controller.hasClients) return false;
+    if (!isCurrent() || !controller.hasClients) return turn.finish(false);
     final atBookBoundary = forward
         ? _admission.atForwardBookBoundary
         : _admission.atBackwardBookBoundary;
-    return isPageMoveComplete(
-      requestedDistance: turn.requestedDistance,
-      actualDistance: (position.pixels - before).abs(),
-      atBookBoundary: atBookBoundary,
+    return turn.finish(
+      isPageMoveComplete(
+        requestedDistance: turn.requestedDistance,
+        actualDistance: (position.pixels - before).abs(),
+        atBookBoundary: atBookBoundary,
+      ),
     );
   }
 
@@ -569,8 +661,8 @@ final class ViewportCommands {
           .toDouble();
       await position.animateTo(
         bounded,
-        duration: _viewportMotionDuration,
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.readerLocate,
+        curve: AppMotion.readerLocateCurve,
       );
       if (!isCurrent()) return false;
       await _onSettled();

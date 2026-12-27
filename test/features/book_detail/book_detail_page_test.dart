@@ -1,16 +1,28 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
+import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show QueryRow, ResultSetImplementation, Selectable, Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/constant/book_type.dart';
+
+import '../../support/alert_action.dart';
+
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
+import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
@@ -18,11 +30,15 @@ import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import '../../support/skeleton_handoff.dart';
+import '../../support/book_detail_fakes.dart';
+
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 書籍資料要等 [gate] 打開才回來，用來停在載入中。
 class _FakeBookDao extends Fake implements BookDao {
@@ -40,22 +56,92 @@ class _FakeBookDao extends Fake implements BookDao {
   @override
   Future<void> upsert(Book book) async {}
 
+  /// 加入書架的寫入停在這裡。
+  final Completer<void> saving = Completer<void>();
+
   @override
-  Future<void> saveCover(Book book) async {}
+  Future<void> saveJoinedShelf(Book book) => saving.future;
+
+  @override
+  Future<void> saveFetchedInfo(Book book, {required Book before}) async {}
+
+  /// 編輯資訊存不存得進去；false 是書已在別處移出書架。
+  bool onShelf = true;
+
+  @override
+  Future<bool> upsertEditedBookInfo(
+    Book previous,
+    Book next, {
+    BookRevision? opened,
+  }) async => onShelf;
+
+  @override
+  Selectable<QueryRow> customSelect(
+    String query, {
+    List<Variable> variables = const [],
+    Set<ResultSetImplementation> readsFrom = const {},
+  }) => _NoRows();
+
+  @override
+  Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
+      true;
 }
 
-class _FakeChapterDao extends Fake implements ChapterDao {
-  _FakeChapterDao(this._chapters);
-
-  final List<BookChapter> _chapters;
-
+/// 這本書沒被移出、換掉過：版本表裡沒有它。
+class _NoRows extends Fake implements Selectable<QueryRow> {
   @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => _chapters;
+  Future<QueryRow?> getSingleOrNull() async => null;
 }
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
+  /// 換源停在這裡（進行中）。
+  Completer<void>? hold;
+
   @override
   Future<BookSource?> getByUrl(String url) async => null;
+
+  @override
+  AppDatabase get attachedDatabase => _HeldDatabase(hold!);
+}
+
+/// 換源第一件事是讀兩本書的版本，停在 [hold]。
+class _HeldDatabase extends Fake implements AppDatabase {
+  _HeldDatabase(this.hold);
+
+  final Completer<void> hold;
+
+  @override
+  BookDao get bookDao => _HeldBookDao(hold);
+}
+
+class _HeldBookDao extends Fake implements BookDao {
+  _HeldBookDao(this.hold);
+
+  final Completer<void> hold;
+
+  @override
+  Selectable<QueryRow> customSelect(
+    String query, {
+    List<Variable> variables = const [],
+    Set<ResultSetImplementation> readsFrom = const {},
+  }) => _HeldRows(hold);
+}
+
+class _HeldRows extends Fake implements Selectable<QueryRow> {
+  _HeldRows(this.hold);
+
+  final Completer<void> hold;
+
+  Future<Never> _fail() async {
+    await hold.future;
+    throw SourceException('換不過去');
+  }
+
+  @override
+  Future<QueryRow> getSingle() => _fail();
+
+  @override
+  Future<QueryRow?> getSingleOrNull() => _fail();
 }
 
 void main() {
@@ -70,16 +156,11 @@ void main() {
   )..isInBookshelf = true;
 
   late _FakeBookDao bookDao;
+  late _FakeSourceDao sourceDao;
 
   // 這組的書都在書架上；除了專門測統一封面的那項，都看書源的封面。
   setUp(() => UnifiedCovers.enabled.value = false);
   tearDown(() => UnifiedCovers.enabled.value = UnifiedCovers.defaultEnabled);
-
-  void register<T extends Object>(T instance) {
-    final getIt = GetIt.instance;
-    if (getIt.isRegistered<T>()) getIt.unregister<T>();
-    getIt.registerSingleton<T>(instance);
-  }
 
   Future<void> pumpDetail(
     WidgetTester tester,
@@ -93,9 +174,9 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     bookDao = _FakeBookDao(stored ?? book);
-    register<BookDao>(bookDao);
-    register<ChapterDao>(
-      _FakeChapterDao(
+    replaceSingleton<BookDao>(bookDao);
+    replaceSingleton<ChapterDao>(
+      FixedChapterDao(
         chapters ??
             [
               for (var i = 0; i < 40; i++)
@@ -108,7 +189,8 @@ void main() {
             ],
       ),
     );
-    register<BookSourceDao>(_FakeSourceDao());
+    sourceDao = _FakeSourceDao();
+    replaceSingleton<BookSourceDao>(sourceDao);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, brightness),
@@ -223,7 +305,7 @@ void main() {
 
       // 下一幀才開始換場，照設定由左而右（預設）。
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(skeletonLayer(tester).sweep, isTrue);
       expect(skeletonLayer(tester).presence.value, inExclusiveRange(0, 1));
 
@@ -232,9 +314,9 @@ void main() {
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
     });
 
-    testWidgets('when the data arrives the skeleton takes its shape a frame '
-        'before the content is laid out under it', (tester) async {
-      // 從搜尋結果進來：手上的書只有一句簡介；資料庫裡的那本簡介長得多。
+    testWidgets('when the data differs the skeleton keeps its shape until '
+        'the content shows', (tester) async {
+      // 手上的書只有一句簡介；資料庫裡的那本簡介長得多。
       final entry = bookWith()
         ..intro = '短簡介。'
         ..totalChapterNum = 40;
@@ -244,31 +326,15 @@ void main() {
       final before = skeletonTop();
 
       bookDao.gate.complete();
-      for (var frame = 0; frame < 100 && skeletonTop() == before; frame++) {
-        await tester.pump();
+      // 資料到了、內容在底下排好、換場播完前，骨架一直是原本的樣子。
+      for (var frame = 0; frame < 100; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (textIn(tocHeader, skeleton: true).evaluate().isEmpty) break;
+        expect(skeletonTop(), before, reason: '第 $frame 格骨架變了形');
       }
-      expect(skeletonTop(), greaterThan(before), reason: '簡介變長，目錄往下');
-      expect(
-        textIn(tocHeader, skeleton: false),
-        findsNothing,
-        reason: '骨架變形的那一幀還不建內容',
-      );
-      expect(skeletonLayer(tester).presence.value, 1);
-
-      for (
-        var frame = 0;
-        frame < 100 && textIn(tocHeader, skeleton: false).evaluate().isEmpty;
-        frame++
-      ) {
-        await tester.pump();
-      }
-      expect(
-        tester.getRect(textIn(tocHeader, skeleton: false)).top,
-        skeletonTop(),
-      );
-      expect(skeletonLayer(tester).presence.value, 1, reason: '換場還沒開始');
       await tester.pumpAndSettle();
       expect(textIn(tocHeader, skeleton: true), findsNothing);
+      expect(textIn(tocHeader, skeleton: false), findsOneWidget);
     });
 
     testWidgets('with animations disabled the content replaces it at once', (
@@ -289,10 +355,11 @@ void main() {
     });
   });
 
-  group('when the data arrives the skeleton first takes its shape', () {
-    /// 資料到了之後骨架的最後一種樣子和換上來的內容一條一條對得上（細節
-    /// 檢查同一套量法）；換場前那幾種是照進頁時手上的書猜的，不比。
-    Future<void> expectLastSkeletonMatches(WidgetTester tester) async {
+  group('the skeleton only draws what the stored book tells', () {
+    /// 骨架從頭到尾只有一種樣子（資料到了不變形），畫出來的每一條都和
+    /// 換上來的內容對得上（細節檢查同一套量法）；沒畫的地方（章名、書源
+    /// 狀態）留白，不算。傳回頁首以下那一段骨架畫了幾條。
+    Future<int> expectHeldSkeleton(WidgetTester tester) async {
       final watch = await watchSkeletonHandoffs(
         tester,
         () async => bookDao.gate.complete(),
@@ -300,11 +367,23 @@ void main() {
       final slots = watch.toJson();
       // 頁首的動作列與頁首以下那一段（清單式的換場）兩處都量得到。
       expect(slots, hasLength(2));
+      var bodyBars = 0;
       for (final slot in slots) {
         expect(slot['stuck'], isNull, reason: '${slot['place']}');
-        final last = (slot['snapshots']! as List).last as Map;
-        expect(last['problems'], isEmpty, reason: '${slot['place']}');
+        final snapshots = slot['snapshots']! as List;
+        expect(snapshots, hasLength(1), reason: '${slot['place']} 變了形');
+        // 頁首以下那一段在動作列下面。
+        final area = slot['area']! as List;
+        if ((area[1] as num) > 300) {
+          bodyBars = ((snapshots.single as Map)['bars'] as List).length;
+        }
+        final problems = [
+          for (final problem in (snapshots.single as Map)['problems'] as List)
+            if ((problem as Map)['kind'] != 'missing') problem,
+        ];
+        expect(problems, isEmpty, reason: '${slot['place']}');
       }
+      return bodyBars;
     }
 
     BookChapter chapter(int i, String title, {bool volume = false}) =>
@@ -336,11 +415,12 @@ void main() {
             for (var i = 13; i < 30; i++) chapter(i, '第$i章 聽雨'),
           ],
         );
-        await expectLastSkeletonMatches(tester);
+        expect(await expectHeldSkeleton(tester), greaterThan(0));
       });
 
-      testWidgets('a book from search whose stored copy has no intro '
+      testWidgets('a book not on the shelf draws nothing below the header '
           '(${brightness.name})', (tester) async {
+        // 不在書架上：詳情要向書源抓，手上的簡介不可靠。
         final entry = bookWith()
           ..intro = '搜尋結果帶的簡介，' * 6
           ..isInBookshelf = false;
@@ -349,9 +429,37 @@ void main() {
           ..latestChapterTitle = '第40章 夜深'
           ..isInBookshelf = false;
         await pumpDetail(tester, entry, stored: stored, brightness: brightness);
-        await expectLastSkeletonMatches(tester);
+        expect(await expectHeldSkeleton(tester), 0);
       });
     }
+
+    testWidgets('a book from a search result draws nothing below the header', (
+      tester,
+    ) async {
+      final result = SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜讀測試書',
+        author: '某作者',
+        intro: '搜尋結果帶的簡介，' * 6,
+        latestChapterTitle: '第40章 夜深',
+      );
+      await pumpDetail(
+        tester,
+        bookWith()..isInBookshelf = false,
+        stored: bookWith()
+          ..originName = '測試書源'
+          ..intro = '書源給的簡介，' * 12
+          ..totalChapterNum = 40
+          ..isInBookshelf = false,
+        home: BookDetailPage(
+          searchBook: AggregatedSearchBook(book: result, sources: const []),
+        ),
+      );
+      // 頁首以下那一段：骨架沒有任何一條，資料到了直接換成內容。
+      expect(await expectHeldSkeleton(tester), 0);
+      expect(find.text('目錄（共 40 章）'), findsOneWidget);
+    });
   });
 
   testWidgets('reading is a floating capsule the chapter list ends above', (
@@ -510,6 +618,113 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('加入書架還在處理時按鈕灰掉，做完才能再按', (tester) async {
+    final book = bookWith()..isInBookshelf = false;
+    await pumpDetail(tester, book);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    VoidCallback? toggle() => tester
+        .widget<BookInfoHeader>(find.byType(BookInfoHeader))
+        .onToggleBookshelf;
+    expect(toggle(), isNotNull);
+
+    await tester.tap(find.text('加入書架'));
+    await tester.pumpAndSettle();
+    expect(toggle(), isNull);
+
+    bookDao.saving.completeError(StateError('寫不進去'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入書架'), findsOneWidget);
+    expect(toggle(), isNotNull);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('換源還在進行時「換源」與「檢查更新」灰掉，做完才能再按', (tester) async {
+    await pumpDetail(tester, bookWith());
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    BookInfoHeader header() =>
+        tester.widget<BookInfoHeader>(find.byType(BookInfoHeader));
+    Future<bool> checkUpdateEnabled() async {
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+      await tester.pumpAndSettle();
+      final state = tester
+          .getSemantics(find.text('檢查更新').last)
+          .flagsCollection
+          .isEnabled;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      return state != Tristate.isFalse;
+    }
+
+    expect(header().onChangeSource, isNotNull);
+    expect(await checkUpdateEnabled(), isTrue);
+
+    sourceDao.hold = Completer<void>();
+    unawaited(
+      header().provider.changeSource(
+        SearchBook(
+          bookUrl: 'https://new.example/book',
+          origin: 'https://new.example',
+          name: '夜讀測試書',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(header().onChangeSource, isNull);
+    expect(await checkUpdateEnabled(), isFalse);
+
+    sourceDao.hold!.complete();
+    await tester.pumpAndSettle();
+    expect(header().onChangeSource, isNotNull);
+    expect(await checkUpdateEnabled(), isTrue);
+  });
+
+  testWidgets('清除已下載還在進行時那一項灰掉', (tester) async {
+    await pumpDetail(tester, bookWith()..type = BookType.audio);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    final provider = tester
+        .widget<BookInfoHeader>(find.byType(BookInfoHeader))
+        .provider;
+    final root = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('book_detail_page'),
+    );
+    AppStoragePaths.useRoots((
+      documents: root!.path,
+      support: root.path,
+      temporary: root.path,
+    ));
+    addTearDown(() => root.delete(recursive: true));
+
+    // 刪檔要真的讀寫，在這裡一直停在進行中。
+    final clearing = provider.clearStoredContent();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('清除已下載的音訊')).flagsCollection.isEnabled,
+      Tristate.isFalse,
+    );
+    final again = await provider.clearStoredContent();
+    expect(again.message, '正在清除，請稍候');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 100 && provider.isRunning(BookDetailAction.clearContent);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect((await clearing).message, isNotEmpty);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('編輯資訊沒有自訂標籤欄', (tester) async {
     await pumpDetail(tester, bookWith());
     bookDao.gate.complete();
@@ -525,6 +740,156 @@ void main() {
     expect(find.text('分類'), findsOneWidget);
   });
 
+  testWidgets('編輯資訊：書名清空時「儲存」灰著，填回去就能按', (tester) async {
+    await pumpDetail(tester, bookWith());
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('編輯資訊'));
+    await tester.pumpAndSettle();
+
+    VoidCallback? savePressed() => tester
+        .widget<GlassTextButton>(find.widgetWithText(GlassTextButton, '儲存'))
+        .onPressed;
+    expect(savePressed(), isNotNull);
+
+    final nameField = find.byType(TextField).first;
+    await tester.enterText(nameField, '');
+    await tester.pump();
+    expect(savePressed(), isNull);
+
+    // 只有空白也算沒填。
+    await tester.enterText(nameField, '  ');
+    await tester.pump();
+    expect(savePressed(), isNull);
+
+    await tester.enterText(nameField, '新書名');
+    await tester.pump();
+    expect(savePressed(), isNotNull);
+  });
+
+  testWidgets('指定下載範圍：有一格空著時「加入佇列」灰著，範圍不對才寫紅字', (tester) async {
+    await pumpDetail(tester, bookWith()..type = BookType.audio);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下載音訊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('指定範圍'));
+    await tester.pumpAndSettle();
+    expect(alertActionEnabled(tester, '加入佇列'), isTrue);
+
+    final last = find.byType(TextField).last;
+    await tester.enterText(last, '');
+    await tester.pump();
+    expect(alertActionEnabled(tester, '加入佇列'), isFalse);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('指定下載範圍'), findsOneWidget);
+    expect(find.text('請輸入有效的集數範圍'), findsNothing);
+
+    await tester.enterText(last, '0');
+    await tester.pump();
+    await tester.tap(find.text('加入佇列'));
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入有效的集數範圍'), findsOneWidget);
+  });
+
+  group('編輯書籍資訊離開', () {
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('編輯資訊'));
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsOneWidget);
+    }
+
+    Future<void> openEdit(WidgetTester tester) async {
+      await pumpDetail(tester, bookWith());
+      bookDao.gate.complete();
+      await tester.pumpAndSettle();
+      await openSheet(tester);
+    }
+
+    Future<void> rename(WidgetTester tester) async {
+      await tester.enterText(find.widgetWithText(TextField, '夜讀測試書'), '改過的書名');
+      await tester.pump();
+    }
+
+    testWidgets('沒改任何欄位：返回、點外面、往下拉都直接收起', (tester) async {
+      await openEdit(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+
+      await openSheet(tester);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+      expect(find.text('放棄這次的修改？'), findsNothing);
+    });
+
+    testWidgets('改過：返回、叉叉、點外面、往下拉都先問「放棄這次的修改？」', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+
+      Future<void> expectAsked(Future<void> Function() leave) async {
+        await leave();
+        await tester.pumpAndSettle();
+        expect(find.text('放棄這次的修改？'), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(find.text('編輯書籍資訊'), findsOneWidget);
+        expect(find.text('改過的書名'), findsOneWidget, reason: '取消後改的字還在');
+      }
+
+      await expectAsked(() => tester.binding.handlePopRoute());
+      await expectAsked(() => tester.tap(find.byTooltip('關閉')));
+      await expectAsked(() => tester.tapAt(const Offset(10, 10)));
+      await expectAsked(
+        () => tester.fling(find.text('編輯書籍資訊'), const Offset(0, 600), 2000),
+      );
+
+      // 問的框是按返回跳出來的：再按一次返回就放棄。
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('放棄這次的修改？'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+    });
+
+    testWidgets('書已在別台移出書架：底部提示說明，面板與打的字都還在', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+      bookDao.onShelf = false;
+
+      await tester.tap(find.text('儲存'));
+      await tester.pumpAndSettle();
+
+      // 底下的頁面也排了一份，看得到、點得到的是面板上那一份。
+      expect(find.text('這本書已移出書架').hitTestable(), findsOneWidget);
+      expect(find.text('編輯書籍資訊'), findsOneWidget);
+      expect(find.widgetWithText(TextField, '改過的書名'), findsOneWidget);
+      expect(find.text('儲存'), findsOneWidget, reason: '還能再按');
+      await tester.pump(AppNotice.duration);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('改了又改回原樣：不問', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+      await tester.enterText(find.widgetWithText(TextField, '改過的書名'), '夜讀測試書');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('放棄這次的修改？'), findsNothing);
+      expect(find.text('編輯書籍資訊'), findsNothing);
+    });
+  });
   testWidgets('選單提供手動刷新封面的動作', (tester) async {
     await pumpDetail(tester, bookWith());
     bookDao.gate.complete();

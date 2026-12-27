@@ -45,7 +45,9 @@ class ReaderContent {
   /// 「顯示插圖」時這裡是空的，字一模一樣。
   final List<ReaderIllustration> illustrations;
 
-  int get bodyStartOffset {
+  int get bodyStartOffset => _bodyStartOf(title, plainText);
+
+  static int _bodyStartOf(String title, String plainText) {
     if (title.isEmpty) return 0;
     return plainText.isEmpty ? title.length : title.length + 2;
   }
@@ -107,11 +109,7 @@ class ReaderContent {
         : plainText.isEmpty
         ? normalizedTitle
         : '$normalizedTitle\n\n$plainText';
-    final bodyStart = normalizedTitle.isEmpty
-        ? 0
-        : plainText.isEmpty
-        ? normalizedTitle.length
-        : normalizedTitle.length + 2;
+    final bodyStart = _bodyStartOf(normalizedTitle, plainText);
     final paragraphStarts = <int>[];
     var cursor = bodyStart;
     for (final paragraph in paragraphs) {
@@ -244,16 +242,6 @@ class ReaderContent {
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty)
         .toList(growable: false);
-  }
-
-  /// 和 [paragraphsOf] 一段一段對應的原文：被段落修復接起來的段，保留原本
-  /// 的換行（替換規則在段落修復之前套用，看到的是這樣的字）。
-  static List<String> sourceParagraphsOf(String rawText) {
-    final repaired = SemanticParagraphFormatter.repairWithSources(rawText);
-    return [
-      for (var i = 0; i < repaired.lines.length; i += 1)
-        if (repaired.lines[i].trim().isNotEmpty) repaired.sources[i].trim(),
-    ];
   }
 
   static String normalizeRawText(String rawText) {
@@ -451,7 +439,10 @@ final class ReaderContentLocationMapper {
       );
       if (oldCanonical != newCanonical) continue;
 
-      final safeOldOffset = _safeBoundaryAtOrBefore(before, oldOffset);
+      final safeOldOffset = ReaderLocation.safeBoundaryAtOrBefore(
+        before,
+        oldOffset,
+      );
       final canonicalPrefixLength = _converter
           .convert(
             before.substring(0, safeOldOffset),
@@ -489,17 +480,4 @@ final class ReaderContentLocationMapper {
     }
     return boundaries;
   }
-
-  static int _safeBoundaryAtOrBefore(String text, int offset) {
-    final safe = offset.clamp(0, text.length).toInt();
-    if (safe <= 0 || safe >= text.length) return safe;
-    final previous = text.codeUnitAt(safe - 1);
-    final next = text.codeUnitAt(safe);
-    return _isHighSurrogate(previous) && _isLowSurrogate(next)
-        ? safe - 1
-        : safe;
-  }
-
-  static bool _isHighSurrogate(int value) => value >= 0xD800 && value <= 0xDBFF;
-  static bool _isLowSurrogate(int value) => value >= 0xDC00 && value <= 0xDFFF;
 }

@@ -1,13 +1,13 @@
 import 'dart:async';
 
-import 'package:night_reader/core/base/base_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/source_debug_service.dart';
 
-class SourceDebugProvider extends BaseProvider {
+class SourceDebugProvider extends ChangeNotifier {
   final BookSource source;
   final String key;
-  final SourceDebugService _debugService;
+  final _debugService = SourceDebugService();
   StreamSubscription<DebugLog>? _subscription;
 
   final List<DebugLog> _logs = [];
@@ -18,10 +18,8 @@ class SourceDebugProvider extends BaseProvider {
   bool _isRunning = false;
   bool get isRunning => _isRunning;
   bool _isDisposed = false;
-  bool get isDisposed => _isDisposed;
 
-  SourceDebugProvider(this.source, this.key, {SourceDebugService? debugService})
-    : _debugService = debugService ?? SourceDebugService();
+  SourceDebugProvider(this.source, this.key);
 
   Future<void> startDebug() async {
     if (_isDisposed || _isRunning) return;
@@ -35,9 +33,6 @@ class SourceDebugProvider extends BaseProvider {
     _subscription = _debugService.logStream.listen((log) {
       if (_isDisposed) return;
       _logs.add(log);
-      if (log.state == 1000 || log.state == -1) {
-        _isFinished = true;
-      }
       notifyListeners();
     });
 

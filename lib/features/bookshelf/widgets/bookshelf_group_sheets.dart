@@ -1,15 +1,18 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 書架分組管理：新增、改名、調整順序、刪除。刪除只拿掉分組與書的歸屬，
 /// 不會刪書。
@@ -54,21 +57,36 @@ class _ShelfGroupsSheet extends StatelessWidget {
     return ListenableBuilder(
       listenable: provider,
       builder: (context, _) {
-        return AppBottomSheet(
-          title: '書架分組',
-          children: [
-            GroupedSection(
-              children: [
-                for (final (index, group) in provider.groups.indexed)
-                  _ShelfGroupRow(
-                    provider: provider,
-                    group: group,
-                    index: index,
-                  ),
-                _addRow(context, provider),
-              ],
-            ),
-          ],
+        return DragReorder(
+          ids: [for (final group in provider.groups) group.groupId],
+          onReorder: (move) =>
+              _reorderGroups(context, () => provider.reorderGroup(move)),
+          look: const DragReorderLook.section(
+            separatorIndent: AppGrouped.separatorIndentWithIcon,
+          ),
+          child: AppBottomSheet(
+            title: '書架分組',
+            children: [
+              GroupedSection(
+                separatorIndent: DragReorderLook.sectionSeparator,
+                children: [
+                  for (final (index, group) in provider.groups.indexed)
+                    DragReorderItem(
+                      key: ValueKey(group.groupId),
+                      id: group.groupId,
+                      onHold: (rect) =>
+                          _showGroupMenu(context, rect, provider, group, index),
+                      child: _ShelfGroupRow(
+                        provider: provider,
+                        group: group,
+                        index: index,
+                      ),
+                    ),
+                  DragReorderItem(id: 'add', child: _addRow(context, provider)),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
@@ -92,6 +110,8 @@ class _ShelfGroupRow extends StatelessWidget implements GroupedRowLike {
 
   @override
   Widget build(BuildContext context) {
+    void showMenu() =>
+        _showGroupMenu(context, globalRectOf(context), provider, group, index);
     return GroupedRow(
       translateTitle: false,
       title: group.groupName,
@@ -102,8 +122,8 @@ class _ShelfGroupRow extends StatelessWidget implements GroupedRowLike {
         color: AppChrome.of(context).sectionText,
       ),
       showChevron: false,
-      onTap: () => _showGroupMenu(context, provider, group, index),
-      onLongPress: () => _showGroupMenu(context, provider, group, index),
+      onTap: showMenu,
+      onLongPress: showMenu,
     );
   }
 }
@@ -118,33 +138,35 @@ GroupedRow _addRow(BuildContext context, BookshelfProvider provider) {
   );
 }
 
+Future<void> _reorderGroups(
+  BuildContext context,
+  Future<void> Function() reorder,
+) async {
+  try {
+    await reorder();
+  } catch (error) {
+    if (context.mounted) _showFailure(context, '調整分組順序', error);
+  }
+}
+
+/// [anchor] 是那一列在螢幕上的範圍。
 Future<void> _showGroupMenu(
-  BuildContext rowContext,
+  BuildContext context,
+  Rect anchor,
   BookshelfProvider provider,
   BookGroup group,
   int index,
 ) async {
   final action = await showGlassMenu<String>(
-    context: rowContext,
-    anchor: globalRectOf(rowContext),
+    context: context,
+    anchor: anchor,
     entries: [
       const GlassMenuItem(
         value: 'rename',
         label: '重新命名',
         icon: Icons.edit_outlined,
       ),
-      GlassMenuItem(
-        value: 'up',
-        label: '上移',
-        icon: Icons.arrow_upward_rounded,
-        enabled: index > 0,
-      ),
-      GlassMenuItem(
-        value: 'down',
-        label: '下移',
-        icon: Icons.arrow_downward_rounded,
-        enabled: index < provider.groups.length - 1,
-      ),
+      ...moveMenuItems(index, provider.groups.length),
       const GlassMenuDivider(),
       const GlassMenuItem(
         value: 'delete',
@@ -154,29 +176,33 @@ Future<void> _showGroupMenu(
       ),
     ],
   );
-  if (action == null || !rowContext.mounted) return;
+  if (action == null || !context.mounted) return;
   switch (action) {
     case 'rename':
-      await _renameGroup(rowContext, provider, group);
+      await _renameGroup(context, provider, group);
     case 'up':
-      await provider.moveGroup(group, -1);
+      await _reorderGroups(context, () => provider.moveGroup(group, -1));
     case 'down':
-      await provider.moveGroup(group, 1);
+      await _reorderGroups(context, () => provider.moveGroup(group, 1));
     case 'delete':
-      await _deleteGroup(rowContext, provider, group);
+      await _deleteGroup(context, provider, group);
   }
 }
 
 Future<void> _createGroup(
   BuildContext context,
-  BookshelfProvider provider,
-) async {
+  BookshelfProvider provider, {
+  void Function(BookGroup group)? onCreated,
+}) async {
   final name = await _askGroupName(context, title: '新增分組');
   if (name == null || !context.mounted) return;
   try {
     final group = await provider.createGroup(name);
-    if (group == null && context.mounted) {
-      _showMessage(context, '分組已達上限');
+    if (!context.mounted) return;
+    if (group == null) {
+      AppNotice.of(context).show('分組已達上限');
+    } else {
+      onCreated?.call(group);
     }
   } catch (error) {
     if (context.mounted) _showFailure(context, '建立分組', error);
@@ -211,11 +237,13 @@ Future<void> _deleteGroup(
     title: '刪除分組「${group.groupName}」？',
     message: '書不會刪除，只拿掉這個分組。',
     confirmLabel: '刪除',
-    destructive: true,
   );
   if (!confirmed || !context.mounted) return;
+  // [context] 是這個分組的那一列，刪掉後就不在畫面上了，先取好提示。
+  final notices = AppNotice.of(context);
   try {
     await provider.deleteGroup(group);
+    notices.show('已刪除分組');
   } catch (error) {
     if (context.mounted) _showFailure(context, '刪除分組', error);
   }
@@ -225,42 +253,7 @@ Future<String?> _askGroupName(
   BuildContext context, {
   required String title,
   String? initial,
-}) {
-  String? inputError;
-  return showStatefulAppAlert<String>(
-    context: context,
-    fieldTexts: [initial ?? ''],
-    builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-      title: title,
-      onAction: (confirmed) {
-        if (!confirmed) {
-          Navigator.pop(dialogContext);
-          return;
-        }
-        final name = fields.single.text.trim();
-        if (name.isEmpty) {
-          setDialogState(() => inputError = '請輸入分組名稱');
-          return;
-        }
-        Navigator.pop(dialogContext, name);
-      },
-      content: AlertTextField(
-        controller: fields.single,
-        autofocus: true,
-        errorText: inputError,
-        onChanged: (_) {
-          if (inputError != null) {
-            setDialogState(() => inputError = null);
-          }
-        },
-      ),
-      actions: const [
-        AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '確定', value: true, isDefault: true),
-      ],
-    ),
-  );
-}
+}) => showAppPrompt(context: context, title: title, initialText: initial ?? '');
 
 class _BookGroupsSheet extends StatefulWidget {
   const _BookGroupsSheet({
@@ -278,24 +271,14 @@ class _BookGroupsSheet extends StatefulWidget {
 }
 
 class _BookGroupsSheetState extends State<_BookGroupsSheet> {
-  late final Set<int> _selected;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.addOnly) {
-      // 多選是加入：不預先勾書上現有的分組，按完成只把這次勾的加進去。
-      _selected = <int>{};
-      return;
-    }
-    // 單本：照書上現在的分組勾，取消勾選就是移出。
-    final group = widget.books.isEmpty ? 0 : widget.books.first.group;
-    _selected = {
+  // 多選只加入新分組，單本則能改變已有的歸屬。
+  late final Set<int> _initial = {
+    if (!widget.addOnly && widget.books.isNotEmpty)
       for (final item in widget.provider.groups)
-        if (group & item.groupId != 0) item.groupId,
-    };
-  }
+        if (widget.books.first.group & item.groupId != 0) item.groupId,
+  };
+  late final Set<int> _selected = {..._initial};
+  bool _saving = false;
 
   void _toggle(int groupId) {
     setState(() {
@@ -322,27 +305,14 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
     }
   }
 
-  Future<void> _createGroup() async {
-    final name = await _askGroupName(context, title: '新增分組');
-    if (name == null || !mounted) return;
-    try {
-      final group = await widget.provider.createGroup(name);
-      if (group == null) {
-        if (mounted) _showMessage(context, '分組已達上限');
-        return;
-      }
-      setState(() => _selected.add(group.groupId));
-    } catch (error) {
-      if (mounted) _showFailure(context, '建立分組', error);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.provider,
       builder: (context, _) => AppBottomSheet(
         title: '加入分組',
+        dirty: !setEquals(_initial, _selected),
+        saving: _saving,
         trailing: GlassTextButton(
           label: '完成',
           emphasized: true,
@@ -372,7 +342,12 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
                 ),
                 showChevron: false,
                 enabled: !_saving,
-                onTap: _createGroup,
+                onTap: () => _createGroup(
+                  this.context,
+                  widget.provider,
+                  onCreated: (group) =>
+                      setState(() => _selected.add(group.groupId)),
+                ),
               ),
             ],
           ),
@@ -382,11 +357,6 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
   }
 }
 
-void _showMessage(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: UiText(message)));
-}
-
 void _showFailure(BuildContext context, String action, Object error) {
-  _showMessage(context, failureMessage(action, error));
+  AppNotice.of(context).show(failureMessage(action, error));
 }

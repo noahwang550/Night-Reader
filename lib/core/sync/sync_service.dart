@@ -58,7 +58,8 @@ class SyncStatus {
   /// 目前正在處理的資料及順序；不是傳輸百分比。
   final ({String kind, int step, int total})? progress;
 
-  /// 上次同步失敗的原因；成功一次就清掉。
+  /// 上次同步失敗的原因；成功一次就清掉。全面同步失敗的原因只有下一次
+  /// 全面同步成功才清：之後日常同步成功，仍寫著全面同步沒做完的原因。
   final String? error;
 
   bool get enabled => space != SyncSpace.none;
@@ -150,7 +151,7 @@ Future<bool> settlesWithin(Future<Object?> future, Duration limit) {
   return done.future;
 }
 
-/// 同步現在在哪個階段（`docs/state-machines.md`「同步」）。
+/// 同步現在在哪個階段。
 enum SyncPhase {
   /// 沒在同步。
   idle,
@@ -176,9 +177,12 @@ final class FullSyncDone extends FullSyncResult {
   const FullSyncDone();
 }
 
-/// 按了取消，在兩種資料之間停下；寫完的留著。
+/// 按了取消，在兩種資料之間停下；寫完的留著。[failure] 是停下之前就失敗
+/// 的那一種給讀者看的原因，都成功是 null。
 final class FullSyncStopped extends FullSyncResult {
-  const FullSyncStopped();
+  const FullSyncStopped({this.failure});
+
+  final String? failure;
 }
 
 /// 那一輪失敗：[message] 是給讀者看的原因。
@@ -214,6 +218,27 @@ class _SyncRun {
 
   /// 整段做完時完成。
   late final Future<void> done;
+}
+
+/// 閱讀器或播放器把一本書登記成開著的一筆（[SyncService.openBook]），關掉
+/// 時放掉自己這一筆（[release]）。同一本書可能同時有兩筆：目錄改了從詳情
+/// 點章節、換源、反轉目錄都是新閱讀器先開、舊的才關，舊的放掉自己那筆，
+/// 新的那筆照樣算開著。放兩次只算一次。
+final class OpenBookHold {
+  OpenBookHold(this.key, [this._onRelease]);
+
+  /// 書名加作者（[ProgressSync.keyOf]），登記當下算好：之後書改名或換了
+  /// 指紋，放掉的還是登記的那一筆。
+  final String key;
+
+  final void Function(OpenBookHold hold)? _onRelease;
+  bool _released = false;
+
+  void release() {
+    if (_released) return;
+    _released = true;
+    _onRelease?.call(this);
+  }
 }
 
 /// 多台手機同步（ADR 0039）：每種資料（[SyncKind]）讀雲端、每筆合併、
@@ -287,9 +312,14 @@ class SyncService {
 
   final ValueNotifier<SyncStatus> status = ValueNotifier(const SyncStatus());
 
+  /// 上次全面同步失敗（含取消前就失敗）的原因，下一次全面同步成功才清。
+  /// 日常同步成功時 [SyncStatus.error] 退回這個，不把全面同步的原因清掉。
+  String? _fullSyncError;
+
   /// 閱讀器開著的書：全部同步時不改這幾本（進度由閱讀器自己跳，移出書架
-  /// 與使用者改的資料等關掉後下次同步）。
-  final Set<String> _openBooks = {};
+  /// 與使用者改的資料等關掉後下次同步）。每個閱讀器、播放器各登記一筆，
+  /// 同一本書還有一筆沒放掉就算開著。
+  final Set<OpenBookHold> _openBooks = {};
 
   /// 退到背景時自己存好進度再送的閱讀器與播放器（[uploadsOnHide]）。
   final Set<Object> _hideUploaders = {};
@@ -355,7 +385,7 @@ class SyncService {
   }
 
   /// 書名加作者是 [key] 的書正開在閱讀器裡（[openBook]）。
-  bool isBookOpen(String key) => _openBooks.contains(key);
+  bool isBookOpen(String key) => _openBooks.any((hold) => hold.key == key);
 
   /// 全面同步的順序：閱讀進度最先。書源先到，書架上新加的書才
   /// 找得到書源；書先加進書架，進度才套用得上，所以書架之後再同步一次進度
@@ -450,6 +480,7 @@ class SyncService {
   /// 沒有）；換了空間時上一個空間的錯誤也不留。
   Future<void> _showSpace(SyncSpace space, {required bool changed}) async {
     final lastSyncAt = await _settings.lastSyncAt();
+    if (changed) _fullSyncError = null;
     status.value = status.value.copyWith(
       space: space,
       lastSyncAt: lastSyncAt,
@@ -461,46 +492,69 @@ class SyncService {
   /// 改用 [account] 的 WebDAV：先試連，連得上才存起來。換了空間照從沒同步過
   /// 合併；同一個空間（只改了密碼）留著上次同步的紀錄。接著由畫面開進度框
   /// 全面同步一次（`runFullSync`；使用者 2026-11-03 定的：選好就全面同步）。
-  Future<void> useWebDav(WebDavAccount account) async {
+  /// 連線的途中又選了別的或停用了，這次就不算，傳回 false。
+  Future<bool> useWebDav(WebDavAccount account) async {
+    final choice = ++_spaceChoice;
     final store = _storeFactory(SyncSpace.webdav, account, null);
     await store!.check();
-    final changed = await _lock.synchronized(() async {
-      await _settings.useWebDav(account);
-      return _claimBases();
-    });
-    await _showSpace(SyncSpace.webdav, changed: changed);
+    return _pickSpace(
+      SyncSpace.webdav,
+      choice,
+      () => _settings.useWebDav(account),
+    );
   }
+
+  /// 使用者第幾次選同步空間（停用也算）。連線要等，途中可以離開去改選或
+  /// 停用：只認最後一次，晚連上的不蓋掉它。
+  int _spaceChoice = 0;
+
+  /// 連上了：第 [choice] 次還是最後一次選的，才用 [save] 存起來。
+  Future<bool> _pickSpace(
+    SyncSpace space,
+    int choice,
+    Future<void> Function() save,
+  ) => _lock.synchronized(() async {
+    if (choice != _spaceChoice) return false;
+    await save();
+    await _showSpace(space, changed: await _claimBases());
+    return true;
+  });
 
   /// 改用這個 Google 帳號的雲端硬碟：跳出 Google 登入與授權，連得上才存起來；
   /// 接著由畫面開進度框全面同步一次（同 [useWebDav]）。只在使用者按了按鈕時
   /// 呼叫；授權失效後重新登入同一個帳號也走這裡，留著上次同步的紀錄。
-  Future<void> useGoogleDrive() async {
+  Future<bool> useGoogleDrive() async {
+    final choice = ++_spaceChoice;
     _authorizingGoogleDrive = true;
     try {
       final account = await _googleAuth.signIn();
       final store = _storeFactory(SyncSpace.googleDrive, null, account);
       await store!.check();
-      final changed = await _lock.synchronized(() async {
-        await _settings.useGoogleDrive(account);
-        return _claimBases();
-      });
-      await _showSpace(SyncSpace.googleDrive, changed: changed);
+      return await _pickSpace(
+        SyncSpace.googleDrive,
+        choice,
+        () => _settings.useGoogleDrive(account),
+      );
     } finally {
       _authorizingGoogleDrive = false;
     }
   }
 
   Future<void> disable() async {
-    final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
-    await _lock.synchronized(() async {
+    _spaceChoice++;
+    // 一按就排隊、在裡面做完：接著馬上選的新空間排在後面，不會被清掉。
+    final wasGoogle = await _lock.synchronized(() async {
+      final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
       _generation++;
       _settled.clear();
       await _settings.disable();
       await _bases.clear();
       _cachedStore = null;
       _cachedStoreIdentity = null;
+      _fullSyncError = null;
+      status.value = const SyncStatus();
+      return wasGoogle;
     });
-    status.value = const SyncStatus();
     if (wasGoogle) {
       try {
         await _googleAuth.signOut();
@@ -510,9 +564,13 @@ class SyncService {
     }
   }
 
-  void openBook(Book book) => _openBooks.add(ProgressSync.keyOf(book));
-
-  void closeBook(Book book) => _openBooks.remove(ProgressSync.keyOf(book));
+  /// 把 [book] 登記成開著：背景的同步不改它，由閱讀器自己跳。關掉時放掉
+  /// 傳回的這一筆（[OpenBookHold.release]），不影響同一本書的其他閱讀器。
+  OpenBookHold openBook(Book book) {
+    final hold = OpenBookHold(ProgressSync.keyOf(book), _openBooks.remove);
+    _openBooks.add(hold);
+    return hold;
+  }
 
   /// 日常的同步（開 App、回到前景、退到背景、離開閱讀器、讀書途中畫面停住
   /// 時）：只同步閱讀進度，不等結果。其他資料在主執行緒上比對很重，開書時
@@ -724,8 +782,13 @@ class SyncService {
             ? _kinds(this)
             : _kinds(this).whereType<ProgressSync>().take(1).toList();
         for (final (index, kind) in kinds.indexed) {
-          // 取消在種類之間停：寫到一半的那一種做完，已經寫完的留著。
-          if (run.round == SyncPhase.stopping) return const FullSyncStopped();
+          // 取消在種類之間停：寫到一半的那一種做完，已經寫完的留著。按取消
+          // 之前就失敗的那一種照樣記下、告訴讀者。
+          if (run.round == SyncPhase.stopping) {
+            return FullSyncStopped(
+              failure: failure == null ? null : _recordFailure(failure, full),
+            );
+          }
           if (appliedAfter[kind.name] == false) continue;
           appliedAfter[kind.name] = false;
           // 這一種讀這台資料的時候，要求優先送出的進度已經存好了。
@@ -766,21 +829,24 @@ class SyncService {
           Error.throwWithStackTrace(failure, failureStack!);
         }
         if (!full) {
-          status.value = status.value.copyWith(clearError: true);
+          // 日常同步只清自己的錯，全面同步失敗的原因留著。
+          status.value = status.value.copyWith(
+            error: _fullSyncError,
+            clearError: _fullSyncError == null,
+          );
           return const FullSyncDone();
         }
         // 「上次全面同步」只記全面同步：其他資料到這時才算同步過。最後一種
         // 做著時按了取消的，也是全部做完了。
         final now = _clock();
         await _settings.setLastSyncAt(now);
+        _fullSyncError = null;
         status.value = status.value.copyWith(lastSyncAt: now, clearError: true);
         return const FullSyncDone();
       });
     } catch (error, stackTrace) {
       AppLog.e('同步失敗', error: error, stackTrace: stackTrace);
-      final message = _messageOf(error);
-      status.value = status.value.copyWith(error: message);
-      return FullSyncFailed(message);
+      return FullSyncFailed(_recordFailure(error, full));
     } finally {
       if (kindTimes.values.any((ms) => ms >= 500)) {
         AppLog.i(
@@ -800,6 +866,15 @@ class SyncService {
     } catch (error, stackTrace) {
       AppLog.e('優先同步閱讀進度失敗', error: error, stackTrace: stackTrace);
     }
+  }
+
+  /// 把這一輪的失敗寫進 [status]，傳回給讀者看的原因；[full] 是全面同步
+  /// 的那一輪，原因留到下一次全面同步成功（[_fullSyncError]）。
+  String _recordFailure(Object error, bool full) {
+    final message = _messageOf(error);
+    if (full) _fullSyncError = message;
+    status.value = status.value.copyWith(error: message);
+    return message;
   }
 
   static String _messageOf(Object error) => switch (error) {
@@ -950,7 +1025,10 @@ class SyncService {
       final base = owned
           ? await _bases.read(ProgressSync.kind)
           : const <String, SyncBaseEntry>{};
-      final mine = ProgressSync.recordOf(book);
+      final chapterDao = _chapterDao ?? getIt<ChapterDao>();
+      // 和整次同步一樣讀目錄補上章指紋與章名重複，指紋才和上次同步的紀錄
+      // 對得上。
+      final mine = await ProgressSync.recordOn(book, chapterDao);
       final decision = decideSync(
         local: mine,
         remote: theirs,
@@ -969,7 +1047,6 @@ class SyncService {
       // 雲端比較新還不夠：讀到的位置也要在這台後面才接。兩台螢幕大小不同，
       // 開書對齊行首存下的位置常差幾行；只看誰新會往回跳（使用者
       // 2026-11-26）。
-      final chapterDao = _chapterDao ?? getIt<ChapterDao>();
       if (!ProgressSync.isAhead(
         book: book,
         remote: theirs,
@@ -980,7 +1057,16 @@ class SyncService {
       }
       return PulledProgress(
         SyncedProgress.fromRecord(theirs),
-        (applied) => _commitPulled(key, theirs, applied, generation),
+        (applied) async {
+          // 閱讀器給的是記憶體裡的書（[ProgressSync.recordOf]），沒讀目錄：
+          // 補上章名重複，指紋才和之後整次同步算的一樣。
+          final marked = await ProgressSync.markRepeatedTitle(
+            applied,
+            bookUrl,
+            chapterDao,
+          );
+          await _commitPulled(key, theirs, marked, generation);
+        },
         isCurrent: () => generation == _generation,
         applyStored: () async {
           final current = await bookDao.getByUrl(bookUrl);

@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +20,7 @@ import 'package:night_reader/features/audiobook/audiobook_mini_button.dart';
 import 'package:night_reader/features/about/update_check_runner.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
+import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
@@ -29,13 +30,18 @@ import 'package:night_reader/features/reader/chapter/reader_content_transformer.
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 
 Color _groupedBackground(BuildContext context) =>
     AppChrome.of(context).groupedBackground;
+
+Future<void> _exploreSourcesRead(BuildContext context) =>
+    context.read<ExploreProvider>().firstSources;
 
 const List<MainDestination> _defaultDestinations = [
   MainDestination(
@@ -55,6 +61,7 @@ const List<MainDestination> _defaultDestinations = [
     label: '發現',
     page: ExplorePage(),
     background: _groupedBackground,
+    prebuild: _exploreSourcesRead,
   ),
   MainDestination(
     icon: Icons.person_outline,
@@ -237,15 +244,20 @@ class _RenderIgnoreTouch extends RenderProxyBox {
 
 class _MainPageState extends State<MainPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  int _currentIndex = 0;
+  // 切換分頁時只更新焦點、換頁疊層和分頁列，保留主頁外框與分頁實例。
+  final _selection = ValueNotifier<int>(0);
+  int get _currentIndex => _selection.value;
   DateTime _lastTapTime = DateTime(0);
-  DateTime? _lastBackPressedAt;
+  NoticeHandle? _exitNotice;
 
   late final PageController _pageController = PageController(
     initialPage: _currentIndex,
+    // 進出整頁編輯換捲動物理時 [PageView] 會換一個新的位置，跟著它換。
+    onAttach: (position) =>
+        position.isScrollingNotifier.addListener(_buildAwaiting),
+    onDetach: (position) =>
+        position.isScrollingNotifier.removeListener(_buildAwaiting),
   );
-
-  static const _exitBackInterval = Duration(seconds: 2);
 
   /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
   final GlobalKey _pagesKey = GlobalKey();
@@ -313,6 +325,7 @@ class _MainPageState extends State<MainPage>
     outgoing?.dispose();
     _pageController.dispose();
     _tabBarHidden.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -323,6 +336,7 @@ class _MainPageState extends State<MainPage>
     // 回到前景抓別台的改動；退到背景把這台的改動（例如剛改的設定）送上去。
     if (!_launchWorkStarted) return;
     if (state == AppLifecycleState.resumed) {
+      unawaited(FontLibrary.instance.refreshPhoneFont());
       SyncService.instance.syncAfterResume();
     } else if (state == AppLifecycleState.paused) {
       SyncService.instance.syncBeforeBackground();
@@ -335,13 +349,17 @@ class _MainPageState extends State<MainPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scene.addListener(_buildAwaiting);
+    _tabBarHidden.addListener(_buildAwaiting);
     if (_scrollToTopControllers.isNotEmpty) {
       _pageController.addListener(_scrollLeftTabsToTop);
     }
     // 真正的主頁面等開 App 的進場播完才開始背景工作（[_onLaunchSettled]）。
     if (widget.destinations != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_initDeferredStartupData());
+        if (!mounted) return;
+        _startPrebuilds();
+        unawaited(_initDeferredStartupData());
       });
     }
   }
@@ -357,7 +375,13 @@ class _MainPageState extends State<MainPage>
   /// 主執行緒的同步部分落在不同的格，不會全擠在換場結束的那一格（ADR
   /// 0029）。不用 [Priority.idle] 的閒置工作：只要畫面上還有動畫（別的
   /// 分頁的骨架呼吸）就一直輪不到，等這些工作的資料的骨架會永遠停著。
-  void _onLaunchSettled() => unawaited(_startLaunchWork());
+  ///
+  /// 要預先建好的分頁（[MainDestination.prebuild]）也在這時開始，和這串
+  /// 工作並行，不排在它們後面。
+  void _onLaunchSettled() {
+    _startPrebuilds();
+    unawaited(_startLaunchWork());
+  }
 
   static const Duration _launchWorkGap = Duration(milliseconds: 16);
 
@@ -401,7 +425,9 @@ class _MainPageState extends State<MainPage>
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
-            setState(() => _currentIndex = idx);
+            // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換。
+            if (_prebuilding != null) return;
+            _selection.value = idx;
             _setActiveTab(idx);
           },
           children: List.generate(_destinations.length, (index) {
@@ -413,10 +439,25 @@ class _MainPageState extends State<MainPage>
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
             }
-            return MainTabScope(
+            if (_destinations[index].prebuild != null) {
+              page = _TicksWhenShown(
+                controller: _pageController,
+                index: index,
+                fallbackIndex: () => _currentIndex,
+                child: page,
+              );
+            }
+            final kept = MainTabScope(
               active: _tabActives[index],
               switching: _switching,
               child: _KeepAliveWrapper(child: page),
+            );
+            // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
+            return ValueListenableBuilder<int>(
+              valueListenable: _selection,
+              child: kept,
+              builder: (_, selected, child) =>
+                  ExcludeFocus(excluding: index != selected, child: child!),
             );
           }),
         ),
@@ -433,16 +474,20 @@ class _MainPageState extends State<MainPage>
           fit: StackFit.expand,
           children: [
             // 換頁與否分頁都包在同一個位置，換頁開始與結束時不搬動、不重建。
-            _SwitchLayer(
-              scene: _scene,
-              boundaryKey: _switchKey,
-              transition: AppPageTransition.of(context),
-              animation: _switch,
-              follow: _follow != _Follow.none,
-              incomingBackground: _destinations[_currentIndex].backgroundOf(
-                context,
+            ValueListenableBuilder<int>(
+              valueListenable: _selection,
+              child: pages,
+              builder: (context, selected, child) => _SwitchLayer(
+                scene: _scene,
+                boundaryKey: _switchKey,
+                transition: AppPageTransition.of(context),
+                animation: _switch,
+                follow: _follow != _Follow.none,
+                incomingBackground: _destinations[selected].backgroundOf(
+                  context,
+                ),
+                incoming: child!,
               ),
-              incoming: pages,
             ),
             // 分頁列後方的漸隱帶，顏色跟著頁面位置在相鄰分頁的背景色間過渡。
             // 整頁編輯時收掉，由分頁墊在自己的編輯工具列後面。
@@ -488,9 +533,9 @@ class _MainPageState extends State<MainPage>
         ),
         extendBody: true,
         // 分頁列收起時只重建這一列，主頁與分頁不跟著重建。
-        bottomNavigationBar: ValueListenableBuilder<bool>(
-          valueListenable: _tabBarHidden,
-          builder: (context, hidden, _) => FloatingTabBar(
+        bottomNavigationBar: ListenableBuilder(
+          listenable: Listenable.merge([_tabBarHidden, _selection]),
+          builder: (context, _) => FloatingTabBar(
             // 換頁中頁面直接到位，膠囊改照選取的分頁用彈簧滑過去：點下去、
             // 放開拖曳的當下就往要去的分頁滑，不等頁面準備好。返回手勢還沒
             // 確定返回前，膠囊留在原本的分頁。
@@ -500,7 +545,7 @@ class _MainPageState extends State<MainPage>
                 _follow == _Follow.dragging || _follow == _Follow.cancelling
                 ? _scene.outgoingIndex
                 : _currentIndex,
-            hidden: hidden,
+            hidden: _tabBarHidden.value,
             items: [
               for (final destination in _destinations)
                 FloatingTabItem(
@@ -527,13 +572,16 @@ class _MainPageState extends State<MainPage>
       ),
     );
     // 開 App 的進場只在真正的主頁面播（ADR 0025）。
-    return widget.destinations == null
-        ? LaunchEntrance(
-            onFinished: _onLaunchSettled,
-            prepared: _launchPrepared,
-            child: page,
-          )
-        : page;
+    return _WhenRouteCurrent(
+      onCurrent: _buildAwaitingWhenUncovered,
+      child: widget.destinations == null
+          ? LaunchEntrance(
+              onFinished: _onLaunchSettled,
+              prepared: _launchPrepared,
+              child: page,
+            )
+          : page,
+    );
   }
 
   /// 開 App 的準備工作：書架讀完、繁簡字典載入完、系統播放資訊的媒體工作
@@ -554,6 +602,7 @@ class _MainPageState extends State<MainPage>
   /// 不等這段播完、也不跳到這段的終點。跟著返回手勢時照舊記下最後要去的
   /// 分頁，手勢結束再換（[_finishSwitch]）。
   void _switchTo(int index) {
+    if (index != _currentIndex) _exitNotice?.close();
     if (_follow != _Follow.none) {
       _queuedIndex = index == _currentIndex ? null : index;
       return;
@@ -577,10 +626,12 @@ class _MainPageState extends State<MainPage>
   ///
   /// 新分頁的字第一次上螢幕時才建字的貼圖：平移這類換頁的頭幾幀新分頁還在
   /// 畫面外，2026-11-05 手機上第一次切到「發現」，貼圖的 20ms 落在第二幀。
-  /// 第一次切到某個分頁時，停著的這段新分頁原樣畫在舊頁的快照底下
+  /// 預先建好的分頁（[MainDestination.prebuild]）進場播完就畫過了，和畫過
+  /// 的分頁一樣畫完第一幀就開始。還沒畫過的分頁（別的分頁，或預先建好之前
+  /// 就切過來），停著的這段新分頁原樣畫在舊頁的快照底下
   /// （[AppTransitionSwitch.held]），貼圖這時就建好，再停 [AppMotion.stillGap]
-  /// 才開始換；之後再切到它，貼圖已經在，畫完第一幀就開始。分頁要真的畫過
-  /// 這一幀才算去過：還沒畫出來就改去別頁，下次來還是第一次。
+  /// 才開始換。分頁要真的畫過這一幀才算去過：還沒畫出來就改去別頁，下次來
+  /// 還是第一次。
   void _startSwitch() {
     _scene.hold(true);
     final trip = _scene.trip;
@@ -604,6 +655,186 @@ class _MainPageState extends State<MainPage>
   /// 畫面上已經畫過的分頁（字的貼圖已經建好）；一開始在書架。
   final Set<int> _visited = {0};
 
+  /// 正在預先建的分頁（[_prebuildNow]）：頁面借去那一頁畫一幀。
+  int? _prebuilding;
+
+  /// 資料讀好、等畫面靜止才建的分頁；各等各的。
+  final Set<int> _awaitingStill = {};
+
+  /// 正在等播到一半的動畫停下（[_buildAwaiting]）。
+  bool _settling = false;
+
+  /// 等各個要預先建的分頁讀好資料（[MainDestination.prebuild]），再在畫面
+  /// 靜止時建好。
+  void _startPrebuilds() {
+    for (var index = 0; index < _destinations.length; index++) {
+      final ready = _destinations[index].prebuild;
+      if (ready == null || _visited.contains(index)) continue;
+      unawaited(
+        ready(context).then(
+          (_) => _prebuildWhenStill(index),
+          onError: (Object error, StackTrace stack) => AppLog.e(
+            'Tab prebuild failed: $error',
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// 在下一幀畫完時預先建 [index]：那時頁面剛畫好，拍下的快照就是螢幕上
+  /// 的樣子。畫面不靜止就等 [_buildAwaiting]，不為了等而多畫一幀（例如開
+  /// App 後馬上開書，讀書的整段時間都不必多畫）。
+  void _prebuildWhenStill(int index, {bool retake = false}) {
+    if (!mounted || _visited.contains(index)) return;
+    if (!_canPrebuild()) {
+      _awaitingStill.add(index);
+      _buildAwaitingWhenUncovered();
+      return;
+    }
+    if (!_needsPrebuild(index)) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _prebuildNow(index, retake: retake))
+      ..ensureVisualUpdate();
+  }
+
+  /// 會讓 [_canPrebuild] 變成可以的事發生時呼叫：換頁收尾（[_scene]）、左右
+  /// 滑停下（`isScrollingNotifier`）、離開整頁編輯（[_tabBarHidden]）、蓋在
+  /// 上面的頁移走（[_buildAwaitingWhenUncovered]）。可以了就建等著的分頁。
+  ///
+  /// 面板與編輯工具列從這時才開始收起，重的那一幀不落在它們的動畫裡
+  /// （ADR 0037 策略二）：動畫本來就要畫的每一幀畫完時看，停了才建。目前的
+  /// 分頁有一直在播的動畫時最多等 [AppMotion.latencySettle]，不會一直輪不到。
+  void _buildAwaiting() {
+    if (_settling || _awaitingStill.isEmpty || !_canPrebuild()) return;
+    _settling = true;
+    final binding = WidgetsBinding.instance;
+    Duration? started;
+    void check(Duration now) {
+      if (mounted && _canPrebuild()) {
+        started ??= now;
+        if (binding.transientCallbackCount > 0 &&
+            now - started! < AppMotion.latencySettle) {
+          binding.addPostFrameCallback(check);
+          return;
+        }
+        final awaiting = _awaitingStill.toList();
+        _awaitingStill.clear();
+        awaiting.forEach(_prebuildNow);
+      }
+      _settling = false;
+    }
+
+    binding
+      ..addPostFrameCallback(check)
+      ..ensureVisualUpdate();
+  }
+
+  /// 上面的頁、面板或對話框移走了：返回的轉場播完才算露出來。
+  void _buildAwaitingWhenUncovered() {
+    if (_awaitingStill.isEmpty) return;
+    unawaited(
+      TransitionSettled.uncovered(context).then((_) {
+        if (mounted) _buildAwaiting();
+      }),
+    );
+  }
+
+  /// 預先建分頁：和第一次切過去停著的那一幀一樣（[_startSwitch]），把
+  /// 目前的分頁拍成圖整張蓋著，頁面借去 [index] 畫一幀——分頁建起來、
+  /// 排好版、字的貼圖也建好；畫完就換回原本的分頁、拿掉這張圖。螢幕上一直
+  /// 是同一個畫面，分頁列的膠囊不動；這一兩幀裡點分頁以外的地方不算。之後
+  /// 第一次切到它，和第二次一樣不再停 [AppMotion.stillGap]。
+  ///
+  /// 圖用一般畫畫面的方式拍（[RenderRepaintBoundary.toImage]），和螢幕上
+  /// 一模一樣：`toImageSync` 拍的半透明處差 1 階，蓋上、拿掉時整片跳一下
+  /// （ADR 0035）。圖要等一下才拿得到，這段時間畫了新的一幀，圖就不是螢幕
+  /// 上的樣子，丟掉馬上重拍一次；重拍的那張照用：封面淡入時圖只差幾幀，
+  /// 這一兩幀本來就停在建分頁上，等它靜下來反而可能一直輪不到。
+  ///
+  /// 途中畫面不靜止了就再等（[_prebuildWhenStill]）：不用 [Priority.idle] 的
+  /// 閒置工作，書架上有動畫時會一直輪不到（ADR 0029）。這一幀裡點了別的
+  /// 分頁，就照一般換頁接著換過去（[_retarget]），這次預先建作廢。
+  void _prebuildNow(int index, {bool retake = false}) {
+    if (!mounted) return;
+    final boundary = _pagesKey.currentContext?.findRenderObject();
+    if (!_canPrebuild() || boundary is! RenderRepaintBoundary) {
+      _prebuildWhenStill(index);
+      return;
+    }
+    if (!_needsPrebuild(index)) return;
+    var drawn = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => drawn = true);
+    boundary.toImage(pixelRatio: MediaQuery.devicePixelRatioOf(context)).then(
+      (image) {
+        if (!mounted) {
+          image.dispose();
+        } else if (!_canPrebuild()) {
+          image.dispose();
+          _prebuildWhenStill(index);
+        } else if (!_needsPrebuild(index)) {
+          image.dispose();
+        } else if (drawn && !retake) {
+          image.dispose();
+          _prebuildWhenStill(index, retake: true);
+        } else {
+          _drawAhead(index, image);
+        }
+      },
+      onError: (Object error, StackTrace stack) => AppLog.e(
+        'Tab prebuild snapshot failed: $error',
+        error: error,
+        stackTrace: stack,
+      ),
+    );
+  }
+
+  bool _needsPrebuild(int index) =>
+      !_visited.contains(index) && _currentIndex != index;
+
+  /// 畫面靜止、停在某個分頁上：沒在換頁、手指沒在左右滑、沒被別的頁蓋住、
+  /// 不在整頁編輯中。
+  bool _canPrebuild() {
+    final boundary = _pagesKey.currentContext?.findRenderObject();
+    return _scene.outgoing == null &&
+        _follow == _Follow.none &&
+        !_tabBarHidden.value &&
+        boundary is RenderRepaintBoundary &&
+        boundary.hasSize &&
+        _pageController.hasClients &&
+        !_pageController.position.isScrollingNotifier.value &&
+        _pagePosition() == _currentIndex &&
+        (pageRouteOf(context)?.isCurrent ?? true) &&
+        // 別的頁返回的轉場還在播時也算蓋著。
+        (pageRouteOf(context)?.secondaryAnimation?.isDismissed ?? true);
+  }
+
+  /// 蓋上 [cover]（目前分頁的樣子），頁面借去 [index] 畫一幀再換回來。
+  void _drawAhead(int index, ui.Image cover) {
+    final from = _currentIndex;
+    _prebuilding = index;
+    _tabBarDirect.value = true;
+    _scene
+      ..start(
+        outgoing: cover,
+        outgoingIndex: from,
+        outgoingBackground: _destinations[from].backgroundOf(context),
+        outgoingFade: _fadeColor(context),
+        forward: index > from,
+      )
+      ..hold(true);
+    final trip = _scene.trip;
+    _pageController.jumpToPage(index);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _prebuilding != index || _scene.trip != trip) return;
+      _visited.add(index);
+      _pageController.jumpToPage(from);
+      _prebuilding = null;
+      _endSwitch();
+    });
+  }
+
   /// 換頁中改去 [index]。還停在起點準備時，螢幕上仍是舊頁的快照，只換掉
   /// 要去的分頁。已經在播時，把螢幕上換到一半的樣子原樣拍成一張圖，當作
   /// 新一趟的舊頁：不跳到這段的終點（原本跳過去，連點時畫面閃一下），也不
@@ -613,10 +844,11 @@ class _MainPageState extends State<MainPage>
   /// 「展開」這類起點就露出一小塊新頁的動畫也不例外。
   void _retarget(int index) {
     if (index == _currentIndex) return;
+    _prebuilding = null;
     _holdTimer?.cancel();
     _holdTimer = null;
     if (_scene.held) {
-      setState(() => _currentIndex = index);
+      _selection.value = index;
       _setActiveTab(index);
       _switching.value = true;
       _scene.turnTo(forward: index > _scene.outgoingIndex);
@@ -634,7 +866,7 @@ class _MainPageState extends State<MainPage>
       final fade = _fadeColor(context);
       final background = _destinations[from].backgroundOf(context);
       _switch.stop();
-      setState(() => _currentIndex = index);
+      _selection.value = index;
       _setActiveTab(index);
       _switching.value = true;
       _scene.start(
@@ -713,10 +945,8 @@ class _MainPageState extends State<MainPage>
     final fade = _fadeColor(context);
     final fromIndex = from.round();
     final background = _destinations[fromIndex].backgroundOf(context);
-    setState(() {
-      _currentIndex = index;
-      _follow = follow ? _Follow.dragging : _Follow.none;
-    });
+    _follow = follow ? _Follow.dragging : _Follow.none;
+    _selection.value = index;
     _setActiveTab(index);
     _switching.value = true;
     _tabBarDirect.value = true;
@@ -868,8 +1098,9 @@ class _MainPageState extends State<MainPage>
 
   /// 分頁完全滑出畫面後才捲回頂端：下次滑進來就從頂端開始，跳動不會被看到。
   void _scrollLeftTabsToTop() {
-    // 返回手勢可能取消、回到原分頁，結束前不動它的捲動位置。
-    if (_follow != _Follow.none) return;
+    // 返回手勢可能取消、回到原分頁，結束前不動它的捲動位置；預先建分頁時
+    // 頁面只是借去一幀，目前的分頁沒有離開。
+    if (_follow != _Follow.none || _prebuilding != null) return;
     final position = _pagePosition();
     _scrollToTopControllers.forEach((index, controller) {
       if ((position - index).abs() >= 1 &&
@@ -963,19 +1194,8 @@ class _MainPageState extends State<MainPage>
       return;
     }
 
-    final now = DateTime.now();
-    if (_lastBackPressedAt == null ||
-        now.difference(_lastBackPressedAt!) > _exitBackInterval) {
-      _lastBackPressedAt = now;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        // 提示和連按的時限一樣長：提示收起之後再按，從頭算。
-        ..showSnackBar(
-          const SnackBar(
-            content: UiText('再按一次退出'),
-            duration: _exitBackInterval,
-          ),
-        );
+    if (_exitNotice?.visible != true) {
+      _exitNotice = AppNotice.of(context).show('再按一次退出');
       return;
     }
 
@@ -995,11 +1215,18 @@ class MainDestination {
     required this.page,
     this.background,
     this.scrollsToTopWhenLeft = false,
+    this.prebuild,
   });
 
   final IconData icon;
   final String label;
   final Widget page;
+
+  /// 不等第一次切過來，開 App 的進場播完就在畫面靜止時建好這個分頁、畫過
+  /// 一幀，第一次切過來和第二次一樣直接開始換。回傳的 future 完成（分頁要
+  /// 的資料讀好）才建，建起來就是內容、不是骨架。建好之後分頁不在畫面上時
+  /// 動畫停著（[TickerMode]）。
+  final Future<void> Function(BuildContext context)? prebuild;
 
   /// 離開這個分頁後捲回頂端，每次來到都從頂端開始。分頁裡沒有指定
   /// controller 的直向清單會接上主頁提供的 [PrimaryScrollController]。
@@ -1010,6 +1237,61 @@ class MainDestination {
 
   Color backgroundOf(BuildContext context) =>
       background?.call(context) ?? Theme.of(context).scaffoldBackgroundColor;
+}
+
+/// 這一頁變成最上層時呼叫 [onCurrent]：上面的頁、面板或對話框開始移走。
+/// 只有這一層聽路由，[child] 不跟著重建（[pageRouteOf]）。不用
+/// [RouteObserver]：直接拿掉的對話框（`removeRoute`）它不通知。
+class _WhenRouteCurrent extends StatefulWidget {
+  const _WhenRouteCurrent({required this.onCurrent, required this.child});
+
+  final VoidCallback onCurrent;
+  final Widget child;
+
+  @override
+  State<_WhenRouteCurrent> createState() => _WhenRouteCurrentState();
+}
+
+class _WhenRouteCurrentState extends State<_WhenRouteCurrent> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) ?? true) widget.onCurrent();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 分頁不在畫面上時停住它的動畫（骨架呼吸之類），不在看不見的地方重畫；
+/// 手指滑動換頁時只要露出一點就照常動。只重建 [TickerMode] 這一層。
+class _TicksWhenShown extends StatelessWidget {
+  const _TicksWhenShown({
+    required this.controller,
+    required this.index,
+    required this.fallbackIndex,
+    required this.child,
+  });
+
+  final PageController controller;
+  final int index;
+
+  /// 頁面還沒排版、量不到位置時的分頁。
+  final int Function() fallbackIndex;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    child: child,
+    builder: (context, child) {
+      final page =
+          controller.hasClients && controller.position.hasContentDimensions
+          ? controller.page ?? fallbackIndex().toDouble()
+          : fallbackIndex().toDouble();
+      return TickerMode(enabled: (page - index).abs() < 1, child: child!);
+    },
+  );
 }
 
 class _KeepAliveWrapper extends StatefulWidget {

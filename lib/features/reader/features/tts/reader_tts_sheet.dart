@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -23,18 +26,11 @@ import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart'
 abstract class ReaderTtsSheetController extends Listenable {
   ReaderTtsPhase get phase;
   double get rate;
-  double get pitch;
   SleepTimer get sleepTimer;
-
-  /// 正在念一句或暫停在那句：上一句、下一句按得動。
-  bool get canSkipSentence;
 
   Future<void> toggle();
   Future<void> stop();
   Future<void> setRate(double value);
-  Future<void> setPitch(double value);
-  Future<void> skipToPreviousSentence();
-  Future<void> skipToNextSentence();
 }
 
 /// 閱讀器內的朗讀面板內容；由 ReaderMenuSheet 以選單配色開啟。
@@ -73,31 +69,12 @@ class ReaderTtsPanel extends StatelessWidget {
                 ),
                 GroupedRow(
                   leading: const GroupedIconTile(
-                    Icons.skip_previous_rounded,
-                    tint: AppTint.azurite,
-                  ),
-                  title: '上一句',
-                  showChevron: false,
-                  enabled: tts.canSkipSentence,
-                  onTap: () => unawaited(tts.skipToPreviousSentence()),
-                ),
-                GroupedRow(
-                  leading: const GroupedIconTile(
-                    Icons.skip_next_rounded,
-                    tint: AppTint.azurite,
-                  ),
-                  title: '下一句',
-                  showChevron: false,
-                  enabled: tts.canSkipSentence,
-                  onTap: () => unawaited(tts.skipToNextSentence()),
-                ),
-                GroupedRow(
-                  leading: const GroupedIconTile(
                     Icons.stop_rounded,
                     tint: AppTint.rust,
                   ),
                   title: '結束朗讀',
                   showChevron: false,
+                  enabled: tts.phase != ReaderTtsPhase.idle,
                   onTap: () => unawaited(tts.stop()),
                 ),
               ],
@@ -114,6 +91,7 @@ class ReaderTtsPanel extends StatelessWidget {
                 _stepperRow(
                   NumberStepperRow(
                     label: '語速',
+                    valueWidthSample: SleepTimerSection.valueWidthSample,
                     value: tts.rate,
                     min: TTSService.minRate,
                     max: TTSService.maxRate,
@@ -121,7 +99,7 @@ class ReaderTtsPanel extends StatelessWidget {
                     fractionDigits: 1,
                     unit: '倍',
                     onChanged: (value) =>
-                        _reportSaveFailure(context, tts.setRate(value)),
+                        reportTtsSaveFailure(context, tts.setRate(value)),
                   ),
                 ),
                 // 音調是挑聲音時才調的，和引擎、音色一起放在「我的 → 朗讀與
@@ -131,7 +109,10 @@ class ReaderTtsPanel extends StatelessWidget {
             GroupedSection(
               margin: EdgeInsets.zero,
               children: [
-                GroupedContent(child: _HighlightSection(settings: settings)),
+                GroupedContent(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: _HighlightSection(settings: settings),
+                ),
               ],
             ),
           ],
@@ -154,11 +135,14 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
 
   final ReaderSettingsController settings;
 
+  static const _inset = EdgeInsets.symmetric(horizontal: AppGrouped.rowPadding);
+
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
   }) {
+    width -= _inset.horizontal;
     // 預覽的字（底色太大，不畫）。
     final text = GroupedItemShape.rich(
       context,
@@ -167,13 +151,14 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     ).padded(_HighlightPreview.padding);
     // 色票一格是色點與名稱置中疊起來、取較寬的那個，幾格頭尾對齊、平均分開。
     const swatch = _HighlightColorRow._swatchSize;
+    final labelWidth = _HighlightColorRow.labelWidthOf(context, width);
     final labels = [
       for (final option in ReaderHighlightColor.values)
         GroupedItemShape.text(
           context,
           option.label,
           style: _HighlightColorRow.labelStyle,
-          width: double.infinity,
+          width: labelWidth,
         ),
     ];
     final cellWidths = [
@@ -189,12 +174,10 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     var left = 0.0;
     for (final (index, label) in labels.indexed) {
       final cell = cellWidths[index];
-      final cellHeight = swatch + _HighlightColorRow.labelGap + label.height;
-      final top = colorTop + (colorHeight - cellHeight) / 2;
       marks
         ..add(
           SkeletonShape(
-            Rect.fromLTWH(left + (cell - swatch) / 2, top, swatch, swatch),
+            Rect.fromLTWH(left + (cell - swatch) / 2, colorTop, swatch, swatch),
             radius: AppRadius.pillShape,
           ),
         )
@@ -202,7 +185,7 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
           label.marksAt(
             Offset(
               left + (cell - label.width!) / 2,
-              top + swatch + _HighlightColorRow.labelGap,
+              colorTop + swatch + _HighlightColorRow.labelGap,
             ),
           ),
         );
@@ -221,7 +204,10 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
         Offset(0, strengthTop + (_strengthRowHeight - strength.height) / 2),
       ),
     );
-    return GroupedItemShape(strengthTop + _strengthRowHeight, marks: marks);
+    return GroupedItemShape(
+      strengthTop + _strengthRowHeight,
+      marks: marks,
+    ).padded(_inset);
   }
 
   static const String _strengthLabel = '深淺';
@@ -247,10 +233,23 @@ class _HighlightSectionState extends State<_HighlightSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _HighlightPreview(settings: settings, strength: strength),
+        Padding(
+          padding: _HighlightSection._inset,
+          child: _HighlightPreview(settings: settings, strength: strength),
+        ),
         const SizedBox(height: _HighlightSection._previewGap),
-        _HighlightColorRow(settings: settings),
-        SizedBox(
+        Padding(
+          padding: _HighlightSection._inset,
+          // 最右一格延伸進卡片內距的部分交給整排接。
+          child: HitSlop(
+            inflate: const EdgeInsets.only(
+              right: (AppGlass.buttonSize - _HighlightColorRow._swatchSize) / 2,
+            ),
+            child: _HighlightColorRow(settings: settings),
+          ),
+        ),
+        Container(
+          padding: _HighlightSection._inset,
           height: _HighlightSection._strengthRowHeight,
           child: Row(
             children: [
@@ -345,75 +344,104 @@ class _HighlightColorRow extends StatelessWidget {
   static const TextStyle labelStyle = AppTextStyles.labelSm;
   static const double labelGap = AppSpacing.xs;
 
+  /// 名稱最多多寬：字放大到格子之間留不出補到 44 的空白時，四個字的名稱排成
+  /// 兩行。[width] 是整排的寬度。
+  static double labelWidthOf(BuildContext context, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(1) <= 1) return double.infinity;
+    const options = ReaderHighlightColor.values;
+    var gaps = width;
+    for (final option in options) {
+      gaps -= math.max(
+        _swatchSize,
+        GroupedItemShape.textSize(
+          context,
+          option.label,
+          style: labelStyle,
+          maxWidth: double.infinity,
+        ).width,
+      );
+    }
+    return gaps / (options.length - 1) >= AppGlass.buttonSize - _swatchSize
+        ? double.infinity
+        : scaler.scale(labelStyle.fontSize!) * 2 + 1;
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) =>
+        _row(context, labelWidthOf(context, box.maxWidth)),
+  );
+
+  Widget _row(BuildContext context, double labelWidth) {
     final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
+    // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      // 名稱行數不同時色點仍在同一條線上。
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final option in ReaderHighlightColor.values)
-          Semantics(
-            button: true,
-            selected: option == settings.highlightColor,
-            label: context.ui(option.label),
-            // 色票下方的文字和這個標籤相同，排除子樹才不會念兩次；點擊動作
-            // 也跟著被排除，要在這裡補上。
-            excludeSemantics: true,
-            onTap: () => settings.setHighlightColor(option),
-            child: InkResponse(
+          HitSlop.toMinSize(
+            const Size.square(AppGlass.buttonSize),
+            child: Semantics(
+              button: true,
+              selected: option == settings.highlightColor,
+              label: context.ui(option.label),
+              // 色票下方的文字和這個標籤相同，排除子樹才不會念兩次；點擊動作
+              // 也跟著被排除，要在這裡補上。
+              excludeSemantics: true,
               onTap: () => settings.setHighlightColor(option),
-              radius: _swatchSize,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: _swatchSize,
-                    height: _swatchSize,
-                    decoration: BoxDecoration(
-                      color: option.resolve(palette),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: option == settings.highlightColor
-                            ? scheme.primary
-                            : scheme.outlineVariant,
-                        width: option == settings.highlightColor ? 2.5 : 1,
+              child: PressScale(
+                onTap: () => settings.setHighlightColor(option),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: _swatchSize,
+                      height: _swatchSize,
+                      decoration: BoxDecoration(
+                        color: option.resolve(palette),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: option == settings.highlightColor
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                          width: option == settings.highlightColor ? 2.5 : 1,
+                        ),
+                      ),
+                      // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
+                      // 一個調色盤，看得出它不是單一顏色。
+                      child: option == settings.highlightColor
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: Colors.black.withValues(alpha: 0.7),
+                            )
+                          : option == ReaderHighlightColor.theme
+                          ? Icon(
+                              Icons.palette_outlined,
+                              size: 16,
+                              color: Colors.black.withValues(alpha: 0.55),
+                            )
+                          : null,
+                    ),
+                    const SizedBox(height: labelGap),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: labelWidth),
+                      child: UiText(
+                        option.label,
+                        textAlign: TextAlign.center,
+                        style: labelStyle,
                       ),
                     ),
-                    // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
-                    // 一個調色盤，看得出它不是單一顏色。
-                    child: option == settings.highlightColor
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: 18,
-                            color: Colors.black.withValues(alpha: 0.7),
-                          )
-                        : option == ReaderHighlightColor.theme
-                        ? Icon(
-                            Icons.palette_outlined,
-                            size: 16,
-                            color: Colors.black.withValues(alpha: 0.55),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(height: labelGap),
-                  UiText(option.label, style: labelStyle),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
       ],
     );
   }
-}
-
-/// 參數保存失敗時 TTSService 已把數值還原；這裡只負責告知使用者。
-void _reportSaveFailure(BuildContext context, Future<void> save) {
-  unawaited(
-    save.catchError((Object _) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('朗讀設定儲存失敗，已恢復原本的值')));
-    }),
-  );
 }

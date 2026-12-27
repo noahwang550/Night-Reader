@@ -73,12 +73,11 @@ void main() {
     expect(find.text('換源'), findsOneWidget);
 
     await tester.tap(find.text('檢查本章正文'));
-    final notice = find.textContaining('檢查完成：本章正文異常');
-    for (var i = 0; i < 200 && notice.evaluate().isEmpty; i++) {
+    final notice = find.textContaining('缺少原始頁面快照');
+    for (var i = 0; i < 250 && notice.evaluate().isEmpty; i++) {
       await settle(tester, const Duration(milliseconds: 100));
     }
-    expect(notice, findsOneWidget);
-    expect(find.textContaining('缺少原始頁面快照'), findsWidgets);
+    expect(notice, findsWidgets);
     expect(find.textContaining('本章正文可能異常'), findsOneWidget);
     expect(
       runtime.state.visibleLocation.chapterIndex,

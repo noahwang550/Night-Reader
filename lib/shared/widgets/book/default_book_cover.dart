@@ -37,7 +37,7 @@ abstract final class UnifiedCovers {
 /// 文字。
 ///
 /// 漫畫與有聲書在同一片天空加一個記號：漫畫在右上角加一片網點，有聲書把
-/// 前面那層山換成一排音量條（`docs/design/components.md`「預設封面」）。
+/// 前面那層山換成一排音量條。
 class DefaultBookCover extends StatelessWidget {
   const DefaultBookCover({
     super.key,
@@ -271,8 +271,7 @@ class _SkyPainter extends CustomPainter {
   }
 
   /// 星星：上半部五顆，避開月亮附近，位置與亮度照書名（使用者 2026-11-20
-  /// 要夜空的星星每本不同，雲則固定）。抽到月亮旁邊的位置就重抽，最多抽
-  /// 十六次，每本都畫得出星星。
+  /// 要夜空的星星每本不同，雲則固定）。保留前十六次抽到的位置，還不夠就從月亮右側補足。
   static void _paintStars(
     Canvas canvas,
     Size size,
@@ -281,12 +280,13 @@ class _SkyPainter extends CustomPainter {
     double radius,
   ) {
     var drawn = 0;
-    for (var tries = 0; tries < 16 && drawn < 5; tries++) {
+    for (var tries = 0; drawn < 5; tries++) {
+      final left = tries < 16 ? 0.0 : moon.dx + radius * 2;
       final star = Offset(
-        random.nextDouble() * size.width,
+        left + random.nextDouble() * (size.width - left),
         random.nextDouble() * size.height * 0.55,
       );
-      if ((star - moon).distance < radius * 2) continue;
+      if (tries < 16 && (star - moon).distance < radius * 2) continue;
       drawn++;
       canvas.drawCircle(
         star,

@@ -14,6 +14,9 @@ import 'search_book_dao.dart';
 
 part 'book_source_dao.g.dart';
 
+/// 存書源之前核對資料庫現在的那一筆（[BookSourceDao.saveEdited]）。
+typedef SourceReconcile = Future<void> Function(BookSource current);
+
 @DriftAccessor(tables: [BookSources])
 class BookSourceDao extends DatabaseAccessor<AppDatabase>
     with _$BookSourceDaoMixin {
@@ -21,14 +24,8 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
 
   Future<List<BookSource>> getAll() => select(bookSources).get();
 
-  Stream<List<BookSource>> watchAll() => select(bookSources).watch();
-
   Future<List<BookSource>> getAllPart() {
     return _partQuery().map(_readPartSource).get();
-  }
-
-  Stream<List<BookSource>> watchAllPart() {
-    return _partQuery().map(_readPartSource).watch();
   }
 
   Future<List<BookSource>> getDiscoveryPart() {
@@ -104,15 +101,21 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 裡，由 `BookSourceService.saveEditedSource` 搬。
   ///
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
-  /// 併掉）就不存，丟 [SourceGoneException]。
+  /// 併掉）就不存，丟 [SourceGoneException]。[reconcile] 收到它這時的樣子，
+  /// 在同一個交易裡、寫入之前核對：要照現在的欄位直接改 [source]，不該存就
+  /// 丟出例外。
   Future<void> saveEdited(
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    SourceReconcile? reconcile,
   }) {
+    assert(reconcile == null || editedFrom != null, '核對要知道是哪一筆');
     return transaction(() async {
-      if (editedFrom != null && await getByUrl(editedFrom) == null) {
-        throw SourceGoneException();
+      if (editedFrom != null) {
+        final current = await getByUrl(editedFrom);
+        if (current == null) throw SourceGoneException();
+        await reconcile?.call(current);
       }
       await upsert(source);
       if (previousUrl == null || previousUrl == source.bookSourceUrl) return;
@@ -131,6 +134,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
       await _deleteRows([previousUrl]);
     });
   }
+
+  /// 照資料庫現在的那一筆改 [url] 這個書源；[edit] 傳回要不要寫，已經不在了的
+  /// 不寫。讀與寫在同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會
+  /// 被蓋掉、刪掉的不會被加回來。
+  Future<void> editStored(String url, bool Function(BookSource current) edit) =>
+      transaction(() async {
+        final current = await getByUrl(url);
+        if (current != null && edit(current)) await upsert(current);
+      });
 
   /// 幾個書源 [from] 併進 [into]：它們的書、搜尋紀錄與快取的正文搬到
   /// [into]，它們自己的分組併過去（校驗標記與「AI 修不好」不併），它們刪掉，
@@ -182,6 +194,29 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> deleteByUrls(List<String> urls) async {
     await _deleteRows(urls);
+    await _afterDelete(urls);
+  }
+
+  /// 在同一筆交易內重讀書源摘要、核對標籤並刪除。只回傳真正刪掉的網址。
+  Future<Set<String>> deleteMatching(
+    Set<String> confirmedUrls,
+    bool Function(BookSource summary) matches,
+  ) async {
+    if (confirmedUrls.isEmpty) return {};
+    final deleted = await transaction(() async {
+      final urls = [
+        for (final source in await getAllPart())
+          if (confirmedUrls.contains(source.bookSourceUrl) && matches(source))
+            source.bookSourceUrl,
+      ];
+      if (urls.isNotEmpty) await _deleteRows(urls);
+      return urls;
+    });
+    if (deleted.isNotEmpty) await _afterDelete(deleted);
+    return deleted.toSet();
+  }
+
+  Future<void> _afterDelete(List<String> urls) async {
     await _forgetIdentities(urls);
     if (urls.isNotEmpty) {
       AppEventBus().fire(AppEventBus.sourcesDeleted, data: [...urls]);
@@ -212,11 +247,6 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     await (delete(bookSources)..where((t) => t.bookSourceUrl.isIn(urls))).go();
   }
 
-  Future<List<BookSource>> getAllFull() => getAll();
-
-  Future<void> insertOrUpdateAll(List<BookSource> sources) =>
-      upsertAll(sources);
-
   Future<void> updateCustomOrderByUrl(String url, int customOrder) {
     return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))
         .write(BookSourcesCompanion(customOrder: Value(customOrder)));
@@ -236,6 +266,61 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     if (urls.isEmpty) return Future.value();
     return (update(bookSources)..where((t) => t.bookSourceUrl.isIn(urls)))
         .write(BookSourcesCompanion(enabled: Value(enabled)));
+  }
+
+  /// 只套用勾選有變動的成員。從最新資料確認類別、發現資格與其他分組，
+  /// 寫入時只改分組欄，保留書源規則和同時更新的資料。
+  Future<void> updateGroupMembershipByUrls({
+    required String group,
+    Set<String> addUrls = const {},
+    Set<String> removeUrls = const {},
+    BookSourceKind? discoveryKind,
+    Set<String>? selectedUrls,
+  }) async {
+    final nameError = sourceGroupNameError(group);
+    if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
+    if (addUrls.isEmpty && removeUrls.isEmpty) return;
+    final name = group.trim();
+    await transaction(() async {
+      final sources = discoveryKind == null
+          ? await getAllPart()
+          : await getDiscoveryPart();
+      final changes = <(String, String?)>[];
+      var hasSelection = selectedUrls == null;
+      for (final source in sources) {
+        final url = source.bookSourceUrl;
+        final add = addUrls.contains(url);
+        final remove = removeUrls.contains(url);
+        final selected = selectedUrls?.contains(url) ?? false;
+        if (!add && !remove && !selected) continue;
+        if (discoveryKind != null &&
+            (source.sourceKind != discoveryKind ||
+                !source.canParticipateInDiscovery)) {
+          continue;
+        }
+        final groups = source.groupTags;
+        if ((add && groups.add(name)) || (remove && groups.remove(name))) {
+          changes.add((url, groups.isEmpty ? null : groups.join(',')));
+        }
+        if (selected && groups.contains(name)) hasSelection = true;
+      }
+      // 編輯途中勾選的書源已經全部不可用，不能只寫入取消勾選的部分。
+      if (!hasSelection) throw StateError('可用書源已變更，請重新選擇');
+      await _writeGroupChanges(changes);
+    });
+  }
+
+  Future<void> _writeGroupChanges(List<(String, String?)> changes) async {
+    if (changes.isEmpty) return;
+    await batch((updates) {
+      for (final (url, groupValue) in changes) {
+        updates.update(
+          bookSources,
+          BookSourcesCompanion(bookSourceGroup: Value(groupValue)),
+          where: (source) => source.bookSourceUrl.equals(url),
+        );
+      }
+    });
   }
 
   Future<void> updateEnabledExploreByUrls(
@@ -261,12 +346,16 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> updateCustomOrder(List<BookSource> sources) async {
-    for (var i = 0; i < sources.length; i++) {
-      await (update(bookSources)
-            ..where((t) => t.bookSourceUrl.equals(sources[i].bookSourceUrl)))
-          .write(BookSourcesCompanion(customOrder: Value(i)));
-    }
+  /// 整份書源照 [sources] 的先後寫順序；中途失敗一筆都不改，不會留下排到
+  /// 一半的清單。
+  Future<void> updateCustomOrder(List<BookSource> sources) {
+    return transaction(() async {
+      for (final (index, source) in sources.indexed) {
+        await (update(bookSources)
+              ..where((t) => t.bookSourceUrl.equals(source.bookSourceUrl)))
+            .write(BookSourcesCompanion(customOrder: Value(index)));
+      }
+    });
   }
 
   Selectable<QueryRow> _partQuery({bool discoveryOnly = false}) {
@@ -336,32 +425,40 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> renameGroup(String oldName, String newName) async {
-    final all = await getAll();
-    for (final s in all) {
-      final groups = splitSourceGroups(s.bookSourceGroup);
-      if (groups.contains(oldName)) {
-        final updated = groups.map((g) => g == oldName ? newName : g).join(',');
-        await (update(bookSources)
-              ..where((t) => t.bookSourceUrl.equals(s.bookSourceUrl)))
-            .write(BookSourcesCompanion(bookSourceGroup: Value(updated)));
-      }
+    final nameError = sourceGroupNameError(newName);
+    if (nameError != null) {
+      throw ArgumentError.value(newName, 'newName', nameError);
     }
+    final normalizedName = newName.trim();
+    if (oldName == normalizedName) return;
+    await transaction(() async {
+      final all = await getAllPart();
+      final changes = <(String, String?)>[];
+      for (final source in all) {
+        final groups = splitSourceGroups(source.bookSourceGroup).toList();
+        final oldIndex = groups.indexOf(oldName);
+        if (oldIndex < 0) continue;
+        groups.removeAt(oldIndex);
+        if (!groups.contains(normalizedName)) {
+          groups.insert(oldIndex, normalizedName);
+        }
+        changes.add((
+          source.bookSourceUrl,
+          groups.isEmpty ? null : groups.join(','),
+        ));
+      }
+      await _writeGroupChanges(changes);
+    });
   }
 
   Future<void> removeGroupLabel(String name) async {
-    final all = await getAll();
-    for (final s in all) {
+    final changes = <(String, String?)>[];
+    for (final s in await getAll()) {
       final groups = splitSourceGroups(s.bookSourceGroup);
       if (!groups.remove(name)) continue;
-      final updated = groups.join(',');
-      await (update(
-        bookSources,
-      )..where((t) => t.bookSourceUrl.equals(s.bookSourceUrl))).write(
-        BookSourcesCompanion(
-          bookSourceGroup: Value(updated.isEmpty ? null : updated),
-        ),
-      );
+      changes.add((s.bookSourceUrl, groups.isEmpty ? null : groups.join(',')));
     }
+    await _writeGroupChanges(changes);
   }
 
   Future<void> adjustSortNumbers() async {

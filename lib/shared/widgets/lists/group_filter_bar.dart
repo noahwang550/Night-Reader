@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -8,6 +6,7 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../popups/app_bottom_sheet.dart';
 import '../glass/glass.dart';
+import '../hit_slop.dart';
 import 'search_field.dart';
 
 /// [GroupFilterBar] 的單一選項：分組值、顯示名稱與其中的書源數。
@@ -43,15 +42,6 @@ class GroupFilterBar<T> extends StatefulWidget {
 
   static const double height = GlassCapsule.height;
 
-  /// 篩選列實際的高度：膠囊最矮 [height]，字大（系統字級、平板放大）時跟著
-  /// 膠囊裡的一行字長高，橫向捲動的列才不會把膠囊底部裁掉。
-  static double heightOf(BuildContext context) {
-    final line =
-        MediaQuery.textScalerOf(context).scale(AppTextStyles.uiSm.fontSize!) *
-        AppTextStyles.uiSm.height!;
-    return math.max(height, line + GlassCapsule.verticalPadding * 2);
-  }
-
   /// 「全部」選項，固定不隨捲動移走。
   final GroupFilterOption<T> all;
   final List<GroupFilterOption<T>> groups;
@@ -64,6 +54,9 @@ class GroupFilterBar<T> extends StatefulWidget {
 
 class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
   final Map<T, GlobalKey> _chipKeys = <T, GlobalKey>{};
+
+  /// 最右的鈕左右一共要補多少。
+  static const double _pickerSlop = AppGlass.buttonSize - GlassCapsule.height;
 
   @override
   void initState() {
@@ -85,8 +78,8 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
       Scrollable.ensureVisible(
         chipContext,
         alignment: 0.5,
-        duration: animate ? AppMotion.spring : Duration.zero,
-        curve: Curves.easeOutCubic,
+        duration: animate ? AppMotion.scroll : Duration.zero,
+        curve: AppMotion.scrollCurve,
       );
     });
   }
@@ -126,48 +119,56 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
     final values = widget.groups.map((group) => group.value).toSet();
     _chipKeys.removeWhere((value, _) => !values.contains(value));
 
-    final height = GroupFilterBar.heightOf(context);
-    return SizedBox(
-      height: height,
-      child: Row(
-        children: [
-          _chip(widget.all),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            // 一次建立所有膠囊，不隨捲動才建：選到遠處的分組時（包括從
-            // 「全部分組」面板選的），_revealSelected 要靠每一顆的
-            // GlobalKey.currentContext 才找得到目標。這是拿建立成本換任意
-            // 位置都能可靠定位；分組很多時整列建立的工作量跟著增加，需要
-            // 時再改成支援按索引定位的捲動方式。
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (index, group) in widget.groups.indexed) ...[
-                    if (index > 0) const SizedBox(width: AppSpacing.sm),
-                    _chip(
-                      group,
-                      key: _chipKeys.putIfAbsent(group.value, GlobalKey.new),
-                    ),
+    // 橫向捲動的列照膠囊的高度，才不會把膠囊底部裁掉。
+    final height = GlassCapsule.heightOf(context);
+    // 膠囊與右邊的鈕 34 高：這一列可點的高度上下補到 44，最右的鈕往左邊的
+    // 間隔與右邊的外距補到 44 寬。
+    return HitSlop(
+      inflate: const EdgeInsets.only(right: _pickerSlop - AppSpacing.sm),
+      minSize: const Size(0, AppGlass.buttonSize),
+      child: SizedBox(
+        height: height,
+        child: Row(
+          children: [
+            _chip(widget.all),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              // 一次建立所有膠囊，不隨捲動才建：選到遠處的分組時（包括從
+              // 「全部分組」面板選的），_revealSelected 要靠每一顆的
+              // GlobalKey.currentContext 才找得到目標。這是拿建立成本換任意
+              // 位置都能可靠定位；分組很多時整列建立的工作量跟著增加，需要
+              // 時再改成支援按索引定位的捲動方式。
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (index, group) in widget.groups.indexed) ...[
+                      if (index > 0) const SizedBox(width: AppSpacing.sm),
+                      _chip(
+                        group,
+                        key: _chipKeys.putIfAbsent(group.value, GlobalKey.new),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          GlassIconButton(
-            icon: Icons.grid_view_rounded,
-            tooltip: '全部分組',
-            size: height,
-            iconSize: 17,
-            // 和旁邊的膠囊同一排、同一個樣子：同一個玻璃色、不畫陰影。
-            floating: false,
-            // 沒有分組時灰掉（ADR 0059）。
-            onPressed: widget.groups.isEmpty ? null : _openPicker,
-          ),
-        ],
+            const SizedBox(width: AppSpacing.sm),
+            HitSlop(
+              inflate: const EdgeInsets.only(left: AppSpacing.sm),
+              child: GlassIconButton(
+                icon: Icons.grid_view_rounded,
+                tooltip: '全部分組',
+                size: height,
+                iconSize: 17,
+                // 沒有分組時灰掉（ADR 0059）。
+                onPressed: widget.groups.isEmpty ? null : _openPicker,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -197,6 +198,10 @@ class _GroupPickerSheet<T> extends StatefulWidget {
 }
 
 class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
+  /// 膠囊 34 高：每一列往上面的間隔補到 44。
+  static const double _chipLineGap =
+      AppGlass.buttonSize - GroupFilterBar.height;
+
   final _searchController = TextEditingController();
   String _query = '';
 
@@ -207,14 +212,17 @@ class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
   }
 
   Widget _chip(GroupFilterOption<T> option) {
-    return GlassCapsule(
-      label: option.label,
-      translate: option.translate,
-      count: option.count,
-      selected: option.value == widget.selected,
-      blur: false,
-      tint: AppChrome.of(context).groupedSurface,
-      onTap: () => Navigator.pop(context, _Picked<T>(option.value)),
+    return HitSlop(
+      inflate: const EdgeInsets.only(top: _chipLineGap),
+      child: GlassCapsule(
+        label: option.label,
+        translate: option.translate,
+        count: option.count,
+        selected: option.value == widget.selected,
+        blur: false,
+        tint: AppChrome.of(context).groupedSurface,
+        onTap: () => Navigator.pop(context, _Picked<T>(option.value)),
+      ),
     );
   }
 
@@ -237,13 +245,16 @@ class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
           onChanged: (value) => setState(() => _query = value.trim()),
         ),
         const SizedBox(height: AppSpacing.lg),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: [
-            if (query.isEmpty) _chip(widget.all),
-            for (final group in matches) _chip(group),
-          ],
+        HitSlop(
+          inflate: const EdgeInsets.only(top: _chipLineGap),
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: _chipLineGap,
+            children: [
+              if (query.isEmpty) _chip(widget.all),
+              for (final group in matches) _chip(group),
+            ],
+          ),
         ),
         if (matches.isEmpty)
           Padding(

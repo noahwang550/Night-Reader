@@ -13,6 +13,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audio_engine.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
 
 /// 假的播放引擎：記下開了哪一集、停在哪裡，測試自己推進播放。
 class FakeAudioEngine implements AudioEngine {
@@ -33,6 +34,13 @@ class FakeAudioEngine implements AudioEngine {
   Future<void> get nextOpen => _opens.stream.first;
   Map<String, String> lastHeaders = const {};
   double lastSpeed = 1;
+  double volume = 1;
+
+  /// 設過的音量與停妥（null），照先後。
+  final List<double?> volumeLog = [];
+
+  /// 設音量一律失敗。
+  bool failVolume = false;
 
   @override
   bool playing = false;
@@ -66,6 +74,10 @@ class FakeAudioEngine implements AudioEngine {
     _opens.add(null);
     await openGate?.future;
     if (failingOpens.contains(uri.toString())) throw StateError('播不出來');
+    if (failNextOpen) {
+      failNextOpen = false;
+      throw StateError('網址過期');
+    }
     lastHeaders = headers;
     position = start;
     duration = const Duration(minutes: 20);
@@ -83,16 +95,24 @@ class FakeAudioEngine implements AudioEngine {
   Completer<void>? pauseGate;
   Completer<void>? seekGate;
 
+  /// 給了就等它才真的停聲：just_audio 一叫暫停就先回報停了，平台晚一點才停。
+  Completer<void>? silenceGate;
+
   /// 給了就等它才開好這一集（載入中的那段時間）。
   Completer<void>? openGate;
 
   /// 開這幾個網址時失敗（那一集播不出來）。
   final Set<String> failingOpens = {};
 
+  /// 下一次開失敗，之後同一個網址照樣開得了（預先解析的網址過期）。
+  bool failNextOpen = false;
+
   @override
   Future<void> pause() async {
     await pauseGate?.future;
     _setPlaying(false);
+    await silenceGate?.future;
+    volumeLog.add(null);
   }
 
   @override
@@ -105,7 +125,21 @@ class FakeAudioEngine implements AudioEngine {
   Future<void> setSpeed(double speed) async => lastSpeed = speed;
 
   @override
-  Future<void> stop() async => _setPlaying(false);
+  Future<void> setVolume(double to) async {
+    if (failVolume) throw StateError('設不了音量');
+    volume = to;
+    volumeLog.add(to);
+  }
+
+  /// 給了就等它才停聲（停止的收尾途中）。
+  Completer<void>? stopGate;
+
+  @override
+  Future<void> stop() async {
+    // just_audio 一叫就回報停了，再等平台收好。
+    _setPlaying(false);
+    await stopGate?.future;
+  }
 
   @override
   Future<void> dispose() async {}
@@ -178,33 +212,17 @@ class FakeAudioSourceService extends BookSourceService {
   }
 }
 
-/// 假的音訊工作階段：照 `audio_session` 在 Android 上的樣子，已經要過焦點
-/// 就直接回給了、不再問系統，放掉才會再問。打斷由測試送事件。
+/// 測試預設取得音訊焦點，打斷和拔耳機由測試送事件。
 class FakeAudioFocusSession implements AudioFocusPlatform {
-  FakeAudioFocusSession({this.granted = true});
-
-  bool granted;
-
-  /// 真的問了系統幾次。
-  int asked = 0;
-  bool _requested = false;
-
   final interruptionEvents =
       StreamController<AudioInterruptionEvent>.broadcast();
   final noisyEvents = StreamController<void>.broadcast();
 
   @override
-  Future<bool> activate() async {
-    if (_requested) return true;
-    _requested = true;
-    asked += 1;
-    return granted;
-  }
+  Future<bool> activate() async => true;
 
   @override
-  Future<void> deactivate() async {
-    _requested = false;
-  }
+  Future<void> deactivate() async {}
 
   @override
   Stream<AudioInterruptionEvent> get interruptions => interruptionEvents.stream;
@@ -297,10 +315,10 @@ class FakeSync extends Fake implements SyncService {
   final List<String> closed = [];
 
   @override
-  void openBook(Book book) => opened.add(book.bookUrl);
-
-  @override
-  void closeBook(Book book) => closed.add(book.bookUrl);
+  OpenBookHold openBook(Book book) {
+    opened.add(book.bookUrl);
+    return OpenBookHold(book.bookUrl, (_) => closed.add(book.bookUrl));
+  }
 
   /// 要求進度優先送出的次數。
   int progressFirstRequests = 0;
@@ -332,3 +350,11 @@ class FakeSync extends Fake implements SyncService {
     return pulled;
   }
 }
+
+/// 開書、載入這一集的讀檔與資料庫都做完了，不論成敗。
+bool openedOrFailed(AudiobookPlayer player) => switch (player.phase) {
+  AudiobookPhase.idle ||
+  AudiobookPhase.opening ||
+  AudiobookPhase.loading => false,
+  _ => true,
+};

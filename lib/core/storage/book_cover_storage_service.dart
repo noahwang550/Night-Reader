@@ -27,6 +27,14 @@ class BookCoverStorageService {
 
   final CoverByteFetcher? fetcher;
 
+  /// 每本書（[bookStorageKey]）的資料夾這次執行期間收掉過幾次。
+  static final Map<String, int> _retired = {};
+
+  /// [book] 的資料夾要收掉了（移出書架、換網址、換書源）：還在下載的封面
+  /// 之後不再寫進去，不然會把沒有書指著的資料夾又建回來。刪之前呼叫。
+  static void retireAssets(Book book) =>
+      _retired.update(bookStorageKey(book), (n) => n + 1, ifAbsent: () => 1);
+
   /// 從別處收進來的書（還原備份、匯入書架檔）：封面的本機檔是存的那台
   /// 手機的，這台沒有時拿掉，顯示改回封面網址。同一台手機還原時檔案還在，
   /// 照留。從相簿選的自訂封面（`file://`）網址照留，顯示時只用存好的那份
@@ -49,12 +57,15 @@ class BookCoverStorageService {
       source: source,
       prefix: 'cover',
     );
-    if (path != null && path.isNotEmpty) {
+    if (path != null && path.isNotEmpty && book.coverUrl?.trim() == source) {
       book.coverLocalPath = path;
     }
   }
 
-  /// 書檔裡自帶的封面（EPUB）。存不下時照樣匯入，書架畫預設封面。
+  static const embeddedPrefix = 'cover-embedded-';
+
+  /// 書檔裡自帶的封面（EPUB）。存不下時照樣匯入，書架畫預設封面。檔名照
+  /// 內容取：更新原檔換了封面時路徑跟著變，畫面才不會沿用舊圖。
   Future<void> storeEmbeddedCover(
     Book book,
     Uint8List bytes, {
@@ -63,7 +74,7 @@ class BookCoverStorageService {
     try {
       book.coverLocalPath = await _writeCover(
         book,
-        'cover-embedded$extension',
+        '$embeddedPrefix${sha1.convert(bytes)}$extension',
         bytes,
       );
     } catch (e, stack) {
@@ -82,7 +93,10 @@ class BookCoverStorageService {
       source: source,
       prefix: 'custom-cover',
     );
-    if (path != null && path.isNotEmpty) {
+    // 下載期間讀者可能已在同一本書上換了封面或恢復預設。
+    if (path != null &&
+        path.isNotEmpty &&
+        book.customCoverUrl?.trim() == source) {
       book.customCoverLocalPath = path;
     }
   }
@@ -116,19 +130,9 @@ class BookCoverStorageService {
           );
           final source = migratedBook.customCoverUrl!.trim();
           final sourceHash = sha1.convert(utf8.encode(source)).toString();
-          final extension = p.extension(oldCustomFile.path).toLowerCase();
-          final safeExtension =
-              const {
-                '.jpg',
-                '.jpeg',
-                '.png',
-                '.webp',
-                '.gif',
-              }.contains(extension)
-              ? extension
-              : '.jpg';
+          final extension = _imageExtension(oldCustomFile.path);
           final newCustomFile = File(
-            p.join(newDir.path, 'custom-cover-$sourceHash$safeExtension'),
+            p.join(newDir.path, 'custom-cover-$sourceHash$extension'),
           );
           await oldCustomFile.copy(newCustomFile.path);
           migratedBook.customCoverLocalPath = newCustomFile.path;
@@ -142,6 +146,7 @@ class BookCoverStorageService {
       }
     }
 
+    if (!keepOldAssets) retireAssets(oldBook);
     if (!keepOldAssets && await oldDir.exists()) {
       try {
         await oldDir.delete(recursive: true);
@@ -164,7 +169,9 @@ class BookCoverStorageService {
       final moved = book.copyWith(origin: toOrigin);
       final from = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
       final to = await AppStoragePaths.bookAssetDir(bookStorageKey(moved));
-      if (from.path == to.path || !await from.exists()) continue;
+      if (from.path == to.path) continue;
+      retireAssets(book);
+      if (!await from.exists()) continue;
       try {
         if (await to.exists()) {
           await _mergeDirectory(from, to);
@@ -210,6 +217,7 @@ class BookCoverStorageService {
   }
 
   Future<void> deleteBookAssets(Book book) async {
+    retireAssets(book);
     final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
     if (await dir.exists()) {
       await dir.delete(recursive: true);
@@ -229,8 +237,11 @@ class BookCoverStorageService {
     required String prefix,
   }) async {
     try {
+      final key = bookStorageKey(book);
+      final retired = _retired[key];
       final bytes = await _readCoverBytes(source, book);
       if (bytes == null || bytes.isEmpty) return null;
+      if (_retired[key] != retired) return null;
 
       final sourceHash = sha1.convert(utf8.encode(source)).toString();
       return await _writeCover(
@@ -292,10 +303,13 @@ class BookCoverStorageService {
   String _extensionForSource(String source) {
     final uri = Uri.tryParse(source);
     final rawPath = uri?.path.isNotEmpty == true ? uri!.path : source;
-    final ext = p.extension(rawPath).toLowerCase();
-    if (const {'.jpg', '.jpeg', '.png', '.webp', '.gif'}.contains(ext)) {
-      return ext;
-    }
-    return '.jpg';
+    return _imageExtension(rawPath);
+  }
+
+  /// 存封面用的副檔名；認不得的當成 `.jpg`。
+  static String _imageExtension(String path) {
+    final extension = p.extension(path).toLowerCase();
+    const known = {'.jpg', '.jpeg', '.png', '.webp', '.gif'};
+    return known.contains(extension) ? extension : '.jpg';
   }
 }

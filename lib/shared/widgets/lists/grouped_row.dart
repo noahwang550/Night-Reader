@@ -7,6 +7,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../text/drag_overflow_text.dart';
 import '../text/ui_text.dart';
@@ -35,6 +36,7 @@ class GroupedRow extends StatelessWidget
     this.enabled = true,
     this.maxSubtitleLines = 2,
     this.maxTitleLines,
+    this.valueMaxWidth,
     this.translateTitle = true,
     this.translateSubtitle = true,
     this.translateValue = true,
@@ -88,6 +90,10 @@ class GroupedRow extends StatelessWidget
   /// 讀到、或同一列會換成另一個標題時，設成 1 讓列高不跟著字變。
   final int? maxTitleLines;
 
+  /// 右側數值最寬多少；null 時照預設。右側另有寬的控件、字放大後標題會被
+  /// 擠掉時由呼叫端收窄。
+  final double? valueMaxWidth;
+
   @override
   bool get hasLeading => leading != null;
 
@@ -117,11 +123,15 @@ class GroupedRow extends StatelessWidget
     height: 1.3,
   );
   static const double _subtitleGap = 2;
-  static const double _chevronSize = 22;
+
+  /// 右側箭頭的大小。
+  static const double chevronSize = 22;
 
   /// 右側數值最寬佔螢幕的四成，再長以「…」截斷、靠右對齊。
-  static double _valueMaxWidth(BuildContext context) =>
-      MediaQuery.sizeOf(context).width * 0.4;
+  double _valueMaxWidth(BuildContext context) => math.min(
+    MediaQuery.sizeOf(context).width * 0.4,
+    valueMaxWidth ?? double.infinity,
+  );
 
   /// 這一列放在 [width] 寬的卡片裡的樣子：照 build 的同一份內距、字樣與
   /// 元件尺寸，由右往左排箭頭、右側控件與數值，標題與副標照剩下的寬度真的
@@ -136,8 +146,8 @@ class GroupedRow extends StatelessWidget
     final parts = <(double, GroupedItemShape)>[];
     var right = width - AppGrouped.rowPadding;
     if (showChevron ?? (onTap != null && trailing == null)) {
-      right -= _chevronSize;
-      parts.add((right, groupedGlyphShape(_chevronSize)));
+      right -= chevronSize;
+      parts.add((right, groupedGlyphShape(chevronSize)));
       right -= AppSpacing.sm;
     }
     if (trailing case final trailing?) {
@@ -313,7 +323,7 @@ class GroupedRow extends StatelessWidget
               const SizedBox(width: AppSpacing.sm),
               Icon(
                 Icons.chevron_right_rounded,
-                size: _chevronSize,
+                size: chevronSize,
                 color: chrome.sectionText.withValues(alpha: 0.6),
               ),
             ],
@@ -372,7 +382,12 @@ class GroupedIconTile extends StatelessWidget {
 /// 尺寸與 44 高的列、17 號字相稱：軌道高約是列高的一半、比 17 號字的行高
 /// 略高，寬高比沿用 iOS 開關（51×31）的 5:3。
 class GroupedSwitch extends StatelessWidget {
-  const GroupedSwitch({super.key, required this.value, this.onChanged});
+  const GroupedSwitch({
+    super.key,
+    required this.value,
+    this.onChanged,
+    this.semanticLabel,
+  });
 
   static const double trackWidth = 40;
   static const double trackHeight = 24;
@@ -381,6 +396,10 @@ class GroupedSwitch extends StatelessWidget {
 
   final bool value;
   final ValueChanged<bool>? onChanged;
+
+  /// 給讀屏念的名字。放在補過點擊範圍的裡面：在外面另包一層 [Semantics]
+  /// 時，那一層只有軌道大，補出去的範圍點不到。
+  final String? semanticLabel;
 
   /// 切換開關並給一聲選擇回饋；[GroupedSwitchRow] 點整列時也走這裡。
   static void toggle(bool value, ValueChanged<bool> onChanged) {
@@ -424,19 +443,25 @@ class GroupedSwitch extends StatelessWidget {
       ),
     );
 
-    return Semantics(
-      toggled: value,
-      enabled: enabled,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? () => toggle(value, onChanged!) : null,
-        // 開關的開或關是狀態，停用時軌道顏色留著，只降透明度；所在的列
-        // 已經整列灰掉時不再降。
-        child: Opacity(
-          opacity: enabled || DisabledDim.covers(context)
-              ? 1
-              : AppDisabled.opacity,
-          child: track,
+    // 軌道 40×24，可點的範圍四周補到 44×44：點在開關旁邊是切換，不是開出
+    // 整列的編輯。
+    return HitSlop.toMinSize(
+      const Size.square(AppGlass.buttonSize),
+      child: Semantics(
+        label: semanticLabel,
+        toggled: value,
+        enabled: enabled,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? () => toggle(value, onChanged!) : null,
+          // 開關的開或關是狀態，停用時軌道顏色留著，只降透明度；所在的列
+          // 已經整列灰掉時不再降。
+          child: Opacity(
+            opacity: enabled || DisabledDim.covers(context)
+                ? 1
+                : AppDisabled.opacity,
+            child: track,
+          ),
         ),
       ),
     );

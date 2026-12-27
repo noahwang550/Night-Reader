@@ -22,18 +22,35 @@ enum DownloadPart {
   final String label;
 }
 
-/// 下載失敗給讀者看的說法：[reason] 是失敗類型（「查看失敗原因」的第一列），
-/// [message] 是一句「發生了什麼，可以怎麼處理」，寫在下載佇列那一列的紅字
-/// （docs/design/components.md「失敗提示」）。原始錯誤寫進 App 日誌，不印在
-/// 畫面上。
+/// [reason] 是下載佇列顯示的短原因，[message] 是「查看失敗原因」裡的
+/// 完整說明與處理方式。
+/// 原始錯誤只寫進 App 日誌。
 ///
 /// 在書源 isolate 裡、錯誤還保有型別時用 [DownloadFailure.of] 判斷；判斷好
 /// 的可以直接丟出（它是 [Exception]，只帶字串，送得回主 isolate）。
 final class DownloadFailure implements Exception {
-  const DownloadFailure(this.reason, this.message);
+  const DownloadFailure(this.reason, this.message, {this._record});
 
   final String reason;
   final String message;
+
+  /// 記在下載任務上的短原因（`DownloadTask.lastErrorReason`）。佇列要認出
+  /// 是哪一種失敗的（[isBookRemoved]）記固定的值，改了顯示的 [reason] 也不變，
+  /// 舊版留下的任務照樣認得；其他的記 [reason]。
+  final String? _record;
+  String get recordedReason => _record ?? reason;
+
+  /// 「書已移除」記在任務上的值：舊版存的就是這幾個字，之後不改。
+  static const _bookRemovedRecord = '書已移除';
+
+  /// 任務記的失敗（`DownloadTask.lastErrorReason`）是書已移除：重試不會好，
+  /// 只能刪掉任務。
+  static bool isBookRemoved(String? recordedReason) =>
+      recordedReason == _bookRemovedRecord;
+
+  /// 任務記的短原因顯示成什麼：記固定值的換回現在的說法。
+  static String? shownReason(String? recordedReason) =>
+      isBookRemoved(recordedReason) ? bookRemoved.reason : recordedReason;
 
   /// 已經判斷好的原樣回傳；其他照錯誤的種類換成白話說法。
   factory DownloadFailure.of(Object error, {required DownloadPart part}) {
@@ -50,7 +67,6 @@ final class DownloadFailure implements Exception {
       HumanVerificationRequiredException() => humanCheck,
       SiteBlockedException() => siteBlocked,
       ChallengeNotPassedException() => challengeFailed,
-      ConcurrentException() => rateLimited,
       // 回應或下載檔超過夜讀的大小上限（#693）：只有這一章失敗。
       ResourceLimitException(:final message) => DownloadFailure(
         '內容太大',
@@ -66,7 +82,6 @@ final class DownloadFailure implements Exception {
       TocEmptyException() ||
       ParsingException() ||
       RuleJsException() ||
-      RegexTimeoutException() ||
       JsoupException() ||
       SourceException() ||
       // 網站回的資料不是書源說的那樣（例如漫畫正文裡沒有圖、圖片網址回網頁）。
@@ -77,7 +92,7 @@ final class DownloadFailure implements Exception {
       SqliteException() ||
       DriftWrappedException() => saveFailed,
       // 錯誤從別的 isolate 只帶回文字：先看是不是上面那幾種說法。
-      IsolateTaskError(:final message) => _fromText(message),
+      IsolateTaskError(:final message) => _fromText(message, part),
       _ => appError,
     };
   }
@@ -99,7 +114,11 @@ final class DownloadFailure implements Exception {
     '網站的瀏覽器檢查沒有通過，稍後重試或換源',
   );
   static const sourceDeleted = DownloadFailure('書源已刪除', '這本書的書源已經刪除，換源');
-  static const bookRemoved = DownloadFailure('書已移除', '這本書已經從夜讀移除，刪除這個任務');
+  static const bookRemoved = DownloadFailure(
+    '書已移除',
+    '這本書已經從夜讀移除，刪除這個任務',
+    record: _bookRemovedRecord,
+  );
   static const rangeGone = DownloadFailure('範圍失效', '選的章節已不在目錄裡，重新選擇範圍');
   static const illustrationsMissing = DownloadFailure(
     '插圖抓不到',
@@ -165,11 +184,17 @@ final class DownloadFailure implements Exception {
           error.errorCode == 112 || // Windows 的 ERROR_DISK_FULL
           error.message.toLowerCase().contains('no space'));
 
-  /// 錯誤只剩文字時，比對夜讀自己的固定說法與系統錯誤的固定字樣。
-  static DownloadFailure _fromText(String text) {
+  /// 錯誤只剩文字時，比對夜讀自己的固定說法與系統錯誤的固定字樣。Dio 的
+  /// 錯誤種類只認開頭：書源規則或 JS 的錯誤訊息引用到同樣的字不算。規則
+  /// 解析錯誤（[ParsingException] 的文字）和保有種類時一樣算書源的問題：
+  /// 它引用的規則、網址與原始錯誤裡的字不看。
+  static DownloadFailure _fromText(String text, DownloadPart part) {
+    if (_parsingDetail.hasMatch(text)) return sourceBroken(part);
     final lower = text.toLowerCase();
+    final head = text.trimLeft();
     for (final MapEntry(key: failure, value: markers) in _markers.entries) {
-      if (markers.any((marker) => lower.contains(marker.toLowerCase()))) {
+      if (markers.any((marker) => lower.contains(marker.toLowerCase())) ||
+          (_dioPrefixes[failure]?.any(head.startsWith) ?? false)) {
         return failure;
       }
     }
@@ -194,6 +219,21 @@ final class DownloadFailure implements Exception {
       'Connection reset',
       'Network is unreachable',
     ],
+  };
+
+  /// [ParsingException.toString] 第一行之後引用的規則、網址與原始錯誤。
+  static final _parsingDetail = RegExp(r'\n(規則|URL|原始錯誤): ');
+
+  /// Dio 錯誤文字開頭的種類（`DioException [connection error]: …`）。
+  static final Map<DownloadFailure, List<String>> _dioPrefixes = {
+    badCertificate: ['DioException [bad certificate]'],
+    slow: [
+      'DioException [connection timeout]',
+      'DioException [send timeout]',
+      'DioException [receive timeout]',
+      'DioException [transform timeout]',
+    ],
+    unreachable: ['DioException [connection error]'],
   };
 
   @override

@@ -27,6 +27,7 @@ import 'package:night_reader/core/content_quality/chapter_integrity_service.dart
 import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/content_quality/safe_text_cleanup.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_storage.dart';
@@ -66,9 +67,12 @@ typedef ReaderLocationRefresh = ({
 });
 
 final class ReaderContentUnavailableException implements Exception {
-  const ReaderContentUnavailableException(this.message);
+  const ReaderContentUnavailableException(this.message, {this.cause});
 
   final String message;
+
+  /// 接到的錯誤；[message] 是固定的說法，看不出是不是連不上網路。
+  final Object? cause;
 
   @override
   String toString() => message;
@@ -85,6 +89,7 @@ final class ChapterCheckCancelledException implements Exception {
 class ReaderChapterRepository {
   ReaderChapterRepository({
     required this.book,
+    this.inUse,
     List<BookChapter> initialChapters = const <BookChapter>[],
     BookDao? bookDao,
     ChapterDao? chapterDao,
@@ -134,6 +139,7 @@ class ReaderChapterRepository {
   }
 
   final Book book;
+  final BookInUse? inUse;
   final BookDao bookDao;
   final ChapterDao chapterDao;
   final ReplaceRuleDao? replaceDao;
@@ -555,14 +561,22 @@ class ReaderChapterRepository {
     }
     final fetched = await _loadChapterListFromSource(source);
     if (fetched.isEmpty) {
-      throw const ReaderContentUnavailableException('章節目錄載入失敗: 目錄為空');
+      throw ReaderContentUnavailableException(
+        '章節目錄載入失敗: 目錄為空',
+        cause: TocEmptyException('目錄為空'),
+      );
     }
     for (var i = 0; i < fetched.length; i++) {
       fetched[i].index = i;
       fetched[i].bookUrl = book.bookUrl;
     }
-    await chapterDao.insertChapters(fetched);
-    _replaceChapters(fetched);
+    _replaceChapters(
+      await chapterDao.fillMissingChapters(
+        book.bookUrl,
+        fetched,
+        revision: await inUse?.revision,
+      ),
+    );
     return chapters;
   }
 
@@ -680,7 +694,7 @@ class ReaderChapterRepository {
 
   /// 每章佔全書多少（全書進度用）。本地書照每章在檔案裡的位元組範圍；
   /// 網路書照下載好的正文的位元組數，還沒下載的章照已下載的平均。分卷
-  /// 標題沒有正文，佔 0。
+  /// 即使有卷首語也不計入進度。
   Future<ReaderChapterShares> loadChapterShares() async {
     final chapters = _chapters;
     if (chapters.isEmpty) return const ReaderChapterShares.even(0);
@@ -718,9 +732,17 @@ class ReaderChapterRepository {
       final status = error.response?.statusCode;
       throw ReaderContentUnavailableException(
         status == null ? '章節目錄載入失敗: 網路錯誤' : '章節目錄載入失敗: 伺服器回應 $status',
+        cause: error,
       );
     } on AppException catch (error) {
-      throw ReaderContentUnavailableException('章節目錄載入失敗: ${error.message}');
+      throw ReaderContentUnavailableException(
+        '章節目錄載入失敗: ${error.message}',
+        cause: error,
+      );
+    } on TimeoutException catch (error) {
+      // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和
+      // 連線逾時一樣給重試、換源，不讓開書停在骨架。
+      throw ReaderContentUnavailableException('章節目錄載入失敗: 連線逾時', cause: error);
     }
   }
 
@@ -750,8 +772,18 @@ class ReaderChapterRepository {
     }
     final inFlight = _contentInFlight[safeIndex];
     if (inFlight != null) return inFlight;
-    late final Future<ReaderContent> task;
-    task = _loadContentUncached(safeIndex, _contentCacheGeneration);
+    return _startLoad(safeIndex, refetch: false);
+  }
+
+  Future<ReaderContent> _startLoad(
+    int safeIndex, {
+    required bool refetch,
+  }) async {
+    final task = _loadContentUncached(
+      safeIndex,
+      _contentCacheGeneration,
+      refetch: refetch,
+    );
     _contentInFlight[safeIndex] = task;
     try {
       return await task;
@@ -760,12 +792,6 @@ class ReaderChapterRepository {
         unawaited(_contentInFlight.remove(safeIndex));
       }
     }
-  }
-
-  Future<ReaderContent?> preloadContent(int chapterIndex) async {
-    await ensureChapters();
-    if (!_isValidChapterIndex(chapterIndex)) return null;
-    return loadContent(chapterIndex);
   }
 
   ReaderContent? cachedContent(int chapterIndex) => _contentCache[chapterIndex];
@@ -852,8 +878,10 @@ class ReaderChapterRepository {
 
     var materialized = false;
     try {
-      if (refetch) await _refetchStoredContent(safeIndex, refreshGeneration);
-      final content = await loadContent(safeIndex);
+      // 直接排出重抓結果。空卷首不落盤，再讀一次會重發請求。
+      final content = refetch
+          ? await _startLoad(safeIndex, refetch: true)
+          : await loadContent(safeIndex);
       materialized = true;
       if (_contentCacheGeneration == refreshGeneration) {
         _contentGeneration += 1;
@@ -886,8 +914,9 @@ class ReaderChapterRepository {
 
   Future<ReaderContent> _loadContentUncached(
     int chapterIndex,
-    int cacheGeneration,
-  ) async {
+    int cacheGeneration, {
+    required bool refetch,
+  }) async {
     final chapter = chapterAt(chapterIndex);
     if (chapter == null) {
       throw const ReaderContentUnavailableException('章節內容載入失敗: 找不到章節');
@@ -910,6 +939,7 @@ class ReaderChapterRepository {
       chapterIndex,
       chapter,
       cacheGeneration,
+      refetch: refetch,
     );
     if (loaded != null) {
       if (cacheGeneration == _contentCacheGeneration) {
@@ -1012,44 +1042,13 @@ class ReaderChapterRepository {
     return source;
   }
 
-  Future<void> _refetchStoredContent(
-    int chapterIndex,
-    int cacheGeneration,
-  ) async {
-    final chapter = chapterAt(chapterIndex);
-    final storage = _contentStorage(cacheGeneration);
-    if (chapter == null || storage == null) return;
-    final integrity = integrityService;
-    if (integrity != null) {
-      try {
-        await integrity.preserveCurrentVersion(
-          book: book,
-          chapter: chapter,
-          chapterIndex: chapterIndex,
-        );
-      } catch (error, stackTrace) {
-        AppLog.e('重抓前保存舊版本失敗', error: error, stackTrace: stackTrace);
-      }
-    }
-    final fetched = await storage.read(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      forceRefresh: true,
-      saveChapterMetadata: !book.isLocal,
-    );
-    if (fetched.isFailed) {
-      throw ReaderContentUnavailableException(
-        (fetched.failureMessage ?? fetched.content).trim(),
-      );
-    }
-  }
-
   ReaderChapterContentStorage? _contentStorage(int cacheGeneration) {
     final contentDao = this.contentDao;
     if (contentDao == null) return null;
     return ReaderChapterContentStorage.withMaterializer(
       book: book,
       contentStore: ReaderChapterContentStore(
+        inUse: inUse,
         chapterDao: chapterDao,
         contentDao: contentDao,
       ),
@@ -1070,8 +1069,9 @@ class ReaderChapterRepository {
   Future<({ReaderContent content, String raw})?> _loadViaContentPipeline(
     int chapterIndex,
     BookChapter chapter,
-    int cacheGeneration,
-  ) async {
+    int cacheGeneration, {
+    required bool refetch,
+  }) async {
     final localExtension = localBookExtensionFromPath(book.bookUrl);
     if (book.isLocal &&
         book.bookUrl.startsWith('local://') &&
@@ -1084,22 +1084,35 @@ class ReaderChapterRepository {
     final totalWatch = Stopwatch()..start();
     final storage = _contentStorage(cacheGeneration);
     if (storage == null) return null;
+    final integrity = integrityService;
+    if (refetch && integrity != null) {
+      try {
+        await integrity.preserveCurrentVersion(
+          book: book,
+          chapter: chapter,
+          chapterIndex: chapterIndex,
+        );
+      } catch (error, stackTrace) {
+        AppLog.e('重抓前保存舊版本失敗', error: error, stackTrace: stackTrace);
+      }
+    }
     final prepared = await storage.read(
       chapterIndex: chapterIndex,
       chapter: chapter,
+      forceRefresh: refetch,
       saveChapterMetadata: !book.isLocal,
     );
     final storageMs = totalWatch.elapsedMilliseconds;
     if (prepared.isFailed) {
       throw ReaderContentUnavailableException(
         (prepared.failureMessage ?? prepared.content).trim(),
+        cause: prepared.failureCause,
       );
     }
     var rawContent = prepared.content;
     ChapterQualitySummary? quality;
     var localQualityMs = 0;
     var localTimedOut = false;
-    final integrity = integrityService;
     if (integrity != null) {
       _activeChapterIndex ??= chapterIndex;
       _cancelQualityTask(chapterIndex, reason: 'reload');
@@ -1465,10 +1478,6 @@ class ReaderChapterRepository {
       chapter: chapter,
       chapterIndex: chapterIndex,
     );
-  }
-
-  bool _isValidChapterIndex(int chapterIndex) {
-    return chapterIndex >= 0 && chapterIndex < _chapters.length;
   }
 
   int _normalizeChapterIndex(int chapterIndex) {

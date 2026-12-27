@@ -12,13 +12,12 @@ import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
 
 void main() {
-  /// 做 [action]，先推一格讓按下的回饋畫完，再推 [frames] 格，數每一種元件
+  /// 做 [action]，先推一格讓按下的回饋畫完，再推兩格，數每一種元件
   /// 被重建幾次；按下那一刻自己的回彈不算（那不是整頁重建）。
   Future<Map<Type, int>> countRebuilds(
     WidgetTester tester,
-    Future<void> Function() action, {
-    int frames = 2,
-  }) async {
+    Future<void> Function() action,
+  ) async {
     final rebuilds = <Type, int>{};
     final previous = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
@@ -32,7 +31,7 @@ void main() {
       // 這一格結束後，下一格才畫。
       await tester.pump(const Duration(milliseconds: 16));
       rebuilds.clear();
-      for (var frame = 0; frame < frames; frame++) {
+      for (var frame = 0; frame < 2; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
     } finally {
@@ -78,6 +77,39 @@ void main() {
     expectJumpStarted(tester);
     expectMenusUntouched(rebuilds, '選單跳下一章');
     await tearDownApp(tester);
+  });
+
+  testWidgets('開目錄就收選單，期間自動翻頁不動，收回才接著讀', (tester) async {
+    await openAppAndReader(tester);
+    try {
+      await showReaderMenu(tester);
+      await tester.tap(find.byTooltip('開始自動翻頁'));
+      await rest(tester);
+      await showReaderMenu(tester);
+      final menu = tester.widget<ReaderTopMenu>(find.byType(ReaderTopMenu));
+      final view = tester.widget<CustomScrollView>(
+        find.descendant(
+          of: find.byType(ReaderTextView),
+          matching: find.byType(CustomScrollView),
+        ),
+      );
+      final position = view.controller!.position;
+      expect(menu.controlsVisible.value, isTrue);
+      await tester.tap(find.text('目錄'));
+      await settle(tester, const Duration(milliseconds: 800));
+      expect(find.byType(ReaderChaptersDrawer), findsOneWidget);
+      expect(menu.controlsVisible.value, isFalse);
+      final paused = position.pixels;
+      await settle(tester, const Duration(seconds: 1));
+      expect(position.pixels, paused, reason: '目錄蓋著時不能往前捲');
+      await tester.binding.handlePopRoute();
+      await settle(tester, const Duration(seconds: 1));
+      expect(menu.controlsVisible.value, isFalse);
+      expect(position.pixels, greaterThan(paused));
+      expect(find.byType(ReaderPage), findsOneWidget);
+    } finally {
+      await tearDownApp(tester);
+    }
   });
 
   testWidgets('目錄點一章不重建上下選單、章節按鈕與進度條', (tester) async {

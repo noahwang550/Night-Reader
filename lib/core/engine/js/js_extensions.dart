@@ -114,57 +114,56 @@ class JsExtensions extends JsExtensionsBase {
       final value = sharedScopeOfSource[key];
       return value == null ? '' : value.toString();
     });
+    // 沒有規則可用或解析出錯時交回空的，同 Legado。
+    Object? fromRule(Object? Function() read, Object empty) {
+      if (ruleContext == null) return empty;
+      try {
+        return read();
+      } catch (_) {
+        return empty;
+      }
+    }
+
     // java.getString(rule[, mContent, isUrl])、getString(rule, unescape)、
     // getStringList(rule[, mContent, isUrl])：JS 送 [規則, 內容, isUrl, unescape]，
     // 內容是 null 時解析目前內容（同 Legado）。
     runtime.onMessage('ruleGetString', (args) {
       final (rule, content, isUrl, unescape) = _ruleCall(args);
-      if (ruleContext != null) {
-        try {
-          return ruleContext.getString(
-            rule,
-            mContent: content,
-            isUrl: isUrl,
-            unescape: unescape,
-          );
-        } catch (_) {}
-      }
-      return '';
+      return fromRule(
+        () => ruleContext.getString(
+          rule,
+          mContent: content,
+          isUrl: isUrl,
+          unescape: unescape,
+        ),
+        '',
+      );
     });
     runtime.onMessage('ruleGetStringList', (args) {
       final (rule, content, isUrl, _) = _ruleCall(args);
-      if (ruleContext != null) {
-        try {
-          return ruleContext.getStringList(
-            rule,
-            mContent: content,
-            isUrl: isUrl,
-          );
-        } catch (_) {}
-      }
-      return const <String>[];
+      return fromRule(
+        () => ruleContext.getStringList(rule, mContent: content, isUrl: isUrl),
+        const <String>[],
+      );
     });
     // java.getElement(s)：HTML 的結果是真的 Jsoup 元素（JsoupBridge），
     // JSON 這類規則的結果照原樣。
-    runtime.onMessage('ruleGetElement', (args) {
-      final rule = args.toString();
-      if (ruleContext != null) {
-        try {
-          return _toJsRuleValue(ruleContext.getElement(rule));
-        } catch (_) {}
-      }
-      return '';
-    });
-    runtime.onMessage('ruleGetElements', (args) {
-      final rule = args.toString();
-      if (ruleContext != null) {
-        try {
-          final values = ruleContext.getElements(rule) as List;
-          return values.map(_toJsRuleValue).toList();
-        } catch (_) {}
-      }
-      return const <dynamic>[];
-    });
+    runtime.onMessage(
+      'ruleGetElement',
+      (args) => fromRule(
+        () => _toJsRuleValue(ruleContext.getElement(args.toString())),
+        '',
+      ),
+    );
+    runtime.onMessage(
+      'ruleGetElements',
+      (args) => fromRule(
+        () => (ruleContext.getElements(args.toString()) as List)
+            .map(_toJsRuleValue)
+            .toList(),
+        const <dynamic>[],
+      ),
+    );
     runtime.onMessage('ruleSetContent', (args) {
       final payload = args;
       if (payload is List && payload.isNotEmpty && ruleContext != null) {
@@ -269,7 +268,7 @@ class JsExtensions extends JsExtensionsBase {
       return null;
     });
     // 網站寫的也清（同 Legado：它的 CookieStore 就是 Cookie 罐），規則等清完
-    // 才往下：2026-11-13 手机小说每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
+    // 才往下：2026-11-13 一個書源每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
     // 清不到，被擋 120 秒。要等，所以走 onBlocking（停止時的錯誤照 JS 錯誤丟）。
     onBlocking('removeCookie', (url) {
       if (_offLimits('$url')) return null;
@@ -419,9 +418,11 @@ class JsExtensions extends JsExtensionsBase {
     });
     runtime.onMessage('sourcePut', (args) {
       if (args is List && args.length >= 2 && source != null) {
-        final key = args[0].toString();
-        final value = args[1].toString();
-        _track(cacheManager.put(source!.ruleVariableCacheKey(key), value));
+        JsExtensions.putSourceRuleVariable(
+          source!,
+          args[0].toString(),
+          args[1].toString(),
+        );
       }
       return null;
     });

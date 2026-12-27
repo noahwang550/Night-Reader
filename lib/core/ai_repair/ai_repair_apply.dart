@@ -2,9 +2,11 @@ import 'dart:math';
 
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 
 import 'ai_repair_backups.dart';
 import 'ai_repair_prompt.dart';
@@ -22,36 +24,48 @@ Future<void> saveRepairedSource(
   AiRepairBackups? backups,
 }) async {
   final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(original.bookSourceUrl);
-  if (current == null) {
-    throw const AiRepairConflict('修的這段時間書源被刪掉了，沒有存。');
-  }
-  if (changedParts(original, current).isNotEmpty ||
-      current.bookSourceName != original.bookSourceName) {
-    throw const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。');
-  }
-  // 修好了：之前標的「AI 修不好」拿掉。開關、排序與權重照現在的：修的這段
-  // 時間在別處（例如同步）改了，不蓋回修之前的值。
-  repaired
-    ..removeGroup(aiUnfixableSourceGroupTag)
-    ..enabled = current.enabled
-    ..enabledExplore = current.enabledExplore
-    ..customOrder = current.customOrder
-    ..weight = current.weight;
   final moved = repaired.bookSourceUrl != original.bookSourceUrl;
-  if (moved && await dao.getByUrl(repaired.bookSourceUrl) != null) {
-    throw AiRepairConflict('新網址 ${repaired.bookSourceUrl} 已經有別的書源，沒有存。');
+  Future<void> ensureAddressFree() async {
+    if (moved && await dao.getByUrl(repaired.bookSourceUrl) != null) {
+      throw AiRepairConflict('新網址 ${repaired.bookSourceUrl} 已經有別的書源，沒有存。');
+    }
   }
-  await (backups ?? AiRepairBackups.instance).put(
-    repaired.bookSourceUrl,
-    current.toJson(),
-  );
-  await BookSourceService().saveEditedSource(
-    repaired,
-    previousUrl: moved ? original.bookSourceUrl : null,
-    carryLoginData: keepsLoginData(original, repaired),
-  );
+
+  try {
+    // 先看一次：搬網址要停下載、搬登入資料，新網址有別的書源就不用開始。
+    await ensureAddressFree();
+    await BookSourceService().saveEditedSource(
+      repaired,
+      previousUrl: moved ? original.bookSourceUrl : null,
+      editedFrom: original.bookSourceUrl,
+      carryLoginData: keepsLoginData(original, repaired),
+      // 核對、留改前版本與寫入在同一個交易裡：中間別處改的不會被蓋掉。
+      reconcile: (current) async {
+        if (changedParts(original, current).isNotEmpty ||
+            current.bookSourceName != original.bookSourceName) {
+          throw const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。');
+        }
+        await ensureAddressFree();
+        // 修好了：之前標的「AI 修不好」拿掉。開關、排序與權重照現在的：修的
+        // 這段時間在別處（例如同步）改了，不蓋回修之前的值。
+        repaired
+          ..removeGroup(aiUnfixableSourceGroupTag)
+          ..enabled = current.enabled
+          ..enabledExplore = current.enabledExplore
+          ..customOrder = current.customOrder
+          ..weight = current.weight;
+        await (backups ?? AiRepairBackups.instance).put(
+          repaired.bookSourceUrl,
+          current.toJson(),
+        );
+      },
+    );
+  } on SourceGoneException {
+    throw _deleted;
+  }
 }
+
+const _deleted = AiRepairConflict('修的這段時間書源被刪掉了，沒有存。');
 
 /// 存 AI 從空白建立的書源（[url] 是使用者貼的網址），加在書源最後。已經有
 /// 同一個網址，或同一個網站（[siteKey]）、同一類的書源時不存，不讓自動
@@ -90,7 +104,33 @@ class AiRepairConflict implements Exception {
   String toString() => message;
 }
 
-/// 把書源還原成 AI 改之前的那份，並刪掉留著的改前版本。AI 換過網址開頭
+/// 還原只換回規則：名稱、說明、分組、開關、排序與權重照現在的 [current]，
+/// 修好之後使用者改的留著。校驗標記說的是規則壞在哪，跟著換回的那份規則走。
+void _keepOwnSettings(BookSource previous, BookSource current) {
+  final marks = BookSource.fromJson(previous.toJson());
+  previous
+    ..bookSourceName = current.bookSourceName
+    ..bookSourceGroup = current.bookSourceGroup
+    ..bookSourceComment = current.bookSourceComment
+    ..enabled = current.enabled
+    ..enabledExplore = current.enabledExplore
+    ..customOrder = current.customOrder
+    ..weight = current.weight
+    ..respondTime = current.respondTime
+    ..lastCheckTime = current.lastCheckTime
+    ..lastUpdateTime = current.lastUpdateTime;
+  // 規則和現在一樣就都照現在的。換回改前的規則也是改了一版：記下時間，匯入
+  // 預覽才認得這是新的一版。
+  if (!rulesChanged(current, previous)) return;
+  CheckSourceService.withCheckMarks(
+    previous,
+    marks,
+    typeChanged: false,
+  ).lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
+}
+
+/// 把書源的規則還原成 AI 改之前的那份，並刪掉留著的改前版本；使用者自己的
+/// 設定照現在的（[_keepOwnSettings]）。AI 換過網址開頭
 /// 的，網址也換回去，書架上的書跟著搬回去；登入資訊與變數照套用時搬不搬
 /// （[keepsLoginData]）：沒搬過去的，舊網址的本來就還在。
 ///
@@ -108,17 +148,20 @@ Future<bool> restoreAiRepair(
     await store.remove(sourceUrl);
     return false;
   }
-  // 換回改前的規則也是改了一版：記下時間，匯入預覽才認得這是新的一版；
-  // 規則和現在一樣就照現在的。
   final previous = BookSource.fromJson(json);
-  previous.lastUpdateTime = rulesChanged(current, previous)
-      ? DateTime.now().millisecondsSinceEpoch
-      : current.lastUpdateTime;
-  await BookSourceService().saveEditedSource(
-    previous,
-    previousUrl: previous.bookSourceUrl == sourceUrl ? null : sourceUrl,
-    carryLoginData: keepsLoginData(previous, current),
-  );
+  try {
+    await BookSourceService().saveEditedSource(
+      previous,
+      previousUrl: previous.bookSourceUrl == sourceUrl ? null : sourceUrl,
+      editedFrom: sourceUrl,
+      carryLoginData: keepsLoginData(previous, current),
+      reconcile: (current) async => _keepOwnSettings(previous, current),
+    );
+  } on SourceGoneException {
+    // 讀完到寫進去之間才刪掉的也一樣。
+    await store.remove(sourceUrl);
+    return false;
+  }
   await store.remove(sourceUrl);
   return true;
 }

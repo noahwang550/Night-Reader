@@ -5,6 +5,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/group_filter_bar.dart';
 
+import '../../../support/tap_reach.dart';
+
 void main() {
   Future<List<String?>> pumpBar(
     WidgetTester tester, {
@@ -118,7 +120,6 @@ void main() {
   Future<void> pumpControlledBar(
     WidgetTester tester, {
     String? selected,
-    int count = 20,
   }) async {
     await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -128,7 +129,7 @@ void main() {
         home: Scaffold(
           body: Padding(
             padding: const EdgeInsets.all(16),
-            child: _ControlledBar(selected: selected, count: count),
+            child: _ControlledBar(selected: selected),
           ),
         ),
       ),
@@ -179,13 +180,30 @@ void main() {
 
     expectSelectedChipVisible(tester, '分組19');
   });
+
+  testWidgets('the capsules and the grid button stay 34 tall but reach 44', (
+    tester,
+  ) async {
+    await pumpBar(tester);
+    final bar = find.byType(GroupFilterBar<String?>);
+    final grid = find.byIcon(Icons.grid_view_rounded);
+    final button = find.ancestor(
+      of: grid,
+      matching: find.byType(GlassIconButton),
+    );
+    final rect = tester.getRect(button);
+    expect(rect.size, const Size.square(GroupFilterBar.height));
+
+    final far = reach(tester, rect, bar, max: 12);
+    expect(far.top, closeTo(5, 0.5));
+    expect(far.bottom, closeTo(5, 0.5));
+  });
 }
 
 class _ControlledBar extends StatefulWidget {
-  const _ControlledBar({required this.selected, required this.count});
+  const _ControlledBar({required this.selected});
 
   final String? selected;
-  final int count;
 
   @override
   State<_ControlledBar> createState() => _ControlledBarState();
@@ -199,7 +217,7 @@ class _ControlledBarState extends State<_ControlledBar> {
     return GroupFilterBar<String?>(
       all: const GroupFilterOption<String?>(null, '全部', count: 20),
       groups: [
-        for (var i = 0; i < widget.count; i++)
+        for (var i = 0; i < 20; i++)
           GroupFilterOption<String?>('分組$i', '分組$i', count: i + 1),
       ],
       selected: _selected,

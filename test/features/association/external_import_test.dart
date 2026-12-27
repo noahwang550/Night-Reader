@@ -22,25 +22,25 @@ import 'package:night_reader/core/source/book_link_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/association/association_handler_service.dart';
 import 'package:night_reader/features/association/import_content.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
-// 源倉庫（yckceo.com）各個「3.x一键导入」按鈕給的連結與內容格式（2026-11-10）：
+import '../../support/opener.dart';
+
+// 書源分享站（demo-repo.test）各個「3.x一键导入」按鈕給的連結與內容格式（2026-11-10）：
 //   書源        yuedu://booksource/importonline?src=…/shuyuan/json/id/<id>.json
 //   書源合集    yuedu://booksource/importonline?src=…/shuyuans/json/id/<id>.json（302 到 jsDelivr）
 //   訂閱源      legado://import/auto?src=…/rss/json/id/<id>.json
 //   訂閱源合集  legado://import/rssSource?src=…/rsss/json/id/<id>.json（302 到 jsDelivr）
 const _comicSource =
-    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟卡拉漫画",'
-    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.kalamanhua.com",'
+    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟示范漫画站",'
+    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.demo-comic.test",'
     '"enabled":true,"lastUpdateTime":"1792825494301"}]';
 const _rssSource =
     '[{"sourceName":"某訂閱","sourceUrl":"https://example.com",'
     '"enabled":true,"singleUrl":true}]';
 const _bookSourceLink =
     'yuedu://booksource/importonline?src='
-    'https://www.yckceo.com/yuedu/shuyuan/json/id/7720.json';
+    'https://www.demo-repo.test/yuedu/shuyuan/json/id/7720.json';
 
 /// 書的詳情：書名「夜航」；抓完時 [fetched] 完成。網址有 `/hang/` 的開始抓就
 /// 完成 [started]，一直等到被取消，[cancelled] 記下有沒有被取消；有 `/gated/`
@@ -103,19 +103,30 @@ class _ImportAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// 這個測試自己的一份資料庫，結束時關掉。
+Future<void> useOwnDatabase() async {
+  await GetIt.instance.reset();
+  final db = AppDatabase.forTesting(NativeDatabase.memory());
+  registerDatabase(db);
+  addTearDown(() async {
+    await db.close();
+    await GetIt.instance.reset();
+  });
+}
+
 void main() {
   group('detectImportContent', () {
     Future<ImportContentKind?> kindOf(String text) async =>
         (await detectImportContent(text))?.kind;
 
-    test('源倉庫的漫畫書源是書源', () async {
+    test('書源分享站的漫畫書源是書源', () async {
       expect(await kindOf(_comicSource), ImportContentKind.bookSource);
     });
 
     test('單一物件、帶 BOM 與前後空白的書源也是書源', () async {
       expect(
         await kindOf(
-          '﻿ \n{"bookSourceUrl":"https://a.com","bookSourceName":"A"}\n',
+          '﻿ \n{"bookSourceUrl":"https://a.test","bookSourceName":"A"}\n',
         ),
         ImportContentKind.bookSource,
       );
@@ -141,7 +152,7 @@ void main() {
     });
 
     test('陣列前面的空項目略過，看第一個認得的', () async {
-      const source = '{"bookSourceName":"A","bookSourceUrl":"https://a.com"}';
+      const source = '{"bookSourceName":"A","bookSourceUrl":"https://a.test"}';
       expect(await kindOf('[null,$source]'), ImportContentKind.bookSource);
       expect(await kindOf('[{},$source]'), ImportContentKind.bookSource);
     });
@@ -154,7 +165,7 @@ void main() {
         ImportContentKind.bookshelf,
       );
       expect(
-        await kindOf('[{"bookUrl":"https://a.com/1","name":"書","author":""}]'),
+        await kindOf('[{"bookUrl":"https://a.test/1","name":"書","author":""}]'),
         ImportContentKind.bookshelf,
       );
       // Legado 匯出的書架：只有書名、作者、簡介。
@@ -167,7 +178,7 @@ void main() {
 
     test('和書架匯入同一個判斷：缺作者、夾了別的東西的不是書架', () async {
       expect(
-        await kindOf('[{"bookUrl":"https://a.com/1","name":"書"}]'),
+        await kindOf('[{"bookUrl":"https://a.test/1","name":"書"}]'),
         isNull,
       );
       expect(await kindOf('[{"name":"書","intro":""}]'), isNull);
@@ -184,26 +195,7 @@ void main() {
   });
 
   group('外部匯入', () {
-    final theme = buildAppTheme(AppStyle.paper, Brightness.light);
     final service = AssociationHandlerService();
-
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme,
-          home: Scaffold(
-            body: Builder(
-              builder: (c) {
-                context = c;
-                return const SizedBox();
-              },
-            ),
-          ),
-        ),
-      );
-      return context;
-    }
 
     testWidgets('點一次匯入連結只跳一個對話框（連結與分享兩條都收到時）', (tester) async {
       final context = await pumpHost(tester);
@@ -444,7 +436,7 @@ void main() {
         context,
         Uri.parse(
           'legado://import/rssSource?src='
-          'https://www.yckceo.com/yuedu/rsss/json/id/205.json',
+          'https://www.demo-repo.test/yuedu/rsss/json/id/205.json',
         ),
       );
       await tester.pumpAndSettle();
@@ -489,18 +481,12 @@ void main() {
     });
 
     testWidgets('分享的書源先開匯入預覽：這台的比檔案新時預設不覆蓋', (tester) async {
-      await GetIt.instance.reset();
-      final db = AppDatabase.forTesting(NativeDatabase.memory());
-      registerDatabase(db);
-      addTearDown(() async {
-        await db.close();
-        await GetIt.instance.reset();
-      });
+      await useOwnDatabase();
       // 這台改過的那一版，比分享的檔案新。
       await tester.runAsync(
         () => GetIt.instance<BookSourceDao>().upsert(
           BookSource(
-            bookSourceUrl: 'https://www.kalamanhua.com',
+            bookSourceUrl: 'https://www.demo-comic.test',
             bookSourceName: '改過的',
             bookSourceType: 2,
             lastUpdateTime: 1792825494301 + 1000,
@@ -529,13 +515,7 @@ void main() {
     });
 
     testWidgets('分享的替換規則先開匯入預覽：這台已有的預設不勾，不被蓋掉', (tester) async {
-      await GetIt.instance.reset();
-      final db = AppDatabase.forTesting(NativeDatabase.memory());
-      registerDatabase(db);
-      addTearDown(() async {
-        await db.close();
-        await GetIt.instance.reset();
-      });
+      await useOwnDatabase();
       final dao = GetIt.instance<ReplaceRuleDao>();
       await tester.runAsync(
         () => dao.upsert(
@@ -580,7 +560,7 @@ void main() {
         {for (final r in rules) r.id: r.name},
         {1700000000005: '這台改過的', 1700000000006: '新規則'},
       );
-      expect(find.text('成功匯入 1 個替換規則'), findsOneWidget);
+      expect(find.text('已匯入 1 個替換規則'), findsOneWidget);
     });
 
     testWidgets('認不出的分享檔案說明不是夜讀能匯入的格式', (tester) async {
@@ -615,17 +595,11 @@ void main() {
       String body,
       List<int> requests,
     ) async {
-      await GetIt.instance.reset();
-      final db = AppDatabase.forTesting(NativeDatabase.memory());
-      registerDatabase(db);
+      await useOwnDatabase();
       final network = NetworkService();
       await tester.runAsync(() => network.init(ephemeral: true));
       network.dio.httpClientAdapter = _ImportAdapter(body, requests);
       GetIt.instance.registerSingleton<NetworkService>(network);
-      addTearDown(() async {
-        await db.close();
-        await GetIt.instance.reset();
-      });
       return pumpHost(tester);
     }
 

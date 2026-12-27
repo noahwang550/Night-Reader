@@ -3,7 +3,7 @@ import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
-/// 聚合源的寫法（源倉庫的大灰狼、晴天融合）：目錄規則照登入表單選的模式，
+/// 聚合源的寫法（書源分享站的示范狼、範例融合）：目錄規則照登入表單選的模式，
 /// 逐本書設定類型。
 BookSource _aggregate({
   String name = '聚合',
@@ -33,12 +33,12 @@ void main() {
     final unstable = _source()
       ..addHealthGroups(upstreamHealth(unstableSourceGroupTag));
     expect(unstable.runtimeHealth.label, unstableSourceGroupTag);
-    expect(unstable.isCleanupCandidate, isTrue);
-    expect(unstable.isQuarantined, isTrue);
+    expect(unstable.runtimeHealth.cleanupCandidate, isTrue);
+    expect(unstable.runtimeHealth.quarantined, isTrue);
     expect(unstable.isSearchEnabledByRuntime, isFalse);
     expect(unstable.isReadingEnabledByRuntime, isFalse);
     unstable.removeInvalidGroups();
-    expect(unstable.isCleanupCandidate, isFalse);
+    expect(unstable.runtimeHealth.cleanupCandidate, isFalse);
 
     // 沒通過校驗的都建議移除或交給 AI 修（ADR 0081）。
     for (final tag in [
@@ -49,14 +49,14 @@ void main() {
       final source = _source(url: 'https://$tag.test')
         ..addHealthGroups(upstreamHealth(tag));
       expect(source.runtimeHealth.label, tag);
-      expect(source.isCleanupCandidate, isTrue, reason: tag);
+      expect(source.runtimeHealth.cleanupCandidate, isTrue, reason: tag);
     }
 
     // 校驗跑到一半意外出錯，判不出是哪一種，也建議移除。
     final quarantined = _source(url: 'https://quarantine.test')
       ..addHealthGroups(upstreamHealth(quarantineSourceGroupTag));
     expect(quarantined.runtimeHealth.label, quarantineSourceGroupTag);
-    expect(quarantined.isCleanupCandidate, isTrue);
+    expect(quarantined.runtimeHealth.cleanupCandidate, isTrue);
 
     // 正文失效也帶「已隔離」，但照正文失效算：留著交 AI 修，不建議移除。
     final contentBroken = _source(url: 'https://content.test')
@@ -73,7 +73,7 @@ void main() {
       );
     expect(contentBroken.groupTags, contains(quarantineSourceGroupTag));
     expect(contentBroken.runtimeHealth.label, contentBrokenSourceGroupTag);
-    expect(contentBroken.isCleanupCandidate, isFalse);
+    expect(contentBroken.runtimeHealth.cleanupCandidate, isFalse);
   });
 
   test('the kind follows the source type only', () {
@@ -87,7 +87,7 @@ void main() {
   test('a text source the check found to be text stays a novel even when '
       'its name says comic', () {
     // 名稱帶漫畫字樣只在匯入時用來補判；之後只看類型。
-    expect(_source(name: '漫画小说网').sourceKind, BookSourceKind.novel);
+    expect(_source(name: '范例漫画网').sourceKind, BookSourceKind.novel);
   });
 
   test('incoming text sources named after films are typed as video', () {
@@ -137,25 +137,25 @@ void main() {
 
   test('schema 15 sources: aggregates typed audio by their names go back '
       'to novel and are enabled again; films typed as text become video', () {
-    final aggregate = _aggregate(name: '晴天融合（小说·听书·漫画）')
+    final aggregate = _aggregate(name: '範例融合（小说·听书·漫画）')
       ..bookSourceType = SourceType.audio;
-    final disabled = _aggregate(name: '大灰狼聚合', url: 'https://d.test')
-      ..bookSourceGroup = '大灰狼,$nonNovelSourceGroupTag'
+    final disabled = _aggregate(name: '示范聚合', url: 'https://d.test')
+      ..bookSourceGroup = '示范狼,$nonNovelSourceGroupTag'
       ..enabled = false
       ..enabledExplore = false;
     final misread = _source(url: 'https://m.test')
       ..bookSourceComment = '视频获取一直有问题就没写'
       ..bookSourceGroup = nonNovelSourceGroupTag
       ..enabled = false;
-    final film = _source(name: '电影天堂', url: 'https://f.test');
-    final checked = _source(name: '漫画小说网', url: 'https://c.test');
+    final film = _source(name: '示范影视', url: 'https://f.test');
+    final checked = _source(name: '范例漫画网', url: 'https://c.test');
 
     for (final source in [aggregate, disabled, misread, film, checked]) {
       repairSchema15SourceKind(source);
     }
 
     expect(aggregate.bookSourceType, SourceType.book);
-    expect(disabled.groupTags, {'大灰狼'});
+    expect(disabled.groupTags, {'示范狼'});
     expect(disabled.enabled, isTrue);
     expect(disabled.enabledExplore, isTrue);
     expect(misread.groupTags, isEmpty);
@@ -191,11 +191,11 @@ void main() {
   });
 
   test('incoming text sources named after comics or audio get typed', () {
-    final comic = _source(name: '包子漫画', url: 'https://a.test')
+    final comic = _source(name: '示范漫画', url: 'https://a.test')
       ..prepareIncoming();
     final audio = _source(group: '有聲', url: 'https://b.test')
       ..prepareIncoming();
-    final novel = _source(name: '番茄小说', url: 'https://c.test')
+    final novel = _source(name: '示范小说', url: 'https://c.test')
       ..prepareIncoming();
     final typed = _source(name: '有声漫画', type: 2, url: 'https://d.test')
       ..prepareIncoming();
@@ -209,12 +209,12 @@ void main() {
 
   test('only the legacy non-novel mark of a comic source is lifted', () {
     final comic = _source(
-      name: '包子漫画',
+      name: '示范漫画',
       group: '精選,$nonNovelSourceGroupTag,$abnormalSourceGroupTag',
       url: 'https://a.test',
     )..enabled = false;
     final film = _source(
-      name: '电影天堂',
+      name: '示范影视',
       group: nonNovelSourceGroupTag,
       url: 'https://b.test',
     )..enabled = false;
@@ -237,7 +237,10 @@ void main() {
       expect(source.isReadingEnabledByRuntime, isTrue);
       expect(source.canParticipateInDiscovery, isTrue);
     }
-    expect(_source(type: 2, url: 'https://2.test').isCleanupCandidate, isFalse);
-    expect(_source(type: 3).isCleanupCandidate, isTrue);
+    expect(
+      _source(type: 2, url: 'https://2.test').runtimeHealth.cleanupCandidate,
+      isFalse,
+    );
+    expect(_source(type: 3).runtimeHealth.cleanupCandidate, isTrue);
   });
 }

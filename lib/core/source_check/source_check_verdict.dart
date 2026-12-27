@@ -343,7 +343,7 @@ CheckIssue issueFromException({
 
   // 登入牆丟的錯誤（ADR 0038），或規則 JS 接住後改寫的同一句：只認登入牆
   // 那份明確的片語，也只看錯誤本身的訊息。解析錯誤後面接著規則與網址、
-  // 連不上的接著主機名稱，網站叫 vipxs 這類時會被誤認成要登入。
+  // 連不上的接著主機名稱，主機名稱裡有 vip 這類字時會被誤認成要登入。
   if (_errorChain(error).any(
     (layer) =>
         layer is LoginCheckException ||
@@ -356,25 +356,23 @@ CheckIssue issueFromException({
     );
   }
 
-  // 書源程式執行太久或用掉太多記憶體（[RuleJsResourceLimitException]）：
-  // 書源隔離，不換一本書再試。不標「校驗超時」：那是網站太慢，AI 修書源
-  // 看到它會先去查網站連不連得上。
-  if (_errorChain(error).whereType<RuleJsResourceLimitException>().firstOrNull
-      case final overLimit?) {
+  // 書源程式執行太久、用掉太多記憶體（[RuleJsResourceLimitException]），或
+  // 抓到的回應超過夜讀的大小上限（[ResourceLimitException]，#693）：不是網站
+  // 太慢或掛了，換一本書再試也一樣。書源隔離，不重試；不標「校驗超時」，
+  // AI 修書源看到它會先去查網站連不連得上。
+  final overLimit =
+      _errorChain(error)
+          .whereType<RuleJsResourceLimitException>()
+          .firstOrNull
+          ?.message ??
+      _errorChain(error)
+          .whereType<ResourceLimitException>()
+          .firstOrNull
+          ?.message;
+  if (overLimit != null) {
     return CheckIssue(
       stage: stage,
-      message: overLimit.message,
-      health: upstreamHealth(quarantineSourceGroupTag),
-    );
-  }
-
-  // 抓到的回應超過夜讀的大小上限（[ResourceLimitException]，#693）：不是
-  // 網站太慢或掛了，換一本書再試也一樣大。標成異常、隔離，不重試。
-  if (_errorChain(error).whereType<ResourceLimitException>().firstOrNull
-      case final overLimit?) {
-    return CheckIssue(
-      stage: stage,
-      message: overLimit.message,
+      message: overLimit,
       health: upstreamHealth(quarantineSourceGroupTag),
     );
   }

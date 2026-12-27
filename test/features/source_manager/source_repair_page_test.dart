@@ -1,21 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/paused_work_file.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
+import '../../support/fake_ai.dart';
 
 BookSource _s(String name) =>
     BookSource(bookSourceUrl: 'https://$name.example', bookSourceName: name);
@@ -23,7 +21,7 @@ BookSource _s(String name) =>
 SourceRepairBatch _batch(List<(String, RepairOutcome?)> rows) {
   final batch = SourceRepairBatch(
     sources: [for (final (name, _) in rows) _s(name)],
-    service: _service,
+    service: testAiService,
   );
   for (var i = 0; i < rows.length; i++) {
     batch.items[i]
@@ -56,6 +54,91 @@ Future<void> _pump(WidgetTester tester, SourceRepairBatch batch) async {
 }
 
 void main() {
+  testWidgets('確認期間新增失效書源，仍只刪除開框時列出的那一個', (tester) async {
+    final deleted = <String>[];
+    final batch = SourceRepairBatch(
+      sources: [_s('甲'), _s('乙')],
+      service: testAiService,
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.first.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刪除這 1 個'));
+    await tester.pumpAndSettle();
+    expect(find.text('刪除 1 個書源？'), findsOneWidget);
+    batch.items.last.outcome = RepairOutcome.siteGone;
+    await tester.tap(find.text('刪除'));
+    await tester.pumpAndSettle();
+    expect(deleted, [_s('甲').bookSourceUrl]);
+    expect(batch.goneLeft.single.source.bookSourceName, '乙');
+  });
+
+  testWidgets('刪除失敗保留原項目並可再試', (tester) async {
+    var attempts = 0;
+    final batch = SourceRepairBatch(
+      sources: [_s('甲')],
+      service: testAiService,
+      delete: (urls, _) async {
+        if (++attempts == 1) throw StateError('寫入失敗');
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.single.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    Future<void> confirm() async {
+      await tester.tap(find.text('刪除這 1 個'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+    }
+
+    await confirm();
+    expect(find.textContaining('刪除失敗'), findsOneWidget);
+    expect(batch.goneLeft, hasLength(1));
+    expect(batch.isEditing, isFalse);
+    await confirm();
+    expect(attempts, 2);
+    expect(batch.goneLeft, isEmpty);
+  });
+
+  testWidgets('修復結果的取消在左、刪除在右，確認才刪除列出的書源', (tester) async {
+    final deleted = <String>[];
+    final batch = SourceRepairBatch(
+      sources: [_s('甲'), _s('乙')],
+      service: testAiService,
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.first.outcome = RepairOutcome.siteGone;
+    batch.items.last.outcome = RepairOutcome.healthy;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('刪除這 1 個');
+    expect(find.text('無法復原'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('取消')).dx,
+      lessThan(tester.getCenter(find.text('刪除')).dx),
+    );
+    await tap('取消');
+    expect(deleted, isEmpty);
+    await tap('刪除這 1 個');
+    await tap('刪除');
+    expect(deleted, [_s('甲').bookSourceUrl]);
+    expect(find.text('網站不在了的 1 個已刪除'), findsOneWidget);
+  });
+
   testWidgets('a finished batch groups the sources by what happened', (
     tester,
   ) async {
@@ -98,14 +181,15 @@ void main() {
       ..stageDone = 0
       ..stageTotal = 1;
     final working = batch.items.first;
-    working.session = AiRepairSession(source: working.source, service: _service)
-      ..job.steps.add(
-        AiRepairStep(
-          '第 2 輪',
-          detail: 'AI 改了搜尋，試抓中…',
-          kind: AiRepairStepKind.round,
-        ),
-      );
+    working.session =
+        AiRepairSession(source: working.source, service: testAiService)
+          ..job.steps.add(
+            AiRepairStep(
+              '第 2 輪',
+              detail: 'AI 改了搜尋，試抓中…',
+              kind: AiRepairStepKind.round,
+            ),
+          );
 
     await _pump(tester, batch);
 
@@ -152,5 +236,60 @@ void main() {
     expect(find.text('網站不在了的 2 個已刪除'), findsOneWidget);
     expect(find.text('甲'), findsNothing);
     expect(find.text('刪除這 2 個'), findsNothing);
+  });
+
+  testWidgets('while a batch is paused, repairing other sources starts anew; '
+      'the same ones, or repairing the abnormal ones again, go back to it', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    // 沒設定 AI 服務：開新的一批會先問要不要設定，看得出走了哪一條路。
+    final settings = AiRepairSettings(await SharedPreferences.getInstance());
+    Future<void> press(
+      BatchRepairRun paused,
+      List<BookSource> sources,
+      String title,
+    ) async {
+      final repairs = RepairRuns(newEndsPaused: true);
+      expect(repairs.adopt(paused), isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => openSourceRepair(
+                context,
+                sources,
+                title: title,
+                settings: settings,
+                runs: repairs,
+              ),
+              child: const Text('按下去'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('按下去'));
+      await tester.pumpAndSettle();
+    }
+
+    BatchRepairRun paused(String title) => BatchRepairRun.paused(
+      _batch([('甲', RepairOutcome.healthy), ('乙', null)]),
+      title: title,
+      file: PausedWorkFile('test_repair'),
+      work: BackgroundWork(platform: null),
+    );
+
+    await press(paused('AI 修復 2 個書源'), [_s('甲'), _s('丙')], 'AI 修復 2 個書源');
+    expect(find.byType(SourceRepairPage), findsNothing);
+    expect(find.text('還沒設定 AI 服務。'), findsOneWidget);
+
+    await press(paused('AI 修復 2 個書源'), [_s('乙'), _s('甲')], 'AI 修復 2 個書源');
+    expect(find.byType(SourceRepairPage), findsOneWidget);
+
+    // 修好的已經不是異常了，還是同一批。
+    await press(paused('修復異常書源'), [_s('乙')], '修復異常書源');
+    expect(find.byType(SourceRepairPage), findsOneWidget);
   });
 }

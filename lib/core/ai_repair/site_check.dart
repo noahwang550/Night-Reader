@@ -39,10 +39,10 @@ class SiteCheck {
 
   final SiteVerdict verdict;
 
-  /// 給使用者看的一句，例如「網域查不到」「首頁轉到 www.new.com」。
+  /// 給使用者看的一句，例如「網域查不到」「首頁轉到 www.new.example」。
   final String detail;
 
-  /// 搬家時新網址的開頭（`https://www.new.com`）。
+  /// 搬家時新網址的開頭（`https://www.new.example`）。
   final String? movedTo;
 
   Map<String, Object?> toMap() => {
@@ -66,24 +66,10 @@ class SitePage {
   final String? finalUrl;
   final String body;
   final String? error;
-
-  Map<String, Object?> toMap() => {
-    'status': status,
-    'finalUrl': finalUrl,
-    'body': body,
-    'error': error,
-  };
-
-  factory SitePage.fromMap(Map<Object?, Object?> map) => SitePage(
-    status: map['status'] as int?,
-    finalUrl: map['finalUrl'] as String?,
-    body: map['body'] as String? ?? '',
-    error: map['error'] as String?,
-  );
 }
 
 /// 照網站的首頁 [home] 與一個不存在的網址 [missing] 的回應判斷網站的狀況。
-/// [origin] 是書源網址的開頭（`https://www.site.com`）。[networkUp] 是手機的
+/// [origin] 是書源網址的開頭（`https://www.site.example`）。[networkUp] 是手機的
 /// 網路通不通（[networkReachable]）：斷網時每個網域都查不到，不算網站不在了。
 SiteCheck judgeSite({
   required String origin,

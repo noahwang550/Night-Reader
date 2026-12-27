@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
-import 'package:night_reader/core/content_quality/reader_error_diagnoser.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -37,10 +37,10 @@ import 'overlay/paper_owners.dart';
 import 'overlay/page_lines.dart';
 import 'overlay/reader_mark_layers.dart';
 import 'overlay/reader_skeleton_page.dart';
-import 'overlay/reader_unavailable_message.dart';
 import 'overlay/selection_service.dart';
 import 'overlay/reader_text_selection_layer.dart';
 import 'overlay/reader_text_touch.dart';
+import 'paragraph/paragraph_cache.dart';
 import 'pipeline/layout_disk_cache.dart';
 import 'pipeline/layout_pipeline.dart';
 import '../pagination/chapter_pagination_builder.dart';
@@ -88,10 +88,10 @@ class ReaderTextView extends StatefulWidget {
     this.skeletonPages,
     this.preprocessor = const TextPreprocessor(),
     this.enableDiskCache = true,
-    this.paragraphCacheCapacity = 512,
+    this.paragraphCacheCapacity = ParagraphCache.defaultCapacity,
     this.readingMode = ReaderReadingMode.horizontal,
     this.pageTurnOverlap = 1,
-    this.pageTurnDuration = const Duration(milliseconds: 220),
+    this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.pageTurnEffect = ReaderPageTurnEffect.defaultEffect,
     this.skeletonBreath,
   });
@@ -179,7 +179,6 @@ class ReaderTextView extends StatefulWidget {
 
 class _ReaderTextViewState extends State<ReaderTextView>
     with TickerProviderStateMixin {
-  static const String _friendlyErrorMessage = '閱讀內容暫時無法顯示，請稍後再試';
   final GlobalKey _centerKey = GlobalKey(debugLabel: 'text-view-center-sliver');
   final MeasurementStore _measurementStore = MeasurementStore();
   final DocumentIndex _documentIndex = DocumentIndex(
@@ -237,6 +236,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   ReaderOperationToken? _demandOwner;
   int _windowCenter = 0;
+  double _scrollStep = 0;
   int _lastLayoutGeneration = 0;
   int _lastContentGeneration = 0;
   ReaderLifecycle? _builtLifecycle;
@@ -279,6 +279,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 進行中的還原要的排版預算與是哪一次還原；沒有時照 [_finger]。
   ({bool Function() owner, PumpState state})? _restoreBudget;
 
+  /// 進行中的還原接著要下一塊正文（[_layOutAround]）；沒有時照畫面上的
+  /// 位置補（[_reconcileVisibleWindow]）。
+  VoidCallback? _requestRestoreWindow;
+
   /// 紙現在歸誰：等正文的跳章（[_syncJumpVeil]）、進行中的還原
   /// （[_restoreCore]）、重新還原最後的穩定位置（[_syncStableWorld]）；都沒有
   /// 時由 [_releasePaper] 掀紙或重新還原。
@@ -290,11 +294,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
   late final LoadingVeilController _veil = LoadingVeilController(
     vsync: this,
     breath: widget.skeletonBreath,
+    rhythm: AppMotion.readerOpening.veil,
     onHidden: () {
       // 紙掀完了；下一次蓋紙另外決定照什麼畫骨架。
       _openingPage = null;
       _veilPage = null;
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      _syncPumpState();
+      setState(() {});
     },
   );
 
@@ -305,8 +312,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 開書的位置與版面都和上次記下的那一頁相同時，開書的紙照它畫骨架。
   ReaderSkeletonPage? _openingPage;
 
-  /// 紙上的骨架照這一頁畫：開書時的紀錄，或這次排好的第一頁。紙重新
-  /// 蓋上時留著，畫著的骨架照原樣淡完才換（見 [_fadeInPageSkeleton]）。
+  /// 紙上的骨架照這一頁畫：開書時上次記下的那一頁。紙重新蓋上時留著，
+  /// 畫著的骨架照原樣淡完。
   PageLines? _veilPage;
 
   /// App 切到背景時記下目前這一頁（之後可能被系統關掉，不會再走到
@@ -390,6 +397,52 @@ class _ReaderTextViewState extends State<ReaderTextView>
     super.didChangeDependencies();
     _veil.reduceMotion = MediaQuery.disableAnimationsOf(context);
     _veil.skeletonReveal = SkeletonReveal.of(context);
+    _setPixelRatio(MediaQuery.devicePixelRatioOf(context));
+  }
+
+  /// 和整頁對齊實體像素（ReaderPixelAlignment）用同一個倍率。倍率換了
+  /// （系統顯示大小），各段照新的像素格重算位置；捲動位置跟著錨線上那一段
+  /// 一起移，畫面上的字和之後量到的閱讀位置都不跳。
+  void _setPixelRatio(double ratio) {
+    if (_documentIndex.pixelRatio == ratio) return;
+    final controller = _scrollController;
+    final position = controller != null && controller.hasClients
+        ? controller.position
+        : null;
+    final anchorLine = AnchorManager.anchorOffsetInViewport(
+      _viewportSize.height,
+    );
+    final key = position == null
+        ? null
+        : _documentIndex.blockAtOffset(position.pixels + anchorLine);
+    // 書首、書尾以邊界定位。若跟著段落移動，超出邊界的位移會被截斷，
+    // 切回原倍率時就無法抵消。
+    final atStart =
+        position != null &&
+        position.hasContentDimensions &&
+        position.pixels == position.minScrollExtent &&
+        _pipeline.edgeFinal(forward: false);
+    final atEnd =
+        position != null &&
+        position.hasContentDimensions &&
+        position.pixels == position.maxScrollExtent &&
+        _pipeline.edgeFinal(forward: true);
+    double? reference() {
+      if (atStart) return _minOffset;
+      if (atEnd) return _maxOffset;
+      return key == null ? null : _documentIndex.topOf(key);
+    }
+
+    final before = reference();
+    _documentIndex.pixelRatio = ratio;
+    final after = reference();
+    if (position == null || before == null || after == null) return;
+    final delta = after - before;
+    if (delta == 0) return;
+    // 還在建構這一幀：只改數字不發通知，座標變了 sliver 本來就會重新排版。
+    position.correctBy(delta);
+    final hold = _veilHoldOffset;
+    if (hold != null) _veilHoldOffset = hold + delta;
   }
 
   @override
@@ -459,8 +512,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (_controlsVisible) _touch.clear();
   }
 
-  /// 離開閱讀器時記下目前這一頁。在 [dispose] 時正文的捲動位置已經拆掉，
-  /// 這裡子樹都還在。
+  /// 拆掉前記下目前這一頁（離開閱讀器時多半已經在返回動畫前記過，沒動過
+  /// 就不再量）。在 [dispose] 時正文的捲動位置已經拆掉，這裡子樹都還在。
   @override
   void deactivate() {
     _rememberPage();
@@ -469,6 +522,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   @override
   void dispose() {
+    _invalidateMotion();
     _lifecycle.dispose();
     widget.controlsVisible?.removeListener(_onControlsVisibleChanged);
     _unregisterRuntime(widget.runtime);
@@ -484,7 +538,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _pageFlipScene.dispose();
     _scrollController?.dispose();
     _touch.dispose();
-    if (_stage case _AwaitingReveal(:final stillGap)) stillGap?.cancel();
     _veil.dispose();
     super.dispose();
   }
@@ -505,12 +558,11 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
   }
 
-  /// 正文排好、要掀紙，照開 App 換場的順序（ADR 0035、0037 策略一、二）：
-  /// 骨架的呼吸先收住（每個位置把這一口呼完、停在最深），畫面靜止後才在
-  /// 整張蓋著的紙底下建好、畫出正文，畫完再停 [AppMotion.stillGap] 才掀紙；
-  /// 掀紙時骨架停在最深不再呼吸，掀紙的每一幀都不做重的工作。建正文那一幀
-  /// 很重（第一次畫整頁字），不能落在呼吸途中：把呼吸凍在半淺看起來就是
-  /// 呼吸播到一半頓住。
+  /// 正文排好、要掀紙（ADR 0037 策略一、二、ADR 0097）：骨架還在呼吸時先
+  /// 收住（每個位置把這一口呼完、停在最深；閱讀器的紙不呼吸時立即完成），
+  /// 畫面靜止後才在整張蓋著的紙底下建好、畫出正文，畫完再隔
+  /// [ReaderOpening.framesBeforeReveal] 幀才掀紙；掀紙的每一幀都不做重的
+  /// 工作。建正文那一幀很重（第一次畫整頁字），不能落在動畫途中。
   ///
   /// 從排版中來時正文還沒建在紙底下（開書、跳章、重排後第一次排好）：收住
   /// 的這段期間正文先不建，重建也只畫紙；從在畫面上來時（蓋紙的操作結束、
@@ -523,23 +575,37 @@ class _ReaderTextViewState extends State<ReaderTextView>
     unawaited(() async {
       await _veil.settleBreath();
       if (!current()) return;
+      // 跳章或重排打斷開書時，等上一頁的骨架退完。
+      while (_veil.isSkeletonFading) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+      }
       if (!awaiting.buildsText) {
         awaiting.buildsText = true;
         _scheduleRebuild();
       }
       // 排好的重建在這一幀結束時才 setState，正文在下一幀才建好、畫出：
-      // 停頓從那一幀之後才算，不讓建正文的時間吃掉它。
+      // 隔的幀從那一幀之後才算，不讓建正文的時間吃掉它。
       await WidgetsBinding.instance.endOfFrame;
       if (!current()) return;
       await WidgetsBinding.instance.endOfFrame;
+      // 建正文那一幀交出去後，繪製執行緒才第一次畫這些字、建字的貼圖（手機
+      // 上 20–28ms）。主執行緒最多只能比繪製多走一幀（引擎的幀管線兩格），
+      // 再等一幀，這一幀結束後的下一幀要等建正文那一幀畫完才開始：掀紙從
+      // 那一幀起算，不在繪製還塞著時起步、一開始就跳掉好幾格。繪製很快時只
+      // 多一幀。
       if (!current()) return;
-      awaiting.stillGap = Timer(AppMotion.stillGap, () {
+      await WidgetsBinding.instance.endOfFrame;
+      for (var i = 1; i < AppMotion.readerOpening.framesBeforeReveal; i++) {
         if (!current()) return;
-        _stage = const _Shown();
-        _veil.reveal(reveal);
-        // 掀開中的紙不攔觸控：紙上那層的攔不攔照重建時的狀態。
-        _scheduleRebuild();
-      });
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (!current()) return;
+      _stage = const _Shown();
+      _veil.reveal(reveal);
+      _syncPumpState();
+      // 開始掀紙就可以長按選字，正文的拖動等紙掀完。
+      _scheduleRebuild();
     }());
   }
 
@@ -548,7 +614,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _cancelPendingReveal() {
     final awaiting = _stage;
     if (awaiting is! _AwaitingReveal) return;
-    awaiting.stillGap?.cancel();
     _stage = const _Shown();
     if (!awaiting.buildsText) _scheduleRebuild();
     _veil.resumeBreath();
@@ -559,6 +624,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (_finger == finger) return;
     final before = _pumpState;
     _finger = finger;
+    if (finger == _FingerScroll.none) _scrollStep = 0;
     if (_pumpState != before) _syncPumpState();
   }
 
@@ -578,8 +644,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   /// 排版每幀的預算（ADR 0018）：還原進行中而且還有效時照它要的，其他時候
   /// 照手指。被取代的還原留下的紀錄不算（接手的那次可能還沒走到寫預算就
-  /// 失敗，紙掀回舊正文、手指接著拖）。
+  /// 失敗，紙掀回舊正文、手指接著拖）。紙正在掀時章尾可能還在排，還不能
+  /// 拖動、預備範圍也已排好，只用拖動時最少的那一份。
   PumpState get _pumpState {
+    if (_veil.isRevealing) return PumpState.dragging;
     final budget = _restoreBudget;
     return budget != null && budget.owner() ? budget.state : _finger.pump;
   }
@@ -618,7 +686,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       paragraphCacheCapacity: widget.paragraphCacheCapacity,
       chapterCount: () => widget.runtime.chapterCount,
       textColor: () => widget.textColor,
-      onProgress: _reconcileVisibleWindow,
+      onProgress: () =>
+          (_requestRestoreWindow ?? _reconcileVisibleWindow).call(),
     );
   }
 
@@ -631,8 +700,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
         epoch.contentGeneration != state.contentGeneration;
   }
 
-  void _handleEpochRebuild() {
+  void _invalidateMotion() {
     _runtimeLocationRevision += 1;
+    _viewportCommands.cancelPageWait();
+  }
+
+  void _handleEpochRebuild() {
+    _invalidateMotion();
     _restoreRevision += 1;
     _clearPaginationState();
     _setTextLaidOut(false);
@@ -664,6 +738,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       return restored;
     } finally {
       _paper.endRestore(isCurrent);
+      // 若紙比定位早掀完，這裡和紙的 onHidden 一樣，讓下一幀就能拖動。
+      if (mounted && !_veil.isVisible) setState(() {});
       if (!restored) _releasePaper();
     }
   }
@@ -692,16 +768,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _textLaidOut ? PumpState.rebuilding : PumpState.loading,
     );
     try {
-      final blocks = await pipeline.ensureChapter(
+      final blocks = await pipeline.ensureChapterAt(
         chapter,
-        priority: LayoutTaskPriority.anchor,
+        location.charOffset,
       );
       if (blocks == null || !isCurrent()) return false;
       _windowCenter = chapter;
 
-      // Open and jump wait for the steady-state lead in both directions, but
-      // only as far as that distance reaches: the window loop below pulls in
-      // an adjacent chapter exactly when the lead crosses into it.
+      // 開書、跳章都先排前後的領先量。只有視窗外還在等章節時，先交出當頁。
       final operationOwnsReadyWorld =
           operationKind == ReaderOperationKind.open ||
           operationKind == ReaderOperationKind.jump;
@@ -712,21 +786,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
       );
       final anchor = ScrollAnchor.fromLocation(normalized, blocks);
       _setTextLaidOut(false);
-      // 只有開書時位置、版面與正文都和紀錄相同才照紀錄畫；其他還原（包括
-      // 取代了還沒排完的開書或另一個還原）一律重新等自己的第一頁。
-      final opening = _openingPage;
-      final keepsOpeningPage =
-          opening != null &&
-          opening.contentHash == blocks.contentHash &&
-          opening.layout == ReaderSkeletonPage.layoutKeyOf(pipeline.layoutSpec);
-      if (!keepsOpeningPage) _coverUntilFirstPage();
+      // 已經畫出的開書骨架留到和正文一起換場，即使取回的文字有變。
+      // 版面改變或開書被其他操作取代時，才改用空紙。
+      if (_openingPage?.matches(location, pipeline.layoutSpec) != true) {
+        _coverUntilFirstPage();
+      }
       _setRestoreBudget(isCurrent, PumpState.loading);
       _scheduleRebuild();
       pipeline.resetDocument(anchor.blockKey);
-      if (!keepsOpeningPage &&
-          !await _showFirstPage(anchor, blocks, isCurrent: isCurrent)) {
-        return false;
-      }
       Future<bool> layOut() async {
         final target = await _layOutAround(
           anchor,
@@ -781,6 +848,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
   }
 
+  double get _minOffset => math.min(0.0, -_documentIndex.beforeExtent);
+  double get _maxOffset =>
+      math.max(0.0, _documentIndex.afterExtent - _viewportSize.height);
+
   /// 還原到 [anchor] 時捲動最後停住的位置：錨點那一行對到錨線的位置，在
   /// 正文不會再變多的一側（[LayoutPipeline.edgeFinal]）夾進可捲的
   /// 範圍，和 viewport 自己夾的一樣（有中心 sliver：最小
@@ -793,20 +864,16 @@ class _ReaderTextViewState extends State<ReaderTextView>
     var result = offset;
     if (_pipeline.edgeFinal(forward: true) &&
         widget.readingMode == ReaderReadingMode.vertical) {
-      result = math.min(
-        result,
-        math.max(0.0, _documentIndex.afterExtent - _viewportSize.height),
-      );
+      result = math.min(result, _maxOffset);
     }
     if (_pipeline.edgeFinal(forward: false)) {
-      result = math.max(result, math.min(0.0, -_documentIndex.beforeExtent));
+      result = math.max(result, _minOffset);
     }
     return result;
   }
 
-  /// 捲動停在 [resting] 時還原完成前要排好的範圍：那一屏；[withLead] 時
-  /// 再加上前後的領先量（開書與跳章，和平常捲動時相同，第一個能操作的
-  /// 畫面不用等手勢再補）。正文不會再變多的一側只到排好的邊緣為止。
+  /// 停在 [resting] 時需要的那一屏。[withLead] 另包含預先排版的範圍，
+  /// 正文不會再變多的一側只到排好的邊緣為止。
   ({double top, double bottom}) _readyWindow(
     double resting, {
     required bool withLead,
@@ -837,8 +904,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     required bool Function() isCurrent,
   }) async {
     final pipeline = _pipeline;
-    while (isCurrent()) {
-      final revision = _documentIndex.revisionNumber;
+    void request() {
+      if (!isCurrent()) return;
       final requested = _readyWindow(
         _restingOffset(anchor, blocks) ?? 0,
         withLead: withLead,
@@ -848,10 +915,44 @@ class _ReaderTextViewState extends State<ReaderTextView>
         requested.bottom,
         anchorKey: anchor.blockKey,
       );
+    }
+
+    // 排好一塊就接著要下一塊，同一幀還有餘裕便一起排，不用每塊各等一幀。
+    _requestRestoreWindow = request;
+    try {
+      return await _awaitLayout(
+        anchor,
+        blocks,
+        withLead: withLead,
+        isCurrent: isCurrent,
+        request: request,
+      );
+    } finally {
+      if (identical(_requestRestoreWindow, request)) {
+        _requestRestoreWindow = null;
+      }
+    }
+  }
+
+  Future<double?> _awaitLayout(
+    ScrollAnchor anchor,
+    ChapterBlocks blocks, {
+    required bool withLead,
+    required bool Function() isCurrent,
+    required VoidCallback request,
+  }) async {
+    final pipeline = _pipeline;
+    while (isCurrent()) {
+      final revision = _documentIndex.revisionNumber;
+      request();
       final resting = _restingOffset(anchor, blocks);
       if (resting != null) {
         final ready = _readyWindow(resting, withLead: withLead);
         if (pipeline.windowReady(ready.top, ready.bottom)) return resting;
+        if (withLead && pipeline.waitingOnlyForChapter) {
+          final visible = _readyWindow(resting, withLead: false);
+          if (pipeline.windowReady(visible.top, visible.bottom)) return resting;
+        }
       }
       // Cached exact metrics may advance admission synchronously, without
       // creating a layout task. Re-evaluate that progress before waiting.
@@ -1103,9 +1204,20 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (widget.runtime.pendingLocation != null) return;
     final offset = _effectiveScrollOffset();
     if (offset == null || _viewportSize.height <= 0) return;
-    final top = offset - _admission.backwardGuaranteedWindow;
-    final bottom = offset + _viewportSize.height + _admission.guaranteedWindow;
-    _pipeline.reconcile(top: top, bottom: bottom, windowCenter: _windowCenter);
+    _pipeline.reconcile(
+      offset: offset,
+      viewportHeight: _viewportSize.height,
+      windowCenter: _windowCenter,
+      scrollStep: _scrollStep,
+    );
+  }
+
+  /// 輸入到達就把需求交給本幀的排版，進度仍在畫好後才取。
+  /// 觸到邊緣也保留手指要求的方向和速度，只用來排序，不補捲。
+  void _requestForMotion(double delta) {
+    if (delta == 0 || !delta.isFinite) return;
+    _scrollStep = delta;
+    _reconcileVisibleWindow();
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
@@ -1135,10 +1247,14 @@ class _ReaderTextViewState extends State<ReaderTextView>
         // 先記成拖動：收掉選取、取消跳轉時同步通知的監聽者看到的就是手指在捲。
         _setFinger(_FingerScroll.dragging);
         _touch.clear();
-        _runtimeLocationRevision += 1;
+        _invalidateMotion();
         widget.runtime.cancelJumpForUserScroll();
       } else if (!byFinger && _finger == _FingerScroll.dragging) {
         _setFinger(_FingerScroll.flinging);
+      }
+      if (_finger != _FingerScroll.none) {
+        final drag = notification.dragDetails?.primaryDelta;
+        _requestForMotion(drag == null ? notification.scrollDelta ?? 0 : -drag);
       }
       _scheduleMotionCapture();
     } else if (notification is OverscrollNotification &&
@@ -1148,6 +1264,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (_finger == _FingerScroll.none) {
         _setFinger(_FingerScroll.pullingAtEdge);
       }
+      _requestForMotion(
+        -(notification.dragDetails?.primaryDelta ?? -notification.overscroll),
+      );
     } else if (notification is ScrollEndNotification) {
       final wasUser = _finger != _FingerScroll.none;
       _setFinger(_FingerScroll.none);
@@ -1329,15 +1448,15 @@ class _ReaderTextViewState extends State<ReaderTextView>
   bool get _veilHoldsText =>
       _textLaidOut && _veil.isVisible && !_veil.isRevealing;
 
-  /// 停住紙下正在跑的捲動（甩動的慣性、已經開始的拖動），固定在蓋紙那一刻
-  /// 的位置。`jumpTo` 會結束目前的捲動活動，進行中的拖動也一併作廢。
-  void _holdScrollUnderVeil() {
+  /// 蓋紙或離開前終止慣性和拖動。先交還捲動權，避免同步發出的結束通知
+  /// 觸發邊界重試或另存一次進度。
+  double? _stopAtCurrentOffset() {
     final controller = _scrollController;
-    if (controller == null || !controller.hasClients) return;
+    if (controller == null || !controller.hasClients) return null;
     final position = controller.position;
-    _veilHoldOffset = position.pixels;
-    position.jumpTo(position.pixels);
     _setFinger(_FingerScroll.none);
+    position.jumpTo(position.pixels);
+    return position.pixels;
   }
 
   void _holdScrollUnderVeilAgain() {
@@ -1476,12 +1595,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!mounted || !isCurrent()) return null;
     final runtime = widget.runtime;
     if (chapter < 0 || chapter >= runtime.chapterCount) return null;
-    final blocks =
-        _pipeline.blocksOf(chapter) ??
-        await _pipeline.ensureChapter(
-          chapter,
-          priority: LayoutTaskPriority.anchor,
-        );
+    var blocks = _pipeline.blocksOf(chapter);
+    if (blocks == null || blocks.finalBlockCount == null) {
+      blocks = await _pipeline.ensureChapter(
+        chapter,
+        priority: LayoutTaskPriority.anchor,
+      );
+    }
     if (blocks == null || !isCurrent() || !mounted) return null;
     final spec = _pipeline.layoutSpec;
     final key = _paginationKeyFor(blocks, spec);
@@ -1520,6 +1640,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (existing != null) {
       final blocks = _pipeline.blocksOf(chapter);
       if (blocks != null &&
+          blocks.finalBlockCount != null &&
           _chapterPageKeys[chapter] ==
               _paginationKeyFor(blocks, _pipeline.layoutSpec)) {
         return;
@@ -1968,7 +2089,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         ? widget.viewportController?.moveToNextPage
         : widget.viewportController?.moveToPrevPage;
     if (command != null) {
-      final ok = await command(isWanted: () => mounted && _isHorizontal);
+      final ok = await command();
       if (!ok && mounted && _hError == null) {
         _setHorizontalError('章節載入失敗', forward: forward);
       }
@@ -2042,26 +2163,29 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   Widget _buildHorizontalPagePending() {
     final error = _hError;
-    return ColoredBox(
-      color: widget.backgroundColor,
-      child: Center(
-        child: error != null
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    error,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: widget.textColor),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_retryHorizontalPage()),
-                    child: const Text('重試'),
-                  ),
-                ],
-              )
-            : CircularProgressIndicator(color: widget.textColor),
+    return IgnorePointer(
+      ignoring: error == null,
+      child: ColoredBox(
+        color: widget.backgroundColor,
+        child: Center(
+          child: error != null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: widget.textColor),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: () => unawaited(_retryHorizontalPage()),
+                      child: const Text('重試'),
+                    ),
+                  ],
+                )
+              : LoadingSpinner(color: widget.textColor),
+        ),
       ),
     );
   }
@@ -2079,14 +2203,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final unmoved = _unmovedRestoredLocation(offset);
     if (unmoved != null) return unmoved;
     final worldY = offset + anchorLine;
-    final anchorHit = _documentIndex.hitTest(worldY);
-    final scrollTopHit = _documentIndex.hitTest(offset);
-    final preserved = _preserveShortChapterAtBoundary(
-      anchorHit: anchorHit,
-      scrollOffset: offset,
-    );
-    if (preserved != null) return preserved;
-    final hit = anchorHit ?? scrollTopHit;
+    final hit =
+        _documentIndex.hitTest(worldY) ?? _documentIndex.hitTest(offset);
     if (hit == null) return null;
     return _pipeline.geometry.locationAt(
       hit,
@@ -2095,7 +2213,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     );
   }
 
-  /// 還原後畫面沒動過，就回傳還原到的位置。從畫面量位置記的是錨線上那一行
+  /// 還原後畫面沒動過，就保留原位，包含短到錨線落在下一章的前言。
+  /// 捲動後一律照當下畫面量，不沿用上一章的位置。量到的是錨線上那一行
   /// 的行首；還原的位置常在行中間（朗讀的句首、另一台手機或換字級前存的
   /// 進度），沒捲動就重新量會變成行首，進度小幅往回跳，每換一次排版就再
   /// 往回退一點。捲動位置等於還原到它會停的位置，就是沒動過；上方補進
@@ -2116,21 +2235,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return restored;
   }
 
-  ReaderLocation? _preserveShortChapterAtBoundary({
-    required DocumentOffsetHit? anchorHit,
-    required double scrollOffset,
-  }) {
-    final previous = _lastReportedLocation;
-    if (previous == null ||
-        anchorHit == null ||
-        anchorHit.key.chapterIndex != previous.chapterIndex + 1) {
-      return null;
-    }
-    final range = _documentIndex.chapterRange(previous.chapterIndex);
-    if (range == null || scrollOffset > range.bottom + 0.5) return null;
-    return previous;
-  }
-
   /// 還原到 [location]。有操作時屬於那個操作；沒有操作時（重新還原穩定
   /// 位置，見 [_syncStableWorld]）一開始新的操作就作廢。
   Future<bool> _restoreToLocation(ReaderLocation location) async {
@@ -2144,7 +2248,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!await _awaitCovered()) return false;
     if (!identical(widget.runtime, runtime) || !owned()) return false;
     final pipeline = _pipeline;
-    _runtimeLocationRevision += 1;
+    _invalidateMotion();
     final revision = ++_restoreRevision;
     bool current() =>
         mounted &&
@@ -2235,7 +2339,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     pageFlip: _playPageFlip,
     captureOwner: _captureCommandOwner,
     userScrolling: () => _finger != _FingerScroll.none,
-    onStop: () => _runtimeLocationRevision += 1,
+    onStop: _invalidateMotion,
     onSettled: _handleScrollSettled,
     onScrolled: () {
       _scheduleMotionCapture();
@@ -2253,7 +2357,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _viewportCommands.attach(widget.viewportController);
     widget.viewportController
       ?..dismissSelection = _dismissSelection
-      ..isTextCovered = _isTextCovered;
+      ..isTextCovered = _isTextCovered
+      ..prepareForExit = _prepareForExit;
   }
 
   bool _isTextCovered() => _veilHoldsText;
@@ -2276,6 +2381,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
     if (controller.isTextCovered == _isTextCovered) {
       controller.isTextCovered = null;
+    }
+    if (controller.prepareForExit == _prepareForExit) {
+      controller.prepareForExit = null;
     }
   }
 
@@ -2341,8 +2449,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     );
   }
 
-  /// 蓋上紙，中間先空著（頁首頁尾照樣畫成骨架），等第一頁排好才照它淡入
-  /// 骨架（ADR 0016）。畫著的骨架照原樣淡掉。開書照紀錄畫時不走這裡。
+  /// 蓋上紙，中間空著到掀紙，只有頁首頁尾畫成骨架（ADR 0097）。畫著的
+  /// 骨架照原樣淡掉。開書照紀錄畫時不走這裡。
   void _coverUntilFirstPage() {
     _cancelPendingReveal();
     _openingPage = null;
@@ -2368,7 +2476,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!wasHolding) {
       // 紙從這一幀開始畫在正文上、攔下觸控。
       _touch.clear();
-      _holdScrollUnderVeil();
+      _veilHoldOffset = _stopAtCurrentOffset();
       _scheduleRebuild();
     }
     if (_veil.isCovered || _covering != null) return;
@@ -2390,44 +2498,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!mounted) return false;
     }
     return mounted && (!_textLaidOut || _veil.isCovered);
-  }
-
-  /// 先只排第一頁、照它長出骨架，接著排前後其他頁（ADR 0016）。第一頁照
-  /// 捲動停住的位置（[_restingOffset]）排，和掀開後的正文一致。
-  Future<bool> _showFirstPage(
-    ScrollAnchor anchor,
-    ChapterBlocks blocks, {
-    required bool Function() isCurrent,
-  }) async {
-    final page = await _layOutAround(
-      anchor,
-      blocks,
-      withLead: false,
-      isCurrent: isCurrent,
-    );
-    if (!isCurrent()) return false;
-    // 一行都沒排進來：沒有骨架可畫，交給後面的還原。
-    if (page == null) return true;
-    return _fadeInPageSkeleton(page, isCurrent);
-  }
-
-  /// 紙上的骨架換成捲動位置在 [offset] 時的那一頁：畫著的骨架先淡完，
-  /// 再長出新的；開始長就回來。
-  Future<bool> _fadeInPageSkeleton(
-    double offset,
-    bool Function() isCurrent,
-  ) async {
-    _veil.hideSkeleton();
-    while (_veil.hasSkeleton) {
-      await _nextFrame();
-      if (!isCurrent()) return false;
-    }
-    setState(() => _veilPage = _pageLinesAt(offset));
-    // 骨架長出的同時接著排前後其他頁（每幀限量，ADR 0037 補充）：長完時
-    // 正文多半已經排好，不用呼吸就掀紙。長完前排好的，掀紙等它長完
-    // （[LoadingVeilController.settleBreath]）。
-    _veil.showSkeleton();
-    return isCurrent();
   }
 
   PageLines _pageLinesAt(double offset) => pageLinesAt(
@@ -2462,6 +2532,23 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return page;
   }
 
+  /// 上一次記下的那一頁在哪裡、照哪一代的排版與多大的正文區（系統列出現
+  /// 或收起時排版不換代，一頁的行數照正文區的高度算）。
+  ({
+    ReaderLocation location,
+    double offset,
+    LayoutPipeline pipeline,
+    LayoutEpoch epoch,
+    Size viewport,
+  })?
+  _rememberedPage;
+
+  void _prepareForExit() {
+    _invalidateMotion();
+    _stopAtCurrentOffset();
+    _rememberPage();
+  }
+
   /// 記下畫面上這一頁每一行字的位置與進度，下次從這裡開書時骨架照它畫。
   /// 正文還沒排好、紙還蓋著（跳章中）時不記：畫面上不是要記的那一頁。
   void _rememberPage() {
@@ -2472,9 +2559,20 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final location = _captureVisibleLocation();
     final offset = _effectiveScrollOffset();
     if (location == null || offset == null) return;
+    // 離開時已經在返回動畫開始前記過（[ReaderViewportController.prepareForExit]）、
+    // 之後沒動過：拆閱讀頁時不再量一次。
+    final remembered = (
+      location: location,
+      offset: offset,
+      pipeline: _pipeline,
+      epoch: _pipeline.epoch,
+      viewport: _viewportSize,
+    );
+    if (remembered == _rememberedPage) return;
     final contentHash = _pipeline.blocksOf(location.chapterIndex)?.contentHash;
     final (:lines, :titleLines, :blockLines, :spec) = _pageLinesAt(offset);
     if (lines.isEmpty || contentHash == null) return;
+    _rememberedPage = remembered;
     unawaited(
       store.write(
         bookUrl,
@@ -2497,10 +2595,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   Widget _buildLoading(ReaderState state) {
     final unavailable = state.lifecycle == ReaderLifecycle.unavailable;
-    final message = unavailable ? _friendlyErrorMessage : '正在準備閱讀內容';
-    final diagnosis = unavailable
-        ? const ReaderErrorDiagnoser().diagnose(state.unavailableMessage)
-        : null;
+    // 取不到正文時只留一張空的紙，原因與動作由閱讀頁框架蓋在上面
+    // （`ReaderPageShell.failure`）。
+    if (unavailable) return ColoredBox(color: widget.backgroundColor);
     return ColoredBox(
       color: widget.backgroundColor,
       child: _whileControls(
@@ -2511,18 +2608,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
         child: Semantics(
           liveRegion: true,
           excludeSemantics: true,
-          label: context.ui(message),
-          child: unavailable
-              ? ReaderUnavailableMessage(
-                  message: message,
-                  textColor: widget.textColor,
-                  detail: diagnosis == null
-                      ? null
-                      : '${diagnosis.reason}。${diagnosis.suggestion}',
-                )
-              // 載入中不放轉圈與文字：紙上照一頁真正的每一行畫骨架（見
-              // [LoadingVeilController] 與 ADR 0016）。
-              : _buildVeil(state),
+          label: context.ui('正在準備閱讀內容'),
+          // 載入中不放轉圈與文字：紙上照一頁真正的每一行畫骨架（見
+          // [LoadingVeilController] 與 ADR 0016）。
+          child: _buildVeil(state),
         ),
       ),
     );
@@ -2648,72 +2737,72 @@ class _ReaderTextViewState extends State<ReaderTextView>
               ),
             ),
             // 正文剛排好時，蓋著的紙在上面淡出；等跳章的正文時紙攔下捲動。
-            if (_veil.isVisible)
+            if (_veil.isVisible || _paper.restoring)
               Positioned.fill(
-                child: IgnorePointer(
-                  // 紙蓋著正文（淡入中或已蓋滿）時攔下捲動；淡出中的紙
-                  // 不攔。
-                  ignoring: !_veilHoldsText,
-                  child: _buildVeil(state),
+                child: AbsorbPointer(
+                  child: _veil.isVisible ? _buildVeil(state) : null,
                 ),
               ),
           ],
         );
         // 長按與捲動在同一個手勢競技場：先拖動就是捲動，按住不動才選字。
         // 選取層在點擊層之外，按把手與選單不會被當成點正文。
+        final selectableText = ReaderTextSelectionLayer(
+          selection: _touch.selection,
+          repaint: controller,
+          paintFor: _touch.paintFor,
+          caretAt: _touch.caretAt,
+          autoScrollBy: _viewportCommands.selectionScrollBy,
+          onAutoScrollEnd: () =>
+              unawaited(_viewportCommands.settleAfterSelectionScroll()),
+          onHide: widget.onHideText == null
+              ? null
+              : (selection) => widget.onHideText!(selection.inParagraphs),
+          onReplace: widget.onReplaceText == null
+              ? null
+              : (selection) => widget.onReplaceText!(selection.inParagraphs),
+          onAiReplace: widget.onAiReplaceText == null
+              ? null
+              : (selection) => widget.onAiReplaceText!(selection.inParagraphs),
+          onBookmark: widget.onBookmarkText == null
+              ? null
+              : (selection) => widget.onBookmarkText!(selection.asBookmark),
+          onHighlight: widget.onHighlightText == null
+              ? null
+              : (selection) => widget.onHighlightText!(selection.asHighlight),
+          onReadAloud: widget.onReadAloudText,
+          highlightColor: widget.highlightColor,
+          child: _whileControls(
+            (controlsVisible, child) => ReaderPointerTapLayer(
+              onTapUp: widget.onContentTapUp == null || controlsVisible
+                  ? null
+                  : _touch.handleTapUp,
+              suppressTapAtPointerDown: _isUserFlingInProgress,
+              child: GestureDetector(
+                onHorizontalDragEnd: _isHorizontal
+                    ? _handleHorizontalSwipeEnd
+                    : null,
+                // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
+                // 與紙蓋著時不提示。
+                onLongPressStart: controlsVisible || _veilHoldsText
+                    ? null
+                    : widget.textSelectionEnabled
+                    ? (details) =>
+                          unawaited(_touch.handleLongPressStart(details))
+                    : widget.onSelectionBlocked == null
+                    ? null
+                    : (_) => widget.onSelectionBlocked!(),
+                child: child,
+              ),
+            ),
+            child: readerStack,
+          ),
+        );
         return ColoredBox(
           color: widget.backgroundColor,
-          child: ReaderTextSelectionLayer(
-            selection: _touch.selection,
-            repaint: controller,
-            paintFor: _touch.paintFor,
-            caretAt: _touch.caretAt,
-            autoScrollBy: _viewportCommands.selectionScrollBy,
-            onAutoScrollEnd: () =>
-                unawaited(_viewportCommands.settleAfterSelectionScroll()),
-            onHide: widget.onHideText == null
-                ? null
-                : (selection) => widget.onHideText!(selection.inParagraphs),
-            onReplace: widget.onReplaceText == null
-                ? null
-                : (selection) => widget.onReplaceText!(selection.inParagraphs),
-            onAiReplace: widget.onAiReplaceText == null
-                ? null
-                : (selection) =>
-                      widget.onAiReplaceText!(selection.inParagraphs),
-            onBookmark: widget.onBookmarkText == null
-                ? null
-                : (selection) => widget.onBookmarkText!(selection.asBookmark),
-            onHighlight: widget.onHighlightText == null
-                ? null
-                : (selection) => widget.onHighlightText!(selection.asHighlight),
-            onReadAloud: widget.onReadAloudText,
-            highlightColor: widget.highlightColor,
-            child: _whileControls(
-              (controlsVisible, child) => ReaderPointerTapLayer(
-                onTapUp: widget.onContentTapUp == null || controlsVisible
-                    ? null
-                    : _touch.handleTapUp,
-                suppressTapAtPointerDown: _isUserFlingInProgress,
-                child: GestureDetector(
-                  onHorizontalDragEnd: _isHorizontal
-                      ? _handleHorizontalSwipeEnd
-                      : null,
-                  // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
-                  // 與紙蓋著時不提示。
-                  onLongPressStart: controlsVisible || _veilHoldsText
-                      ? null
-                      : widget.textSelectionEnabled
-                      ? (details) =>
-                            unawaited(_touch.handleLongPressStart(details))
-                      : widget.onSelectionBlocked == null
-                      ? null
-                      : (_) => widget.onSelectionBlocked!(),
-                  child: child,
-                ),
-              ),
-              child: readerStack,
-            ),
+          child: ReaderPixelAlignment(
+            scroll: controller,
+            child: selectableText,
           ),
         );
       },
@@ -2736,7 +2825,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   }
 }
 
-/// 正文現在在哪一段（`docs/state-machines.md`「閱讀器正文捲動」）。紙蓋上、
+/// 正文現在在哪一段。紙蓋上、
 /// 淡入、掀開的樣子歸 [LoadingVeilController]，紙歸誰管歸 [PaperOwners]；
 /// 這裡只管正文排好了沒、建了沒、掀紙了沒。
 sealed class _TextStage {
@@ -2757,9 +2846,6 @@ final class _AwaitingReveal extends _TextStage {
   /// 畫面在紙底下建正文（設成 true 時排一次重建，下一幀才建好）。false 時
   /// 骨架的呼吸還沒收住，正文先不建、只畫紙。
   bool buildsText;
-
-  /// 正文建好、畫出之後再停 [AppMotion.stillGap] 的計時。
-  Timer? stillGap;
 }
 
 /// 正文建在畫面上：紙掀開中、已掀完，或跳章、改排版時又淡入蓋住。

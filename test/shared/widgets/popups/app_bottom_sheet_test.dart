@@ -8,6 +8,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
   testWidgets('a bottom sheet sits above the keyboard', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -15,25 +17,18 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => AppBottomSheet.show<void>(
-                context: context,
-                title: '面板',
-                children: [
-                  for (var i = 0; i < 12; i++)
-                    TextField(key: ValueKey(i), decoration: null),
-                ],
-              ),
-              child: const Text('開啟'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.show<void>(
+        context: context,
+        title: '面板',
+        children: [
+          for (var i = 0; i < 12; i++)
+            TextField(key: ValueKey(i), decoration: null),
+        ],
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();
@@ -84,8 +79,7 @@ void main() {
                   scrub: menu.scrub,
                   titleFor: (_) => '第一章 開始',
                 ),
-                originName: '🔥 筆趣閣（優+發現）[2024.05 更新] 精品書源合集',
-                showReadTitleAddition: true,
+                originName: '🔥 範例書閣（優+發現）[2024.05 更新] 精品書源合集',
                 onBack: () {},
                 onMore: () {},
               ),
@@ -120,8 +114,7 @@ void main() {
                   scrub: menu.scrub,
                   titleFor: (_) => '第一章 開始',
                 ),
-                originName: '七猫小说 · API',
-                showReadTitleAddition: true,
+                originName: '示范猫小说 · API',
                 onBack: () {},
                 onMore: () {},
                 onOpenOrigin: onOpenOrigin,
@@ -133,12 +126,12 @@ void main() {
     );
 
     await pump(() => opened++);
-    await tester.tap(find.text('七猫小说 · API'));
+    await tester.tap(find.text('示范猫小说 · API'));
     await tester.pumpAndSettle();
     expect(opened, 1);
     expect(
       find.ancestor(
-        of: find.text('七猫小说 · API'),
+        of: find.text('示范猫小说 · API'),
         matching: find.byType(PressScale),
       ),
       findsOneWidget,
@@ -147,7 +140,7 @@ void main() {
     await pump(null);
     expect(
       find.ancestor(
-        of: find.text('七猫小说 · API'),
+        of: find.text('示范猫小说 · API'),
         matching: find.byType(PressScale),
       ),
       findsNothing,

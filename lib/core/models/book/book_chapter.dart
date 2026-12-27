@@ -9,7 +9,7 @@ const String lockedChapterNotice = '付費章節';
 
 /// BookChapter - 章節模型
 /// (原 Android data/entities/BookChapter.kt)
-class BookChapter implements RuleDataInterface {
+class BookChapter with StoredRuleVariables {
   String url; // 章節地址
   String title; // 章節名稱
   bool isVolume; // 是否為卷標題
@@ -25,6 +25,7 @@ class BookChapter implements RuleDataInterface {
   int? end; // 文本終止偏移
   String? startFragmentId;
   String? endFragmentId;
+  @override
   String? variable; // 自定義變量 (JSON)
   String? content; // 章節內容
 
@@ -67,20 +68,6 @@ class BookChapter implements RuleDataInterface {
     }
   }
 
-  @override
-  void putVariable(String key, String? value) {
-    final map = variableMap;
-    if (value == null) {
-      map.remove(key);
-    } else {
-      map[key] = value;
-    }
-    variable = map.isEmpty ? null : jsonEncode(map);
-  }
-
-  @override
-  String getVariable(String key) => variableMap[key] ?? '';
-
   /// 獲取絕對 URL (對標 Android BookChapter.getAbsoluteURL)：相對網址照
   /// [baseUrl] 補成絕對，章節網址的 Legado 選項（`,{...}`）留在後面；
   /// [baseUrl] 自己帶的選項不算進網址（[NetworkUtils.getAbsoluteURL]）。
@@ -105,7 +92,10 @@ class BookChapter implements RuleDataInterface {
   }
 
   /// 獲取緩存文件名 (原 Android getFileName)
-  String getFileName({String suffix = 'nb'}) {
+  String getFileName({String suffix = 'nb'}) =>
+      fileNameFor(index, title, suffix: suffix);
+
+  static String fileNameFor(int index, String title, {String suffix = 'nb'}) {
     final titleMD5 = md5
         .convert(utf8.encode(title))
         .toString()

@@ -157,7 +157,8 @@ class BookshelfSkeleton extends StatelessWidget {
   /// 內距：書架的書排到浮動分頁列底下，透過玻璃看得到，骨架也要在那裡。
   int _limit(int fill) {
     final count = bookCount;
-    return count == null || count > fill ? fill : count;
+    if (count == null) return 0;
+    return count > fill ? fill : count;
   }
 
   static int _countToFill(double extent, double itemExtent) =>
@@ -236,7 +237,9 @@ class _ListCardSkeleton extends StatelessWidget {
                   ),
                   const SizedBox(height: BookshelfListCard.metaGap),
                   SizedBox(
-                    height: BookshelfListCard.metaHeight,
+                    height: BookshelfListCard.metaHeightFor(
+                      MediaQuery.textScalerOf(context),
+                    ),
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: SkeletonLine(

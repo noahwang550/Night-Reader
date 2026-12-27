@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -18,6 +19,7 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 編輯模式左側勾選圈佔用的寬度（圈 22 + 間距）。
 const double _kCheckSlotWidth = 22 + AppGrouped.iconGap;
@@ -145,7 +147,7 @@ class SourceItemTile extends StatelessWidget {
       builder: (rowContext) {
         return Material(
           color: chrome.groupedSurface,
-          child: InkWell(
+          child: PressInk(
             onTap: onTap,
             onLongPress: editing
                 ? null
@@ -286,9 +288,10 @@ class SourceEnabledSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: '$sourceName ${context.ui('啟用')}',
-      child: GroupedSwitch(value: value, onChanged: onChanged),
+    return GroupedSwitch(
+      value: value,
+      onChanged: onChanged,
+      semanticLabel: '$sourceName ${context.ui('啟用')}',
     );
   }
 }
@@ -332,90 +335,92 @@ class SourceRowContent extends StatelessWidget {
         horizontal: AppGrouped.rowPadding,
         vertical: AppSpacing.md,
       ),
-      child: Row(
-        children: [
-          // 編輯模式的勾選圈從左側滑入。
-          // 彈簧收回時會越過寬度 0；AnimatedSize 在排版時照約束定出尺寸，
-          // 越過的部分自然停在 0，展開那側的回彈照舊。AnimatedSize 只在
-          // 自己比子元件小時裁切，收合時子元件寬 0、勾選圈從 OverflowBox
-          // 溢出，所以裁切由外層 ClipRect 照槽目前的寬度負責。
-          ClipRect(
-            child: AnimatedSize(
-              duration: AppMotion.spring,
-              curve: AppMotion.springCurve,
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: editing ? _kCheckSlotWidth : 0,
-                child: OverflowBox(
-                  // 列表列的高度不設上限，預設的 max 會把高度撐成無限大。
-                  fit: OverflowBoxFit.deferToChild,
-                  alignment: Alignment.centerLeft,
-                  minWidth: _kCheckSlotWidth,
-                  maxWidth: _kCheckSlotWidth,
-                  child: SelectionCircle(selected: isSelected),
+      child: TrailingSwap.rowEnd(
+        child: Row(
+          children: [
+            // 編輯模式的勾選圈從左側滑入。
+            // 彈簧收回時會越過寬度 0；AnimatedSize 在排版時照約束定出尺寸，
+            // 越過的部分自然停在 0，展開那側的回彈照舊。AnimatedSize 只在
+            // 自己比子元件小時裁切，收合時子元件寬 0、勾選圈從 OverflowBox
+            // 溢出，所以裁切由外層 ClipRect 照槽目前的寬度負責。
+            ClipRect(
+              child: AnimatedSize(
+                duration: AppMotion.spring,
+                curve: AppMotion.springCurve,
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: editing ? _kCheckSlotWidth : 0,
+                  child: OverflowBox(
+                    // 列表列的高度不設上限，預設的 max 會把高度撐成無限大。
+                    fit: OverflowBoxFit.deferToChild,
+                    alignment: Alignment.centerLeft,
+                    minWidth: _kCheckSlotWidth,
+                    maxWidth: _kCheckSlotWidth,
+                    child: SelectionCircle(selected: isSelected),
+                  ),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: DragOverflowText(
-                        child: UiText(
-                          source.bookSourceName,
-                          translate: false,
-                          style: AppTextStyles.bodyBase.copyWith(
-                            height: 1.3,
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurface,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: DragOverflowText(
+                          child: UiText(
+                            source.bookSourceName,
+                            translate: false,
+                            style: AppTextStyles.bodyBase.copyWith(
+                              height: 1.3,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurface,
+                            ),
+                            maxLines: 1,
                           ),
-                          maxLines: 1,
                         ),
                       ),
-                    ),
-                    if (sourceGroupLabel(source) case final group?)
-                      Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: _GroupCapsule(group),
-                      ),
-                    exploreDot,
-                    if (source.runtimeHealth.category !=
-                        SourceHealthCategory.healthy)
-                      Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: _buildStatusTag(context, source.runtimeHealth),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                DragOverflowText(
-                  child: UiText(
-                    source.bookSourceUrl,
-                    translate: false,
-                    style: AppTextStyles.bodySm.copyWith(
-                      height: 1.3,
-                      color: chrome.sectionText,
-                    ),
-                    maxLines: 1,
+                      if (sourceGroupLabel(source) case final group?)
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppSpacing.sm),
+                          child: _GroupCapsule(group),
+                        ),
+                      exploreDot,
+                      if (source.runtimeHealth.category !=
+                          SourceHealthCategory.healthy)
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppSpacing.sm),
+                          child: _buildStatusTag(context, source.runtimeHealth),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                tags,
-                _SourceCheckLine(
-                  checkService: checkService,
-                  sourceUrl: source.bookSourceUrl,
-                  errorLine: _errorLine,
-                ),
-              ],
+                  const SizedBox(height: 2),
+                  DragOverflowText(
+                    child: UiText(
+                      source.bookSourceUrl,
+                      translate: false,
+                      style: AppTextStyles.bodySm.copyWith(
+                        height: 1.3,
+                        color: chrome.sectionText,
+                      ),
+                      maxLines: 1,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  tags,
+                  _SourceCheckLine(
+                    checkService: checkService,
+                    sourceUrl: source.bookSourceUrl,
+                    errorLine: _errorLine,
+                  ),
+                ],
+              ),
             ),
-          ),
-          trailing,
-        ],
+            trailing,
+          ],
+        ),
       ),
     );
 
@@ -596,14 +601,7 @@ class _SourceCheckLine extends StatelessWidget {
                   size: 14,
                   color: color,
                 )
-              : SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: color,
-                  ),
-                ),
+              : LoadingSpinner(size: 12, strokeWidth: 2, color: color),
         ),
         Expanded(
           child: DragOverflowText(

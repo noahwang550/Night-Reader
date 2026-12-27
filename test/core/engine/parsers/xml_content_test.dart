@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/parsers/analyze_by_css.dart';
 import 'package:night_reader/core/engine/parsers/analyze_by_xpath.dart';
 
-/// 網站回 XML 時，CSS 規則也照 Legado（Jsoup 的 XML 解析器）讀；轻文库小说
+/// 網站回 XML 時，CSS 規則也照 Legado（Jsoup 的 XML 解析器）讀；有的書源
 /// 的目錄是 `<volume>` 裡放 `<chapter>`，規則是 `volume,chapter`。
 void main() {
   const toc = '''<?xml version="1.0" encoding="utf-8"?>
@@ -37,5 +37,17 @@ void main() {
     expect(AnalyzeByXPath(chapter).getStringList('/text()'), ['第一章']);
     final volume = AnalyzeByCss(toc).getElements('volume').first;
     expect(AnalyzeByXPath(volume).getString('/text()[1]'), '第一卷');
+  });
+
+  test('開頭是 <?xml 但內容是寫壞的網頁時，整棵樹都在，XPath 照常找得到', () {
+    const page = '''<?xml version="1.0"?>
+<html><head><title>t</title></head><body><div><span class="curr">1</span><a href="/x_2.html">2</a><br></div></body></html>''';
+    expect(
+      AnalyzeByXPath(page)
+          .getStringList('//*[@class="curr"]/following-sibling::a[1]/@href'),
+      ['/x_2.html'],
+    );
+    expect(AnalyzeByXPath(page).getString('//title/text()'), 't');
+    expect(AnalyzeByCss(page).getStringList('a@href'), ['/x_2.html']);
   });
 }

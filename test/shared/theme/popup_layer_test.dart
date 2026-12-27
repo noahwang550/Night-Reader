@@ -104,17 +104,21 @@ void main() {
         expect(sheetThemeOf(sheet), same(sheet));
       });
 
-      test('面板頁首的鈕和面板底分得開：明度至少差 10（$name）', () {
+      test('面板頁首的鈕和面板底分得開：明度至少差 10，牛皮淺色 3（$name）', () {
         for (final brightness in Brightness.values) {
           final sheet = sheetThemeOf(
             buildAppTheme(style, brightness, pureBlack: pureBlack),
           );
           final chrome = sheet.extension<AppChrome>()!;
           final button = chrome.glassTint.withValues(alpha: 1);
+          // 牛皮淺色的頁面與玻璃照參考圖定色，只差約 4。
+          final min = style == AppStyle.kraft && brightness == Brightness.light
+              ? 3
+              : 10;
           expect(
             AppLayers.lightness(button) -
                 AppLayers.lightness(chrome.groupedBackground),
-            greaterThan(10),
+            greaterThan(min),
             reason: brightness.name,
           );
         }
@@ -141,7 +145,9 @@ void main() {
 
       testWidgets('霧面有模糊，$name照舊半透明（${brightness.name}）', (tester) async {
         await _pump(tester, brightness, GlassStrength.frosted, open);
-        expect(_glassAlphas(tester), everyElement(lessThan(1.0)));
+        final alphas = _glassAlphas(tester);
+        expect(alphas.length, greaterThan(1), reason: '$name應該畫在玻璃上');
+        expect(alphas, everyElement(lessThan(1.0)));
       });
     }
 

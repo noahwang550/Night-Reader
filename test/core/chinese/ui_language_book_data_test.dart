@@ -3,11 +3,14 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -53,6 +56,28 @@ void main() {
     home: home,
   );
 
+  testWidgets('一般選單和長按預覽的遮罩用介面語言讀出關閉動作', (tester) async {
+    await tester.pumpWidget(simplifiedApp(const Scaffold(body: Text('錨點'))));
+    final context = tester.element(find.text('錨點'));
+    const anchor = Rect.fromLTWH(30, 100, 40, 40);
+    const items = [GlassMenuItem(value: 'pick', label: '選取')];
+    for (final preview in [false, true]) {
+      final result = preview
+          ? showContextPreviewMenu(
+              context: context,
+              sourceRect: anchor,
+              preview: const Text('預覽'),
+              entries: items,
+            )
+          : showGlassMenu(context: context, anchor: anchor, entries: items);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('关闭选单'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(await result, isNull);
+    }
+  });
+
   // 介面語言把資料轉成簡體時的樣子。`UiText` 自己也是 `Text`，帶著轉換前的
   // 原文，所以只找原文分不出有沒有被轉，要確認轉換後的字不在畫面上。
   const converted = '灯下读过的话';
@@ -69,7 +94,9 @@ void main() {
       GetIt.instance
         ..registerSingleton<BookmarkDao>(BookmarkDao(db))
         ..registerSingleton<HighlightDao>(HighlightDao(db))
-        ..registerSingleton<ReadRecordDao>(ReadRecordDao(db));
+        ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
+        ..registerSingleton<BookDao>(BookDao(db))
+        ..registerSingleton<ChapterDao>(ChapterDao(db));
     });
 
     tearDown(() async {
@@ -92,9 +119,7 @@ void main() {
         await tester.runAsync(
           () => GetIt.instance<BookmarkDao>().upsertAll([bookmark]),
         );
-        await tester.pumpWidget(
-          simplifiedApp(BookmarksPage(initial: [bookmark])),
-        );
+        await tester.pumpWidget(simplifiedApp(const BookmarksPage()));
         for (var i = 0; i < 10; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)),

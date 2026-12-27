@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/app_lock_scope.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -15,6 +15,7 @@ import 'package:logger/logger.dart';
 
 import 'core/constant/prefer_key.dart';
 import 'core/fonts/app_font.dart';
+import 'core/input/native_touch.dart';
 import 'core/fonts/font_library.dart';
 import 'core/chinese/chinese_display.dart';
 import 'core/chinese/ui_language.dart';
@@ -34,9 +35,11 @@ import 'shared/theme/custom_app_theme.dart';
 import 'shared/navigation/transition_origin.dart';
 import 'shared/navigation/app_route_observer.dart';
 import 'features/ai_agent/agent_host.dart';
+import 'shared/navigation/open_book_routes.dart';
 import 'shared/navigation/status_bar.dart';
 import 'shared/theme/theme_reveal_scope.dart';
 import 'features/association/association_handler_service.dart';
+import 'features/association/continue_shortcut_opener.dart';
 import 'features/settings/launch_screen_theme_sync.dart';
 import 'features/settings/settings_provider.dart';
 import 'features/settings/theme_settings_provider.dart';
@@ -49,6 +52,7 @@ import 'core/network/webview_cloudflare_solver.dart';
 import 'core/diagnostics/app_log_service.dart';
 import 'core/source_switch/auto_source_switch.dart';
 import 'core/background_work/background_work.dart';
+import 'core/platform/continue_shortcut.dart';
 import 'core/storage/book_storage_service.dart';
 import 'core/diagnostics/crash_handler.dart';
 import 'core/startup/startup_retry_gate.dart';
@@ -125,8 +129,7 @@ void main() {
 }
 
 Future<void> _startApp() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  GestureBinding.instance.resamplingEnabled = true;
+  NightReaderBinding.ensureInitialized();
   AppLog.i('WidgetsFlutterBinding Initialized');
   // 啟動失敗後的重試會再跑一次 _startApp；授權只註冊一次，授權頁才不會重複。
   if (!_punctLicenseRegistered) {
@@ -171,14 +174,14 @@ Future<void> _startApp() async {
     AppLog.i('$kAppDisplayName Ready to Run');
 
     // 選了下載的字型（ADR 0045）而且已經下載過：首幀前只註冊首屏要用的
-    // 介面字型，而且不發下載（ADR 0023）。正文字型與缺少的下載在進場播完
-    // 後才處理。讀不到也照樣開。
+    // 介面字型，而且不發下載（ADR 0023）。手機與匯入字型一起準備好；正文字型
+    // 與缺少的下載在進場播完後才處理。讀不到也照樣開。
     FontLibrary.instance.holdDownloads();
     try {
       final prefs = getIt<SharedPreferences>();
-      await FontLibrary.instance.loadDownloaded([
-        AppFont.fromStorage(prefs.getString(PreferKey.uiFont)),
-      ]);
+      final fonts = FontLibrary.instance;
+      fonts.setAppFont(AppFont.fromStorage(prefs.getString(PreferKey.uiFont)));
+      await fonts.loadDownloaded([fonts.appFont]);
     } catch (error, stack) {
       AppLog.e('字型載入失敗: $error', error: error, stackTrace: stack);
     }
@@ -231,8 +234,9 @@ Widget buildFlutterErrorWidget(FlutterErrorDetails details) {
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: DragOverflowText(
-              child: Text(
+              child: UiText(
                 kDebugMode ? '這部分無法顯示：${details.exception}' : '這部分無法顯示',
+                translate: false,
                 maxLines: 4,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: AppPalette.ink50, fontSize: 13),
@@ -278,7 +282,7 @@ class _StartupFailureApp extends StatelessWidget {
         AppMaterialLocalizations.delegate,
         AppCupertinoLocalizations.delegate,
       ],
-      themeMode: SettingsProviderBase.defaultThemeMode,
+      themeMode: SettingsProvider.defaultThemeMode,
       theme: buildAppTheme(
         ThemeSettingsProvider.defaultLightStyle,
         Brightness.light,
@@ -474,6 +478,7 @@ class NightReaderApp extends StatelessWidget {
               appRouteObserver,
               statusBarPolicy,
               agentFabObserver,
+              openBookRoutes,
             ],
             debugShowCheckedModeBanner: false,
             // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
@@ -511,12 +516,13 @@ class NightReaderApp extends StatelessWidget {
             // 玻璃元件以 BackdropFilter.grouped 共用這裡的背景取樣。
             builder: (context, child) => TabletTextScale(
               child: TransitionOriginRecorder(
-                child: ThemeRevealScope(
-                  child: StatusBarStableInset(
-                    child: BackdropGroup(
-                      child: UiLanguageScope(
-                        locale: locale,
-                        child: AppLockScope(
+                child: StatusBarStableInset(
+                  child: BackdropGroup(
+                    child: UiLanguageScope(
+                      locale: locale,
+                      // 切色時暫存的舊畫面也要留在鎖頁下方。
+                      child: AppLockScope(
+                        child: ThemeRevealScope(
                           child: ChineseDisplayScope(
                             child: AppLocalizationsScope(
                               child: HiddenWebViews(
@@ -557,6 +563,8 @@ class _AssociationLifecycleHost extends StatefulWidget {
 class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
   final AssociationHandlerService _associationHandler =
       AssociationHandlerService();
+  ContinueShortcut? _continueShortcut;
+  ContinueShortcutOpener? _continueOpener;
   bool _initialized = false;
 
   @override
@@ -570,13 +578,37 @@ class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
           context,
           launchSettled: _appLaunchSettled.future,
         );
+        unawaited(_startContinueShortcut());
       }
     });
+  }
+
+  /// 長按桌面圖示的「繼續：書名」（只有 Android）：點了的馬上接，捷徑本身
+  /// 等開 App 的進場播完才更新，不和進場搶（ADR 0018）。
+  Future<void> _startContinueShortcut() async {
+    final platform = ContinueShortcutPlatform.ofDevice();
+    if (platform == null) return;
+    _continueOpener = ContinueShortcutOpener(
+      platform: platform,
+      books: getIt<BookDao>(),
+      launchSettled: _appLaunchSettled.future,
+    )..start();
+    await _appLaunchSettled.future;
+    if (!mounted) return;
+    _continueShortcut = ContinueShortcut(
+      platform: platform,
+      books: getIt<BookDao>(),
+      prefs: getIt<SharedPreferences>(),
+      reading: openBookRoutes,
+      readingUrl: () => openBookRoutes.reading?.book.bookUrl,
+    )..start();
   }
 
   @override
   void dispose() {
     _associationHandler.dispose();
+    _continueShortcut?.dispose();
+    _continueOpener?.dispose();
     super.dispose();
   }
 

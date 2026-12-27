@@ -3,8 +3,8 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
@@ -18,6 +18,9 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
+import 'package:night_reader/core/sync/progress_sync.dart';
+import 'package:night_reader/core/sync/sync_service.dart';
+import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_page.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_menu.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
@@ -27,10 +30,22 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/reader_menu.dart';
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
+import '../../support/volume_keys.dart';
+
+/// 開著的書抓到另一台的進度：照 [pulled] 給。
+class _CloudSync extends SyncService {
+  PulledProgress? pulled;
+
+  @override
+  Future<PulledProgress?> pullProgress(String bookUrl) async => pulled;
+}
 
 void main() {
   late AppDatabase db;
@@ -71,8 +86,10 @@ void main() {
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 8; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      await waitForRealWork(
+        tester,
+        comicImagesSettled,
+        limit: const Duration(milliseconds: 30),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }
@@ -84,6 +101,7 @@ void main() {
     List<BookChapter>? toc,
     FakeComicSource? source,
     bool untilPaperOpens = true,
+    Book? initial,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -92,7 +110,7 @@ void main() {
       MaterialApp(
         theme: ThemeData(brightness: brightness),
         home: ComicReaderPage(
-          book: book.copyWith(),
+          book: (initial ?? book).copyWith(),
           initialChapters: toc ?? chapters,
           pageSource: source ?? FakeComicSource(),
         ),
@@ -133,8 +151,10 @@ void main() {
         gate.complete();
       }
       for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        await waitForRealWork(
+          tester,
+          comicImagesSettled,
+          limit: const Duration(milliseconds: 30),
         );
         await tester.pump(const Duration(milliseconds: 16));
         expect(fadingInStrip(), findsNothing, reason: '紙底下的圖直接畫');
@@ -146,17 +166,7 @@ void main() {
     });
 
     testWidgets('紙蓋著時音量鍵照常調音量、點一下叫出選單', (tester) async {
-      const channel = MethodChannel('night_reader/reader_device');
-      final paging = <bool>[];
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setVolumeKeyPaging') {
-          paging.add(call.arguments as bool);
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final paging = watchVolumeKeyPaging();
       final source = FakeComicSource();
       final gate = Completer<void>();
       source.pageGates[(1, 2)] = gate;
@@ -203,8 +213,21 @@ void main() {
       await open(tester, toc: const []);
       await settle(tester);
       expect(find.byType(LoadingVeil), findsNothing);
-      expect(find.textContaining('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('目錄是空的'), findsOneWidget);
       expect(find.text('重試').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('開書失敗：左上角的返回照離開流程，沒加入書架的書先問', (tester) async {
+      await open(
+        tester,
+        toc: const [],
+        initial: book.copyWith(isInBookshelf: false),
+      );
+      await settle(tester);
+      await tester.tap(find.byTooltip('返回'));
+      await settle(tester);
+      expect(find.textContaining('加入書架？'), findsOneWidget);
     });
   });
 
@@ -223,18 +246,20 @@ void main() {
     expect(find.text('漫畫偏好').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('捲動後把第幾話第幾張存進書裡', (tester) async {
-    await open(tester);
+  /// 往下捲一段，等進度寫進資料庫，再把那本書讀出來。
+  Future<Book> scrollAndSave(WidgetTester tester) async {
     await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
     await settle(tester);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
-    );
     await tester.pump(const Duration(milliseconds: 500));
     await settle(tester);
-    final saved = (await tester.runAsync(
+    return (await tester.runAsync(
       () => getIt<BookDao>().getByUrl(book.bookUrl),
     ))!;
+  }
+
+  testWidgets('捲動後把第幾話第幾張存進書裡', (tester) async {
+    await open(tester);
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 1);
     expect(saved.charOffset, 3);
     expect(saved.durChapterTitle, '第2話');
@@ -260,17 +285,7 @@ void main() {
       await getIt<BookDao>().upsert(stored);
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
-    );
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話');
   });
@@ -295,17 +310,7 @@ void main() {
       });
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
-    );
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話');
   });
@@ -348,17 +353,7 @@ void main() {
       MovedChapters.record(book.bookUrl, const {});
     });
 
-    await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
-    await settle(tester);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
-    );
-    await tester.pump(const Duration(milliseconds: 500));
-    await settle(tester);
-
-    final saved = (await tester.runAsync(
-      () => getIt<BookDao>().getByUrl(book.bookUrl),
-    ))!;
+    final saved = await scrollAndSave(tester);
     expect(saved.chapterIndex, 2);
     expect(saved.durChapterTitle, '第2話 風起');
   });
@@ -450,12 +445,6 @@ void main() {
 
   // ─── 點擊區域、音量鍵、亮度條 ──────────────────────────────────────
 
-  /// 上下選單與亮度條（每一塊滑進滑出的玻璃）都停在 [shown]。
-  bool menuAt(WidgetTester tester, double shown) {
-    final slides = tester.widgetList<GlassSlide>(find.byType(GlassSlide));
-    return slides.isNotEmpty && slides.every((slide) => slide.shown == shown);
-  }
-
   Future<void> setClickActions(Map<int, ReaderTapAction> zones) =>
       getIt<SharedPreferences>().setString(
         PreferKey.readerClickActions,
@@ -463,12 +452,137 @@ void main() {
             .join(','),
       );
 
+  testWidgets('滑動畫面收起選單，同一次手勢仍捲動條漫', (tester) async {
+    await open(tester);
+    await tester.tapAt(const Offset(200, 400));
+    await settle(tester);
+    expect(readerMenuAt(1), isTrue);
+    final before = scrollPixels(tester);
+    await tester.dragFrom(const Offset(200, 415), const Offset(0, -175));
+    await settle(tester);
+    expect(scrollPixels(tester), greaterThan(before));
+    expect(readerMenuAt(0), isTrue);
+  });
+
+  for (final target in ['全域系統設定', '書籍詳情']) {
+    testWidgets('更多開啟$target，返回動畫結束才復原選單', (tester) async {
+      await open(tester);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      await tester.tap(find.byTooltip('更多').hitTestable());
+      await settle(tester);
+      final visible = tester
+          .widget<ReaderTopMenu>(find.byType(ReaderTopMenu))
+          .controlsVisible;
+      await tester.tap(find.text(target));
+      await settle(tester);
+      expect(find.byType(ComicStripView), findsNothing);
+      expect(visible.value, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(visible.value, isFalse);
+      await settle(tester);
+      expect(find.byType(ComicStripView), findsOneWidget);
+      expect(readerMenuAt(1), isTrue);
+    });
+  }
+
+  testWidgets('從詳情點一話，回到那一話直接閱讀', (tester) async {
+    await open(tester);
+    await tester.tapAt(const Offset(200, 400));
+    await settle(tester);
+    await tester.tap(find.byTooltip('更多').hitTestable());
+    await settle(tester);
+    await tester.tap(find.text('書籍詳情'));
+    await settle(tester);
+    Navigator.of(tester.element(find.byType(BookDetailPage)))
+        .pop<String>(chapters[2].url);
+    await settle(tester);
+    await settle(tester);
+    final top = tester.widget<ReaderTopMenu>(find.byType(ReaderTopMenu));
+    expect(top.navigation.current.value, 2);
+    expect(readerMenuAt(0), isTrue);
+  });
+
   testWidgets('點擊區域照閱讀偏好的九格：預設點邊角也叫出選單', (tester) async {
     await open(tester);
     await tester.tapAt(const Offset(40, 760));
     await settle(tester);
     expect(find.text('漫畫偏好').hitTestable(), findsOneWidget);
-    expect(menuAt(tester, 1), isTrue);
+    expect(readerMenuAt(1), isTrue);
+  });
+
+  group('另一台讀到較新的地方', () {
+    final hint = '另一台讀到：第3話';
+
+    /// 開在第 1 話，雲端那一筆在第 3 話；上一章那一格按了只提示「已經是
+    /// 第一話」，位置不動。
+    Future<void> openAtFirst(WidgetTester tester) async {
+      final previous = SyncService.instance;
+      final cloud = _CloudSync();
+      SyncService.instance = cloud;
+      addTearDown(() => SyncService.instance = previous);
+      await setClickActions({0: ReaderTapAction.prevChapter});
+      await tester.runAsync(
+        () => getIt<BookDao>().upsert(
+          book.copyWith(chapterIndex: 0, charOffset: 0),
+        ),
+      );
+      await open(
+        tester,
+        initial: book.copyWith(chapterIndex: 0, charOffset: 0),
+      );
+      cloud.pulled = PulledProgress(
+        const SyncedProgress(
+          chapterIndex: 2,
+          charOffset: 0,
+          chapterTitle: '第3話',
+          time: 5,
+        ),
+        (_) async {},
+      );
+      TestWidgetsFlutterBinding.instance
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+    }
+
+    testWidgets('提示寫出要跳去的話名', (tester) async {
+      await openAtFirst(tester);
+      expect(find.text(hint), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    });
+
+    testWidgets('被別的提示蓋掉：那則收起後補回來', (tester) async {
+      await openAtFirst(tester);
+      AppNotice.of(tester.element(find.byType(Scaffold).first)).show('已經是第一話');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('已經是第一話'), findsOneWidget);
+      expect(find.text(hint), findsNothing);
+
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('已經是第一話'), findsNothing, reason: '那則已經收起');
+      expect(find.text(hint), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    });
+
+    testWidgets('點別處叫出別的提示：那則跟著收起，不再補回', (tester) async {
+      await openAtFirst(tester);
+      await tester.tapAt(const Offset(40, 40));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('已經是第一話'), findsOneWidget);
+
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('已經是第一話'), findsNothing);
+      expect(find.text(hint), findsNothing);
+    });
   });
 
   testWidgets('改了一格就照那一格做：下一頁捲四分之三屏，上一章到頭時提示', (tester) async {
@@ -481,7 +595,7 @@ void main() {
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
     expect(scrollPixels(tester), closeTo(before + 600, 1));
-    expect(menuAt(tester, 0), isTrue, reason: '正中間改成下一頁，不叫出選單');
+    expect(readerMenuAt(0), isTrue, reason: '正中間改成下一頁，不叫出選單');
 
     // 開在第 2 話：上一章到第 1 話，再按就提示已經是第一話。
     await tester.tapAt(const Offset(40, 40));
@@ -512,30 +626,12 @@ void main() {
   });
 
   group('音量鍵', () {
-    const channel = MethodChannel('night_reader/reader_device');
-    TestDefaultBinaryMessenger messenger() =>
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final paging = <bool>[];
-
-    setUp(() {
-      paging.clear();
-      messenger().setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'setVolumeKeyPaging') {
-          paging.add(call.arguments as bool);
-        }
-        return null;
-      });
-    });
-    tearDown(() => messenger().setMockMethodCallHandler(channel, null));
+    final paging = recordVolumeKeyPaging();
 
     Future<void> press(WidgetTester tester, {required bool down}) async {
-      await messenger().handlePlatformMessage(
-        channel.name,
-        channel.codec.encodeMethodCall(MethodCall('volumeKey', down)),
-        (_) {},
-      );
+      await sendVolumeKey(down: down);
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(AppMotion.scroll + const Duration(milliseconds: 40));
     }
 
     testWidgets('選單收著時捲四分之三屏；選單、目錄開著時照常調音量', (tester) async {
@@ -643,15 +739,15 @@ void main() {
     await open(tester);
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
-    expect(menuAt(tester, 1), isTrue);
+    expect(readerMenuAt(1), isTrue);
 
     await tester.tap(find.text('漫畫偏好').hitTestable());
     await settle(tester);
-    expect(menuAt(tester, 0), isTrue, reason: '面板開著時選單收起');
+    expect(readerMenuAt(0), isTrue, reason: '面板開著時選單收起');
 
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
-    expect(menuAt(tester, 1), isTrue, reason: '面板關掉後選單回來');
+    expect(readerMenuAt(1), isTrue, reason: '面板關掉後選單回來');
   });
 
   testWidgets('漫畫偏好的九格和閱讀偏好是同一個值', (tester) async {

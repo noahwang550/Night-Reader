@@ -1,20 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -22,6 +22,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -32,73 +33,77 @@ import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 
 import 'reading_stats_view.dart';
 
-import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 「我的 → 閱讀紀錄」：頂端分段切換統計、書籤與標註，打開時在統計（見
 /// [ReadingStatsView]）。書籤與標註都是一本書一組（最近留過的書在上），組裡
 /// 照在書裡的先後排。點了開那本書、跳過去；書不在手機上時用書名搜尋。往左
 /// 滑刪除，提示可「復原」。標註可以匯出。
 ///
-/// 書籤、標註、每本書在這台的目錄與統計在推入前讀好（[open]），骨架照真的
-/// 內容畫、排序照這台目錄的章（ADR 0029、0042），打開時直接畫出統計；
-/// 之後資料表一變（閱讀器裡新增、另一台同步過來）就跟著更新。
+/// 點下去馬上推入（[open]），頁首與分段先畫出來，統計先是骨架；換頁動畫
+/// 播完才開始讀書籤、標註、每本書在這台的目錄與統計（ADR 0018），讀好照骨架
+/// 換場換上，排序照這台目錄的章（ADR 0029、0042）。之後資料表一變（閱讀器裡
+/// 新增、另一台同步過來）就跟著更新。
 class BookmarksPage extends StatefulWidget {
-  const BookmarksPage({
-    super.key,
-    required this.initial,
-    this.initialHighlights = const [],
-    this.tocs = const {},
-    this.stats,
-  });
-
-  final List<Bookmark> initial;
-  final List<Highlight> initialHighlights;
-
-  /// 每本書（[keyOf]）在這台的目錄與它反轉了沒；手機上沒有這本書或還沒
-  /// 抓目錄時沒有，那本書的書籤與標註照記下的章節序號排。
-  final Map<String, BookmarksToc> tocs;
-
-  /// 推入前讀好的統計；沒給時點「統計」才讀。
-  final ReadingStatsMemory? stats;
+  const BookmarksPage({super.key});
 
   static String keyOf(String bookName, String bookAuthor) =>
       '$bookName\t$bookAuthor';
 
-  /// 讀好書籤、標註、各本書的目錄與統計再推入這一頁。
-  static Future<void> open(BuildContext context) async {
-    final stats = ReadingStatsMemory();
-    final statsLoaded = stats.load();
-    final items = await getIt<BookmarkDao>().getAll();
-    final highlights = await getIt<HighlightDao>().getAll();
-    final tocs = <String, BookmarksToc>{};
-    for (final (name, author) in [
-      for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
-      for (final highlight in highlights)
-        (highlight.bookName, highlight.bookAuthor),
-    ]) {
-      final key = keyOf(name, author);
-      if (tocs.containsKey(key)) continue;
-      final book = await _findBook(name, author);
-      tocs[key] = book == null
-          ? (chapters: const [], reversed: false)
-          : (
-              chapters: await getIt<ChapterDao>().getByBook(book.bookUrl),
-              reversed: book.getReverseToc(),
-            );
-    }
-    await statsLoaded;
-    if (!context.mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => BookmarksPage(
-          initial: items,
-          initialHighlights: highlights,
-          tocs: tocs,
-          stats: stats,
-        ),
-      ),
+  /// 推入這一頁；資料在頁面裡、換頁動畫播完才讀。
+  static Future<void> open(BuildContext context) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => const BookmarksPage()),
+  );
+
+  /// 兩份清單的第一次通知就是初始資料。後續只為新出現的書讀章名。
+  static Stream<_Marks> _watchMarks() {
+    final cache = <String, BookmarksToc>{};
+    return Stream<(List<Bookmark>, List<Highlight>)>.multi((out) {
+      List<Bookmark>? items;
+      List<Highlight>? highlights;
+      void emit() {
+        if (items != null && highlights != null) out.add((items!, highlights!));
+      }
+
+      final marks = getIt<BookmarkDao>().watchAll();
+      final notes = getIt<HighlightDao>().watchAll();
+      final a = marks.listen((value) {
+        items = value;
+        emit();
+      }, onError: out.addError);
+      final b = notes.listen((value) {
+        highlights = value;
+        emit();
+      }, onError: out.addError);
+      out.onCancel = () => Future.wait([a.cancel(), b.cancel()]);
+    }).asyncMap((pair) async {
+      final (items, highlights) = pair;
+      final tocs = <String, BookmarksToc>{};
+      for (final (name, author) in {
+        for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
+        for (final highlight in highlights)
+          (highlight.bookName, highlight.bookAuthor),
+      }) {
+        final key = keyOf(name, author);
+        tocs[key] = cache[key] ?? await _readToc(name, author);
+      }
+      cache
+        ..clear()
+        ..addAll(tocs);
+      return (items: items, highlights: highlights, tocs: tocs);
+    });
+  }
+
+  static Future<BookmarksToc> _readToc(String name, String author) async {
+    final book = await _findBook(name, author);
+    final titles = book == null
+        ? const <String>[]
+        : await getIt<ChapterDao>().titlesByBook(book.bookUrl);
+    return (
+      matcher: ChapterMatcher.fromTitles(titles),
+      reversed: book?.getReverseToc() ?? false,
     );
   }
 
@@ -125,6 +130,16 @@ class BookmarksPage extends StatefulWidget {
 
 enum _Tab { stats, bookmarks, highlights }
 
+/// 書籤與標註這兩段要的資料：記錄與每本書的目錄。
+typedef _Marks = ({
+  List<Bookmark> items,
+  List<Highlight> highlights,
+  Map<String, BookmarksToc> tocs,
+});
+
+/// 書籤與標註這兩段讀到哪了。
+enum _MarksPhase { loading, loaded, failed }
+
 /// 一列要的東西：書籤與標註共用分組、排序與開書。
 typedef _Entry = ({
   int id,
@@ -137,33 +152,67 @@ typedef _Entry = ({
 });
 
 /// 一本書在這台的目錄，與這本書反轉了沒（反轉目錄，ADR 0085）。
-typedef BookmarksToc = ({List<BookChapter> chapters, bool reversed});
+typedef BookmarksToc = ({ChapterMatcher matcher, bool reversed});
 
 class _BookmarksPageState extends State<BookmarksPage> {
-  static const double _tabsHeight = GlassSegmented.trackHeight;
+  List<Bookmark> _items = const [];
+  List<Highlight> _highlights = const [];
+  Map<String, BookmarksToc> _tocs = const {};
+  _MarksPhase _marks = _MarksPhase.loading;
+  Object? _marksError;
 
-  late List<Bookmark> _items = widget.initial;
-  late List<Highlight> _highlights = widget.initialHighlights;
-  StreamSubscription<List<Bookmark>>? _subscription;
-  StreamSubscription<List<Highlight>>? _highlightSubscription;
+  /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
+  bool _retrying = false;
+  StreamSubscription<_Marks>? _subscription;
   _Tab _tab = _Tab.stats;
-  late final _stats = widget.stats ?? ReadingStatsMemory();
+  final _stats = ReadingStatsMemory();
+
+  /// 進場動畫播完時完成；書籤、標註與目錄等它才讀（ADR 0018）。
+  Future<void>? _entrance;
 
   @override
-  void initState() {
-    super.initState();
-    _subscription = getIt<BookmarkDao>().watchAll().listen((items) {
-      if (mounted) setState(() => _items = items);
-    });
-    _highlightSubscription = getIt<HighlightDao>().watchAll().listen((items) {
-      if (mounted) setState(() => _highlights = items);
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entrance != null) return;
+    _entrance = TransitionSettled.entered(context);
+    unawaited(_loadMarks());
+  }
+
+  Future<void> _loadMarks() async {
+    await _entrance;
+    if (!mounted) return;
+    _subscription = BookmarksPage._watchMarks().listen(
+      (marks) {
+        if (!mounted) return;
+        setState(() {
+          _items = marks.items;
+          _highlights = marks.highlights;
+          _tocs = marks.tocs;
+          _marks = _MarksPhase.loaded;
+          _retrying = false;
+        });
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stackTrace);
+        if (!mounted) return;
+        setState(() {
+          _marks = _MarksPhase.failed;
+          _marksError = error;
+          _retrying = false;
+        });
+      },
+      cancelOnError: true,
+    );
+  }
+
+  void _retryMarks() {
+    setState(() => _retrying = true);
+    unawaited(_loadMarks());
   }
 
   @override
   void dispose() {
     unawaited(_subscription?.cancel());
-    unawaited(_highlightSubscription?.cancel());
     super.dispose();
   }
 
@@ -202,11 +251,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
         group.map((item) => entryOf(item).id).reduce((a, b) => a > b ? a : b);
     return [
       for (final MapEntry(:key, value: group) in books.entries)
-        _inReadingOrder(
-          group,
-          widget.tocs[key] ?? (chapters: const [], reversed: false),
-          entryOf,
-        ),
+        _inReadingOrder(group, _tocs[key]!, entryOf),
     ]..sort((a, b) => latest(b).compareTo(latest(a)));
   }
 
@@ -217,12 +262,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
   ) {
     final chapterOf = {
       for (final item in group)
-        entryOf(item).id: chapterIndexByTitle(
+        entryOf(item).id: toc.matcher.recordedIndex(
           chapterIndex: entryOf(item).chapterIndex,
           chapterTitle: entryOf(item).chapterTitle,
           countedReversed: entryOf(item).tocReversed,
           reversed: toc.reversed,
-          chapters: toc.chapters,
         ),
     };
     return group..sort((x, y) {
@@ -283,33 +327,31 @@ class _BookmarksPageState extends State<BookmarksPage> {
     );
   }
 
-  void _showUndo(String message, VoidCallback undo) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: UiText(message),
-          action: SnackBarAction(label: context.ui('復原'), onPressed: undo),
-          // 帶按鈕的提示預設不會自己收起。
-          persist: false,
-        ),
-      );
-  }
+  final _bookmarkUndo = UndoNotice();
+  final _highlightUndo = UndoNotice();
 
   void _delete(Bookmark bookmark) {
     final dao = getIt<BookmarkDao>();
     unawaited(dao.deleteByIds([bookmark.id]));
-    _showUndo('已刪除書籤', () => unawaited(dao.upsertAll([bookmark])));
+    _bookmarkUndo.show(
+      context,
+      message: (count) => count == 1 ? '已刪除書籤' : '已刪除 $count 個書籤',
+      undo: () => dao.upsertAll([bookmark]),
+    );
   }
 
   void _deleteHighlight(Highlight highlight) {
     final dao = getIt<HighlightDao>();
     unawaited(dao.deleteByIds([highlight.id]));
-    _showUndo('已刪除標註', () => unawaited(dao.upsertAll([highlight])));
+    _highlightUndo.show(
+      context,
+      message: (count) => count == 1 ? '已刪除標註' : '已刪除 $count 個標註',
+      undo: () => dao.upsertAll([highlight]),
+    );
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
-  void _exportMarks() {
+  Future<void> _exportMarks() async {
     final bookmarks = <String, List<Bookmark>>{};
     final highlights = <String, List<Highlight>>{};
     for (final bookmark in _items) {
@@ -333,16 +375,20 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
     final keys = {...bookmarks.keys, ...highlights.keys}.toList()
       ..sort((a, b) => latest(b).compareTo(latest(a)));
-    unawaited(
-      shareBookmarksAndHighlights([
+    try {
+      await shareBookmarksAndHighlights([
         for (final key in keys)
           _exportBook(
             key,
             bookmarks[key] ?? const [],
             highlights[key] ?? const [],
           ),
-      ]),
-    );
+      ]);
+    } catch (e) {
+      final message = failureMessage('匯出', e);
+      if (!mounted) return;
+      AppNotice.of(context).show(message);
+    }
   }
 
   BookmarkHighlightExportBook _exportBook(
@@ -362,8 +408,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
       items: bookmarkHighlightExportItems(
         bookmarks: bookmarks,
         highlights: highlights,
-        toc: widget.tocs[key]?.chapters ?? const [],
-        reversed: widget.tocs[key]?.reversed ?? false,
+        toc: _tocs[key]!.matcher,
+        reversed: _tocs[key]!.reversed,
       ),
     );
   }
@@ -384,7 +430,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 : null,
           ),
         ],
-        bottomHeight: _tabsHeight,
+        bottomHeight: GlassSegmented.trackHeightOf(context),
         bottom: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: GlassSegmented<_Tab>(
@@ -399,128 +445,141 @@ class _BookmarksPageState extends State<BookmarksPage> {
         ),
       ),
       body: switch (_tab) {
-        _Tab.bookmarks => _buildBookmarks(context),
-        _Tab.highlights => _buildHighlights(context),
+        _Tab.bookmarks => _whenRead(context, _buildBookmarks),
+        _Tab.highlights => _whenRead(context, _buildHighlights),
         _Tab.stats => ReadingStatsView(memory: _stats),
       },
     );
   }
+
+  /// 書籤與標註還沒讀好時不畫（點得比換頁動畫播完還早才會碰到）；讀失敗時
+  /// 畫錯誤與「重試」，統計那一段照常。
+  Widget _whenRead(BuildContext context, Widget Function(BuildContext) build) =>
+      switch (_marks) {
+        _MarksPhase.loading => const SizedBox.shrink(),
+        _MarksPhase.failed => Padding(
+          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+          child: AppStateView(
+            icon: Icons.error_outline_rounded,
+            title: '書籤與標註載入失敗',
+            description: userErrorReason(_marksError!),
+            tone: AppStateTone.error,
+            actions: [
+              AppStateAction(
+                label: _retrying ? '重新載入中…' : '重試',
+                icon: Icons.refresh_rounded,
+                onPressed: _retrying ? null : _retryMarks,
+              ),
+            ],
+          ),
+        ),
+        _MarksPhase.loaded => build(context),
+      };
 
   Widget _empty(BuildContext context, IconData icon, String title) => Padding(
     padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
     child: AppStateView(icon: icon, title: title),
   );
 
-  Widget _buildBookmarks(BuildContext context) {
-    if (_items.isEmpty) {
-      return _empty(context, Icons.bookmark_border_rounded, '沒有書籤');
-    }
-    return SwipeActionsGroup(
-      key: const ValueKey(_Tab.bookmarks),
-      child: GroupedListView(
-        children: [
-          for (final group in _groups(_items, _bookmarkEntry))
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  title: context.zh(
-                    BookSourceKind.splitRecordName(group.first.bookName).name,
-                  ),
-                  heading: true,
-                  translateTitle: false,
-                ),
-                for (final bookmark in group)
-                  SwipeActions(
-                    key: ValueKey(bookmark.id),
-                    trailing: [
-                      SwipeAction(
-                        label: '刪除',
-                        icon: Icons.delete_outline_rounded,
-                        color: AppTint.rust.color,
-                        destructive: true,
-                        onPressed: () => _delete(bookmark),
-                      ),
-                    ],
-                    child: GroupedRow(
-                      translateTitle: false,
-                      title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
-                      maxTitleLines: 2,
-                      translateSubtitle: false,
-                      subtitle: context.zh(bookmark.chapterTitle),
-                      maxSubtitleLines: 1,
-                      showChevron: false,
-                      onTap: () => unawaited(
-                        _open(
-                          _bookmarkEntry(bookmark),
-                          (chapterIndex) => ReaderBookmarks.locationOf(
-                            bookmark,
-                            chapterIndex: chapterIndex,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-        ],
+  Widget _buildBookmarks(BuildContext context) => _buildMarks(
+    context,
+    tab: _Tab.bookmarks,
+    empty: (Icons.bookmark_border_rounded, '沒有書籤'),
+    items: _items,
+    entryOf: _bookmarkEntry,
+    delete: _delete,
+    rowOf: (bookmark) => GroupedRow(
+      translateTitle: false,
+      title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
+      maxTitleLines: 2,
+      translateSubtitle: false,
+      subtitle: context.zh(bookmark.chapterTitle),
+      maxSubtitleLines: 1,
+      showChevron: false,
+      onTap: () => unawaited(
+        _open(
+          _bookmarkEntry(bookmark),
+          (chapterIndex) =>
+              ReaderBookmarks.locationOf(bookmark, chapterIndex: chapterIndex),
+        ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _buildHighlights(BuildContext context) {
-    if (_highlights.isEmpty) {
-      return _empty(context, Icons.border_color_outlined, '沒有標註');
-    }
+  Widget _buildHighlights(BuildContext context) => _buildMarks(
+    context,
+    tab: _Tab.highlights,
+    empty: (Icons.border_color_outlined, '沒有標註'),
+    items: _highlights,
+    entryOf: _highlightEntry,
+    delete: _deleteHighlight,
+    rowOf: (highlight) => GroupedRow(
+      leading: HighlightColorBar(color: highlight.color),
+      translateTitle: false,
+      title: context.zh(withSingleLineBreaks(highlight.quote)),
+      maxTitleLines: 3,
+      // 章名一行，有備忘時接在下面（最多兩行）。備忘是自己寫的，不做繁簡
+      // 轉換。
+      translateSubtitle: false,
+      subtitle: [
+        context.zh(highlight.chapterTitle),
+        if (highlight.note.isNotEmpty) highlight.note,
+      ].join('\n'),
+      maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
+      showChevron: false,
+      onTap: () => unawaited(
+        _open(
+          _highlightEntry(highlight),
+          (chapterIndex) => ReaderHighlights.locationOf(
+            highlight,
+            chapterIndex: chapterIndex,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// 一本書一張卡片，每一列往左滑可以刪除。
+  Widget _buildMarks<T>(
+    BuildContext context, {
+    required _Tab tab,
+    required (IconData, String) empty,
+    required List<T> items,
+    required _Entry Function(T item) entryOf,
+    required void Function(T item) delete,
+    required GroupedRow Function(T item) rowOf,
+  }) {
+    if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
     return SwipeActionsGroup(
-      key: const ValueKey(_Tab.highlights),
+      key: ValueKey(tab),
       child: GroupedListView(
         children: [
-          for (final group in _groups(_highlights, _highlightEntry))
+          for (final group in _groups(items, entryOf))
             GroupedSection(
+              sliced: true,
               children: [
                 GroupedRow(
                   title: context.zh(
-                    BookSourceKind.splitRecordName(group.first.bookName).name,
+                    BookSourceKind.splitRecordName(
+                      entryOf(group.first).bookName,
+                    ).name,
                   ),
                   heading: true,
                   translateTitle: false,
                 ),
-                for (final highlight in group)
+                for (final item in group)
                   SwipeActions(
-                    key: ValueKey(highlight.id),
+                    key: ValueKey(entryOf(item).id),
                     trailing: [
                       SwipeAction(
                         label: '刪除',
                         icon: Icons.delete_outline_rounded,
                         color: AppTint.rust.color,
                         destructive: true,
-                        onPressed: () => _deleteHighlight(highlight),
+                        onPressed: () => delete(item),
                       ),
                     ],
-                    child: GroupedRow(
-                      leading: HighlightColorBar(color: highlight.color),
-                      translateTitle: false,
-                      title: context.zh(withSingleLineBreaks(highlight.quote)),
-                      maxTitleLines: 3,
-                      // 章名一行，有備忘時接在下面（最多兩行）。備忘是
-                      // 自己寫的，不做繁簡轉換。
-                      translateSubtitle: false,
-                      subtitle: [
-                        context.zh(highlight.chapterTitle),
-                        if (highlight.note.isNotEmpty) highlight.note,
-                      ].join('\n'),
-                      maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
-                      showChevron: false,
-                      onTap: () => unawaited(
-                        _open(
-                          _highlightEntry(highlight),
-                          (chapterIndex) => ReaderHighlights.locationOf(
-                            highlight,
-                            chapterIndex: chapterIndex,
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: rowOf(item),
                   ),
               ],
             ),

@@ -1,15 +1,19 @@
 /// @docImport 'package:flutter/rendering.dart';
+/// @docImport 'sliver_skeleton_switcher.dart';
 library;
 
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../theme/app_tokens.dart';
 import '../text/drag_overflow_text.dart';
 import '../lists/grouped_list.dart';
+import '../loading_spinner.dart';
 import 'skeleton.dart';
 import 'skeleton_text.dart';
+import '../hit_slop.dart';
 import '../lists/swipe_actions.dart';
 
 /// 分組清單裡自己給骨架樣子的一項：一般的列與組已經認得（[GroupedItemShape.of]），
@@ -150,15 +154,63 @@ class GroupedItemShape {
     final defaults = DefaultTextStyle.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final maxWidth = math.max(0.0, width);
+    final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final key = (
+      root,
+      maxWidth,
+      maxLines,
+      textAlign,
+      strutStyle,
+      fill,
+      ellipsized,
+      scaler,
+      direction,
+      defaults.textHeightBehavior,
+      locale,
+    );
+    final shapes = _ParagraphShapes.instance;
+    if (shapes.get(key) case final shape?) return shape;
+    return shapes.put(
+      key,
+      _layoutParagraph(
+        root,
+        maxWidth: maxWidth,
+        maxLines: maxLines,
+        textAlign: textAlign,
+        strutStyle: strutStyle,
+        fill: fill,
+        ellipsized: ellipsized,
+        scaler: scaler,
+        direction: direction,
+        textHeightBehavior: defaults.textHeightBehavior,
+        locale: locale,
+      ),
+    );
+  }
+
+  static GroupedItemShape _layoutParagraph(
+    TextSpan root, {
+    required double maxWidth,
+    required int? maxLines,
+    required TextAlign textAlign,
+    required StrutStyle? strutStyle,
+    required bool fill,
+    required bool ellipsized,
+    required TextScaler scaler,
+    required TextDirection direction,
+    required TextHeightBehavior? textHeightBehavior,
+    required Locale? locale,
+  }) {
     final painter =
         TextPainter(
           text: root,
           textAlign: textAlign,
           strutStyle: strutStyle,
           textScaler: scaler,
-          textDirection: Directionality.of(context),
-          textHeightBehavior: defaults.textHeightBehavior,
-          locale: Localizations.maybeLocaleOf(context),
+          textDirection: direction,
+          textHeightBehavior: textHeightBehavior,
+          locale: locale,
           maxLines: maxLines,
           ellipsis: maxLines == null ? null : '…',
         )..layout(
@@ -173,10 +225,12 @@ class GroupedItemShape {
     final shape = GroupedItemShape(
       painter.height,
       width: shownWidth,
-      marks: _lineMarks(
-        painter,
-        scaler.scale(root.style?.fontSize ?? 14),
-        maxWidth: dragged ? maxWidth : null,
+      marks: List.unmodifiable(
+        _lineMarks(
+          painter,
+          scaler.scale(root.style?.fontSize ?? 14),
+          maxWidth: dragged ? maxWidth : null,
+        ),
       ),
     );
     painter.dispose();
@@ -186,7 +240,7 @@ class GroupedItemShape {
   /// [item] 在 [width] 寬的清單（或卡片）裡的樣子：自己給樣子的元件
   /// （[GroupedSkeletonItem]：一般的列、步進列、頁面自己的區塊）照它給的，
   /// 組照組標題、每一列與附註排，常見的外框（內距、[Builder]、
-  /// [ValueListenableBuilder]、[FutureBuilder]、滑動動作）穿過去找裡面的
+  /// [ValueListenableBuilder]、[Selector]、[FutureBuilder]、滑動動作、點擊範圍）穿過去找裡面的
   /// 元件。組的上緣往下超過 [until] 的列不算（高度記 0）。
   static GroupedItemShape of(
     Widget item, {
@@ -280,7 +334,9 @@ class GroupedItemShape {
       // builder 的參數型別是 T，從 ValueListenableBuilder<Object?> 取用會被
       // 型別檢查擋下，改成動態呼叫。
       ValueListenableBuilder() => inner(_buildListenable(item, context)),
+      Selector0() => inner(_buildSelector(item, context)),
       KeyedSubtree(:final child) ||
+      HitSlop(child: final child?) ||
       SwipeActions(:final child) ||
       Semantics(child: final child?) ||
       MergeSemantics(child: final child?) ||
@@ -293,6 +349,12 @@ class GroupedItemShape {
     final dynamic widget = builder;
     return widget.builder(context, widget.valueListenable.value, widget.child)
         as Widget;
+  }
+
+  /// [Selector] 的 `child` 不公開，拿不到；清單裡的列都沒有用。
+  static Widget _buildSelector(Widget builder, BuildContext context) {
+    final dynamic widget = builder;
+    return widget.builder(context, widget.selector(context), null) as Widget;
   }
 
   /// 沒有資料的等待狀態用 `AsyncSnapshot<Never>`，任何 T 的 builder 都收。
@@ -400,10 +462,18 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
         width: constraints.maxWidth,
         maxLines: maxLines,
       );
-    case CircularProgressIndicator():
-      return box(
+    // 轉圈沒給大小時照直徑畫；給了大小時外框是給的大小、轉圈照直徑置中。
+    case LoadingSpinner(:final size):
+      final spinner = box(
         const Size.square(_spinnerSize),
         BorderRadius.circular(_spinnerSize / 2),
+      );
+      if (size == null) return spinner;
+      final inset = (size - _spinnerSize) / 2;
+      return GroupedItemShape(
+        size,
+        width: size,
+        marks: spinner.marksAt(Offset(inset, inset)),
       );
     case SizedBox(:final width?, :final height, :final child):
       final inner = switch (child) {
@@ -444,8 +514,8 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
   return const GroupedItemShape(0, width: 0);
 }
 
-/// [CircularProgressIndicator] 沒給大小時的直徑（Material 的最小尺寸）。
-const double _spinnerSize = 36;
+/// [LoadingSpinner] 沒給大小時的直徑。
+const double _spinnerSize = LoadingSpinner.defaultSize;
 
 /// [Icon] 的骨架：字形撐滿 [size] 見方（[Icon] 的行高是 1），畫成和字條
 /// 一樣圓角的方塊。
@@ -498,6 +568,34 @@ class GroupedListSkeleton extends StatelessWidget {
         return out;
       },
     );
+  }
+}
+
+/// 排過的字的樣子（[GroupedItemShape._paragraph]），照排的條件記住最近用過的
+/// 幾百段：同一段字在同一頁的骨架、佔位高度裡常排好幾次，資料到之前先排好
+/// （[SliverSkeletonSwitcher.prepare]）的那一次也在這裡等著被用。系統字型換了
+/// （裝好下載的字型）全部作廢。
+class _ParagraphShapes {
+  _ParagraphShapes._() {
+    PaintingBinding.instance.systemFonts.addListener(_shapes.clear);
+  }
+
+  static final _ParagraphShapes instance = _ParagraphShapes._();
+
+  static const int _capacity = 256;
+
+  final Map<Object, GroupedItemShape> _shapes = {};
+
+  GroupedItemShape? get(Object key) {
+    final shape = _shapes.remove(key);
+    if (shape != null) _shapes[key] = shape;
+    return shape;
+  }
+
+  GroupedItemShape put(Object key, GroupedItemShape shape) {
+    _shapes[key] = shape;
+    if (_shapes.length > _capacity) _shapes.remove(_shapes.keys.first);
+    return shape;
   }
 }
 

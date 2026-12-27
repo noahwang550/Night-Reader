@@ -12,6 +12,7 @@ Future<({bool restoreSettings})?> confirmRestore(BuildContext context) async {
     builder: (context, setState, _) => AppAlert<bool>(
       title: '還原這份備份？',
       message: '備份裡的資料併進目前的，相同的項目以備份為準；本地書原檔、字型與 AI 對話也會一併還原，備份含登入資料時也會蓋過目前的 Cookie 與 AI 金鑰。',
+      irreversible: true,
       content: AlertGroupedCard(
         rows: [
           GroupedSwitchRow(
@@ -23,7 +24,7 @@ Future<({bool restoreSettings})?> confirmRestore(BuildContext context) async {
       ),
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '開始還原', value: true, isDefault: true),
+        AppAlertAction(label: '開始還原', value: true),
       ],
     ),
   );

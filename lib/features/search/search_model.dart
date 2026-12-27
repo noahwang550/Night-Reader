@@ -236,9 +236,13 @@ class SearchModel {
     required this.callback,
     SearchBookLoader? loader,
     this.persist = true,
+    this.onResponseWrite,
   }) : _searchSource = loader ?? BookSourceService().searchBooks;
 
   final bool persist;
+
+  /// 讓關閉資料庫的呼叫端能等寫入完成，不拖延搜尋結果。
+  final void Function(Future<void> write)? onResponseWrite;
 
   /// 這次要搜的書源排好順序、開始送之前呼叫（放到背景的搜尋記下要搜哪些）。
   void Function(List<BookSource> sources)? onSourcesChosen;
@@ -281,7 +285,7 @@ class SearchModel {
           ];
     // 等書源清單時又送出了新的搜尋或被取消，這次就不開始。
     if (generation != _generation) return;
-    await _searchSources(
+    await searchSources(
       key: key,
       sources: sources,
       precisionSearch: precisionSearch,
@@ -294,22 +298,6 @@ class SearchModel {
   /// [pages] 是各書源（網址）這次搜第幾頁，沒列的搜第 1 頁（接著搜下一頁，
   /// 同 Legado `SearchModel.searchPage`）。
   Future<void> searchSources({
-    required String key,
-    required List<BookSource> sources,
-    required bool precisionSearch,
-    List<SearchBook> initialResults = const [],
-    Map<String, int> pages = const {},
-  }) async {
-    await _searchSources(
-      key: key,
-      sources: sources,
-      precisionSearch: precisionSearch,
-      initialResults: initialResults,
-      pages: pages,
-    );
-  }
-
-  Future<void> _searchSources({
     required String key,
     required List<BookSource> sources,
     required bool precisionSearch,
@@ -394,7 +382,9 @@ class SearchModel {
       _flushPublish();
       callback.onSearchFinish(isEmpty: _searchBooks.isEmpty);
     }
-    unawaited(getIt<BookSourceDao>().updateRespondTimes(respondTimes));
+    final write = getIt<BookSourceDao>().updateRespondTimes(respondTimes);
+    onResponseWrite?.call(write);
+    unawaited(write);
   }
 
   /// 上次搜尋回得快的書源先送，結果早點出現；還沒量過的照使用者排的
@@ -466,15 +456,9 @@ class SearchModel {
         _appendRawBooks(filteredBooks);
         _schedulePublish(key, precisionSearch);
       }
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel || stale()) return;
-      _failedCount++;
-      callback.onSearchFailure(
-        SearchFailure(source: source, message: userErrorReason(e)),
-      );
-      AppLog.e('搜尋失敗 [${source.bookSourceName}]: $e', error: e);
     } catch (e) {
-      if (stale()) return;
+      final cancelled = e is DioException && e.type == DioExceptionType.cancel;
+      if (cancelled || stale()) return;
       _failedCount++;
       callback.onSearchFailure(
         SearchFailure(source: source, message: userErrorReason(e)),
@@ -705,18 +689,6 @@ class SearchModel {
     bool precision,
   ) {
     _mergeItems(newBooks, searchKey, precision);
-  }
-
-  /// 對一組原始書直接執行重算式合併並回傳結果，
-  /// 不經網路 / DB / callback（測試用純函式）。
-  static List<SearchBook> aggregateForTest(
-    List<SearchBook> rawBooks,
-    String searchKey,
-    bool precision,
-  ) {
-    final model = SearchModel(callback: const _SilentCallback());
-    rawBooks.forEach(model._groups.add);
-    return model._rebuild(searchKey, precision);
   }
 
   /// 逐源原始結果 [rawBooks] 合成搜尋頁的合併卡，和同一次搜尋邊收邊併的

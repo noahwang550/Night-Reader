@@ -8,7 +8,9 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -16,20 +18,25 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 /// 下方為可捲動內容。
 class AppBottomSheet extends StatelessWidget {
   final String title;
-
-  /// 舊版標題旁的圖示；新版面板只顯示置中標題，保留參數讓既有呼叫端相容。
-  final IconData? icon;
+  final bool translateTitle;
   final List<Widget> children;
+  final Widget? scrollableContent;
 
   /// 滑入時內容先畫骨架，滑到位才在骨架底下逐列建立、再換成內容
   /// （[GroupedSheetContent]，ADR 0029）。骨架照分組卡片的樣子畫，只放
   /// 分組卡片的面板才開。
   final bool skeletonEntrance;
 
-  /// 頁首右邊的動作；有它時關閉鈕移到左邊（docs/design/components.md
-  /// 「左右各一顆」）。
+  /// 自訂左側的取消或返回，取代預設關閉鈕。
+  final Widget? leading;
+
+  /// 頁首右邊的動作。有它時預設關閉鈕移到左邊。
   final Widget? trailing;
   final bool showDragHandle;
+
+  /// 有確認動作的表單才傳入。改回開啟時的值就不再詢問，儲存中暫停離開。
+  final bool? dirty;
+  final bool saving;
 
   /// 底欄最大高度佔螢幕高度的比例；需要同時看到正文的面板使用較小值。
   final double maxHeightFactor;
@@ -37,12 +44,16 @@ class AppBottomSheet extends StatelessWidget {
   const AppBottomSheet({
     super.key,
     required this.title,
-    this.icon,
+    this.translateTitle = true,
     required this.children,
+    this.scrollableContent,
     this.skeletonEntrance = false,
+    this.leading,
     this.trailing,
     this.showDragHandle = true,
     this.maxHeightFactor = 0.9,
+    this.dirty,
+    this.saving = false,
   });
 
   static const double _handleWidth = 36;
@@ -66,15 +77,12 @@ class AppBottomSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    // 底部面板不會自己避開鍵盤：整個面板墊高鍵盤的高度，可捲動區也跟著
-    // 縮小，靠近底部的輸入框才捲得到鍵盤上方。
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight =
         (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: _buildBody(context, scheme, chrome, maxHeight),
-    );
+    final body = _buildBody(context, scheme, chrome, maxHeight);
+    if (dirty == null) return body;
+    return DiscardChangesScope(dirty: dirty!, blocked: saving, child: body);
   }
 
   Widget _buildBody(
@@ -119,19 +127,23 @@ class AppBottomSheet extends StatelessWidget {
                   // 左右各一顆：有右側動作時關閉在左邊；沒有時左邊空出和
                   // 關閉鈕一樣寬，長標題也留在正中。兩側照按鈕自己的大小置中，
                   // 不被撐高。
-                  leading: trailing == null
+                  leading: leading == null && trailing == null
                       ? const SizedBox(
                           width: _headerInset + AppGlass.buttonSize,
                         )
                       : Padding(
                           padding: const EdgeInsets.only(left: _headerInset),
-                          child: Center(widthFactor: 1, child: close),
+                          child: Center(
+                            widthFactor: 1,
+                            child: leading ?? close,
+                          ),
                         ),
                   middle: Semantics(
                     header: true,
                     child: DragOverflowText(
                       child: UiText(
                         title,
+                        translate: translateTitle,
                         maxLines: 1,
                         textAlign: TextAlign.center,
                         style: AppTextStyles.titleSm.copyWith(
@@ -141,30 +153,44 @@ class AppBottomSheet extends StatelessWidget {
                       ),
                     ),
                   ),
-                  trailing: Padding(
-                    padding: const EdgeInsets.only(right: _headerInset),
-                    child: Center(widthFactor: 1, child: trailing ?? close),
-                  ),
+                  trailing: leading != null && trailing == null
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(right: _headerInset),
+                          child: Center(
+                            widthFactor: 1,
+                            child: _HeaderTrailing(child: trailing ?? close),
+                          ),
+                        ),
                 ),
               ),
             ),
 
             // 可捲動的內容區域
             Flexible(
-              child: skeletonEntrance
-                  ? GroupedSheetContent(
-                      padding: _contentPadding,
-                      background: chrome.groupedBackground,
-                      children: children,
-                    )
-                  : SingleChildScrollView(
-                      padding: _contentPadding,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: GroupedListView.itemsOf(children),
-                      ),
-                    ),
+              // 內容緊接在頁首列下面：第一排不到 44 高的控件，往頁首鈕底下
+              // 的空白補。
+              child: HitSlop(
+                inflate: const EdgeInsets.only(
+                  top: (AppGlass.sheetHeaderHeight - AppGlass.buttonSize) / 2,
+                ),
+                child:
+                    scrollableContent ??
+                    (skeletonEntrance
+                        ? GroupedSheetContent(
+                            padding: _contentPadding,
+                            background: chrome.groupedBackground,
+                            children: children,
+                          )
+                        : SingleChildScrollView(
+                            padding: _contentPadding,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: GroupedListView.itemsOf(children),
+                            ),
+                          )),
+              ),
             ),
           ],
         ),
@@ -176,19 +202,14 @@ class AppBottomSheet extends StatelessWidget {
   static Future<T?> show<T>({
     required BuildContext context,
     required String title,
-    IconData? icon,
     required List<Widget> children,
     Widget? trailing,
   }) {
     return showCustom<T>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => AppBottomSheet(
-        title: title,
-        icon: icon,
-        trailing: trailing,
-        children: children,
-      ),
+      builder: (ctx) =>
+          AppBottomSheet(title: title, trailing: trailing, children: children),
     );
   }
 
@@ -197,6 +218,9 @@ class AppBottomSheet extends StatelessWidget {
   /// 未指定 [backgroundColor] 時使用分組清單底色，讓面板內的分組卡片浮在
   /// 底色之上。底色、把手與遮罩照當下的主題畫，面板開著時系統切換深淺也
   /// 跟著換；指定 [backgroundColor] 的面板在裡面自己照主題畫底色。
+  ///
+  /// [noticeTheme]：面板自己算一層主題（閱讀選單配色）時給，浮在面板上的
+  /// 底部提示照它的底色分層；不給時照打開處那一層。
   static Future<T?> showCustom<T>({
     required BuildContext context,
     required WidgetBuilder builder,
@@ -210,6 +234,7 @@ class AppBottomSheet extends StatelessWidget {
     Clip? clipBehavior,
     BoxConstraints? constraints,
     bool raised = true,
+    ThemeDerivation? noticeTheme,
   }) {
     // 面板裡的底色照面板的主題（深色往上一階，`sheetThemeOf`）；閱讀器面板
     // 用選單主題自己分層，給 raised: false。
@@ -240,6 +265,7 @@ class AppBottomSheet extends StatelessWidget {
       // 不給時照 Material 3 預設：最寬 640、置中。
       constraints: constraints,
       barrierColor: barrierColor,
+      noticeTheme: noticeTheme,
       // 讀螢幕軟體念遮罩的名字；不給時是 Material 的英文「Scrim」。
       barrierLabel: UiLanguageText.convert(context, '關閉'),
       isScrollControlled: isScrollControlled,
@@ -295,8 +321,8 @@ class _SheetSurface extends StatelessWidget {
 
 /// 照 Material 3 底部面板的把手畫（`showDragHandle`）：32×4 的圓角條，
 /// 置中在 48 見方的觸控範圍裡；讀螢幕軟體點了關閉面板。拖曳由整個面板
-/// 接（`enableDrag`）；Material 在面板不能拉掉時還讓把手自己拉得動、滑鼠
-/// 停在上面時換色，夜讀沒有這樣的面板，不照做。
+/// 接（`pushAppSheet` 的往下拉）；Material 在面板不能拉掉時還讓把手自己
+/// 拉得動、滑鼠停在上面時換色，夜讀沒有這樣的面板，不照做。
 class _SheetDragHandle extends StatelessWidget {
   const _SheetDragHandle();
 
@@ -337,6 +363,25 @@ class _SheetDragHandle extends StatelessWidget {
   }
 }
 
+/// 頁首右側的鈕：最多佔頁首的三分之一（左側由 [NavigationToolbar] 限在同樣
+/// 寬），字放大後「儲存 2 條」這種長的縮到放得下，標題才不會整個不見。
+class _HeaderTrailing extends StatelessWidget {
+  const _HeaderTrailing({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => HitSlop.toMinSize(
+    const Size(0, AppGlass.buttonSize),
+    child: LayoutBuilder(
+      builder: (context, box) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: box.maxWidth / 3),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      ),
+    ),
+  );
+}
+
 /// 分組樣式底部面板的標題列：置中標題、兩側放文字或圓形玻璃按鈕。
 class SheetHeader extends StatelessWidget {
   const SheetHeader({
@@ -366,9 +411,16 @@ class SheetHeader extends StatelessWidget {
             leading: leading == null
                 ? null
                 : Center(widthFactor: 1, child: leading),
+            // 兩個字的動作不到 44 寬，往標題那一側的間隔補。
             trailing: trailing == null
                 ? null
-                : Center(widthFactor: 1, child: trailing),
+                : HitSlop(
+                    inflate: const EdgeInsets.only(left: AppSpacing.sm),
+                    child: Center(
+                      widthFactor: 1,
+                      child: _HeaderTrailing(child: trailing!),
+                    ),
+                  ),
             middle: Semantics(
               header: true,
               child: DragOverflowText(

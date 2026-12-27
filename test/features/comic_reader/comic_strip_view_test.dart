@@ -10,6 +10,7 @@ import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
 
 const _screen = Size(400, 800);
@@ -34,6 +35,7 @@ class _Harness {
   Future<void> pump(
     WidgetTester tester, {
     SourceFailureRemedy? Function(Object error)? remedyFor,
+    ValueChanged<String>? webUrlOpener,
     double initialFraction = 0,
     bool started = false,
   }) async {
@@ -53,23 +55,26 @@ class _Harness {
             titleOf: (i) => '第${i + 1}話',
             gapBetween: (a, b) => 0,
             remedyFor: remedyFor,
+            webUrlOpener: webUrlOpener,
             initialFraction: initialFraction,
           ),
         ),
       ),
     );
     if (!started) model.start();
-    await settle(tester);
+    await _settle(tester);
   }
+}
 
-  /// 等假來源的非同步工作（讀圖、解碼）與畫面。
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 4; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-    }
+/// 等假來源的非同步工作（讀圖、解碼）與畫面。
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await waitForRealWork(
+      tester,
+      comicImagesSettled,
+      limit: const Duration(milliseconds: 30),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
   }
 }
 
@@ -130,12 +135,7 @@ void main() {
         ),
       );
       model.start();
-      for (var i = 0; i < 4; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
-        );
-        await tester.pump(const Duration(milliseconds: 300));
-      }
+      await _settle(tester);
     }
 
     ComicStripModel modelOf() => ComicStripModel(
@@ -211,7 +211,7 @@ void main() {
     expect(harness.source.requestedChapters, [1, 2, 0, 3]);
 
     await tester.drag(find.byType(ComicStripView), const Offset(0, -1200));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(harness.last.chapterIndex, 2);
   });
 
@@ -219,10 +219,49 @@ void main() {
     final harness = _Harness(FakeComicSource(pagesPerChapter: 2));
     await harness.pump(tester);
     await tester.drag(find.byType(ComicStripView), const Offset(0, 700));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.text('已達盡頭'), findsOneWidget);
     expect(find.text('這一章：'), findsOneWidget);
     expect(harness.source.requestedChapters, isNot(contains(-1)));
+  });
+
+  testWidgets('單張失敗仍可開啟網頁、重試後只補回該張', (tester) async {
+    final source = FakeComicSource()..failingPages.add((0, 0));
+    final harness = _Harness(source);
+    final opened = <String>[];
+    await harness.pump(tester, webUrlOpener: opened.add);
+    expect(find.text('這張圖載不到'), findsOneWidget);
+    expect(find.text('圖抓不到'), findsOneWidget);
+    await tester.tap(find.text('用網頁開啟'));
+    await _settle(tester);
+    expect(opened, ['https://example.com/0/0-0.png']);
+    source.failingPages.clear();
+    await tester.tap(find.text('重試'));
+    await _settle(tester);
+    expect(find.text('這張圖載不到'), findsNothing);
+    expect(harness.last, const ComicLocation(0, 0));
+  });
+
+  testWidgets('單張需要驗證時「重試」換成驗證，完成後重抓', (tester) async {
+    final source = FakeComicSource()..failingPages.add((0, 0));
+    final harness = _Harness(source);
+    await harness.pump(
+      tester,
+      webUrlOpener: (_) {},
+      remedyFor: (_) => SourceFailureRemedy(
+        label: '前往驗證',
+        icon: Icons.lock,
+        run: (_) async {
+          source.failingPages.clear();
+          return true;
+        },
+      ),
+    );
+    expect(find.text('用網頁開啟'), findsOneWidget);
+    expect(find.text('重試'), findsNothing);
+    await tester.tap(find.text('前往驗證'));
+    await _settle(tester);
+    expect(find.text('這張圖載不到'), findsNothing);
   });
 
   testWidgets('這一話抓不到時寫原因，重試後照常顯示', (tester) async {
@@ -233,12 +272,12 @@ void main() {
 
     source.failingChapters.clear();
     await tester.tap(find.text('重試'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(find.textContaining('抓不到'), findsNothing);
     expect(harness.last, const ComicLocation(0, 0));
   });
 
-  testWidgets('要登入才讀得到的一話：給「登入」排在「重試」前面，登入後重抓', (tester) async {
+  testWidgets('要登入才讀得到的一話：「重試」換成「登入」，登入後重抓', (tester) async {
     final source = _LockedSource();
     var runs = 0;
     final harness = _Harness(source);
@@ -255,18 +294,37 @@ void main() {
       ),
     );
     expect(find.text('登入'), findsOneWidget);
-    expect(find.text('重試'), findsOneWidget);
-    expect(
-      tester.getCenter(find.text('登入')).dx,
-      lessThan(tester.getCenter(find.text('重試')).dx),
-    );
+    expect(find.text('重試'), findsNothing);
 
     await tester.tap(find.text('登入'));
-    await harness.settle(tester);
+    await _settle(tester);
     expect(runs, 1);
     // 重抓錨點那一話，放上去後先拿後面兩話。
     expect(source.requestedChapters, [0, 0, 1, 2]);
     expect(harness.last, const ComicLocation(0, 0));
+  });
+
+  testWidgets('登入頁回來什麼都沒變：不自己重抓，給「重試」；重抓又失敗再給「登入」', (tester) async {
+    final source = _LockedSource();
+    final harness = _Harness(source);
+    await harness.pump(
+      tester,
+      remedyFor: (error) => SourceFailureRemedy(
+        label: '登入',
+        icon: Icons.login_rounded,
+        run: (context) async => false,
+      ),
+    );
+    await tester.tap(find.text('登入'));
+    await _settle(tester);
+    expect(source.requestedChapters, [0]);
+    expect(find.text('登入'), findsNothing);
+
+    await tester.tap(find.text('重試'));
+    await _settle(tester);
+    expect(source.requestedChapters, [0, 0]);
+    expect(find.text('登入'), findsOneWidget);
+    expect(find.text('重試'), findsNothing);
   });
 
   testWidgets('點一下回報點在九格的哪一格；慣性滑動中按下去只停下來', (tester) async {
@@ -301,13 +359,13 @@ void main() {
     await harness.pump(tester);
 
     await tester.drag(find.byType(ComicStripView), const Offset(0, -300));
-    await harness.settle(tester);
+    await _settle(tester);
     final before = _scrollPixels(tester);
     final location = harness.last;
 
     // 第一張的圖到了：比例 2.0，比骨架的 1.42 高。
     source.pageGates[(0, 0)]!.complete();
-    await harness.settle(tester);
+    await _settle(tester);
     final grew = 400 * (2.0 - ComicStripModel.defaultAspectRatio);
     expect(_scrollPixels(tester), closeTo(before + grew, 0.5));
     expect(harness.last.pageIndex, location.pageIndex);
@@ -317,8 +375,10 @@ void main() {
     final harness = _Harness(FakeComicSource(), chapters: 1);
     // 本地漫畫讀檔很快，第一幀之前就讀好了。
     harness.model.start();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    await waitForRealWork(
+      tester,
+      () => harness.model.pageCountOf(0) == 4,
+      limit: const Duration(seconds: 1),
     );
     expect(harness.model.pageCountOf(0), 4);
 
@@ -339,7 +399,7 @@ void main() {
 
     // 圖的比例 2.0，骨架是 1.42：圖高 800，一半是 400。
     source.pageGates[(0, 0)]!.complete();
-    await harness.settle(tester);
+    await _settle(tester);
     expect(_scrollPixels(tester), closeTo(400, 0.5));
     expect(harness.last.pageIndex, 0);
     expect(harness.last.fraction, closeTo(0.5, 0.001));
@@ -356,12 +416,12 @@ void main() {
         .state<ScrollableState>(find.byType(Scrollable))
         .position
         .jumpTo(4100);
-    await harness.settle(tester);
+    await _settle(tester);
     expect(harness.last.pageIndex, 10);
     expect(harness.last.fraction, closeTo(0.25, 0.001));
 
     tester.view.physicalSize = const Size(800, 800);
-    await harness.settle(tester);
+    await _settle(tester);
 
     expect(harness.last.pageIndex, 10);
     expect(harness.last.fraction, closeTo(0.25, 0.001));
@@ -378,7 +438,7 @@ void main() {
         .state<ScrollableState>(find.byType(Scrollable))
         .position
         .jumpTo(4100);
-    await harness.settle(tester);
+    await _settle(tester);
     await tester.fling(
       find.byType(ComicStripView),
       const Offset(0, -300),
@@ -420,13 +480,13 @@ void main() {
         .position;
     // 第 1 話的 3 張各高 600：換章分隔從 1800 開始。
     position.jumpTo(1800);
-    await harness.settle(tester);
+    await _settle(tester);
     final height = tester.getSize(separator).height;
     position.jumpTo(1800 + height / 2);
-    await harness.settle(tester);
+    await _settle(tester);
 
     tester.view.physicalSize = const Size(800, 400);
-    await harness.settle(tester);
+    await _settle(tester);
 
     // 轉之前分隔在畫面頂端的中間：轉之後分隔留在頂端、還在中間，不是把
     // 分隔捲過去、停在下一話第一張的頂端。

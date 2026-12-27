@@ -21,6 +21,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
     required this.book,
     this.openTarget,
     this.initialChapters = const <BookChapter>[],
+    this.playAudio = true,
   }) : super(
          // 浮动 AI Agent 按钮靠这个名字在阅读器页隐藏（ADR 0096 D6）。
          settings: const RouteSettings(name: 'reader'),
@@ -33,6 +34,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
              BookSourceKind.audio => AudiobookPage(
                book: book,
                chapterIndex: startChapter,
+               play: playAudio,
              ),
              BookSourceKind.comic => ReaderReadTimeScope(
                book: book,
@@ -57,6 +59,9 @@ class BookOpenRoute extends MaterialPageRoute<void> {
   final Book book;
   final ReaderOpenTarget? openTarget;
   final List<BookChapter> initialChapters;
+
+  /// 有聲書打開後要不要出聲，見 [AudiobookPage.play]。
+  final bool playAudio;
 
   @override
   bool get popGestureEnabled => book.bookKind == BookSourceKind.audio;

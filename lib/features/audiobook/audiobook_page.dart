@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
@@ -14,11 +16,15 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/about/app_log_page.dart';
+import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
@@ -27,6 +33,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -43,7 +50,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
-/// 有聲書播放器（`docs/design/audiobook.md`「播放器」）：集數清單是主體，
+/// 有聲書播放器：集數清單是主體，
 /// 控制在底部的浮動玻璃膠囊，膠囊上方是倍速、定時、播放模式三顆圓鈕。
 /// 畫面只看 [AudiobookPlayer]，離開這頁照樣在播。
 class AudiobookPage extends StatefulWidget {
@@ -51,6 +58,7 @@ class AudiobookPage extends StatefulWidget {
     super.key,
     required this.book,
     this.chapterIndex,
+    this.play = true,
     this.player,
   });
 
@@ -58,6 +66,10 @@ class AudiobookPage extends StatefulWidget {
 
   /// 從目錄點了某一集時是那一集、從頭播；null 時接著上次聽的地方。
   final int? chapterIndex;
+
+  /// 打開就接著播；false（從桌面捷徑進來）停在上次的地方等使用者按播放。
+  /// 這本書本來就在播時照樣播著。
+  final bool play;
 
   /// 測試換成自己的播放器；平常是 [AudiobookPlayer.instance]。
   final AudiobookPlayer? player;
@@ -91,7 +103,15 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 這一頁跳出、還在畫面上的失敗提示；提示掛在整個 App 共用的那一層，
   /// 離開這一頁時要自己收掉。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _notice;
+  NoticeHandle? _notice;
+
+  /// 這次失敗是不是因為手機沒有網路；只記這一頁開著時的失敗。
+  final OfflineFailures _offline = OfflineFailures();
+  AudiobookFailure? _seenFailure;
+
+  /// 失敗後離開過 App（關螢幕、切到別的 App）：網路回來重新載入時不接著出聲。
+  bool _leftSinceFailure = false;
+  late final AppLifecycleListener _lifecycle;
 
   /// 播放器不影響階段的提示（例如通話中按播放沒出聲）。
   late final StreamSubscription<String> _notices;
@@ -101,7 +121,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 畫面上那則問要不要跳的提示，與彈出時按過的次數；按了播放、暫停、
   /// 拖動或換集就收起。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _suggestionNotice;
+  NoticeHandle? _suggestionNotice;
   int? _suggestionInteractions;
 
   @override
@@ -109,11 +129,18 @@ class _AudiobookPageState extends State<AudiobookPage> {
     super.initState();
     // 進來之前就留著的失敗不再跳一次；按播放重試又失敗才跳。
     _noticedError = _playbackError;
+    _seenFailure = _player.failure;
+    _lifecycle = AppLifecycleListener(onHide: () => _leftSinceFailure = true);
     _notices = _player.notices.listen(_showNotice);
     _suggestions = _player.progressSuggestions.listen(_showProgressSuggestion);
     // 點書當下就開始抓雲端進度，換頁動畫播完才開書，多賺動畫的時間。
     if (widget.chapterIndex == null) _player.prefetchProgress(widget.book);
     _player.addListener(_onPlayerChanged);
+    // 提示跳出來之後系統才說沒有網路：換一則說明。
+    _offline.addListener(() {
+      _noticedError = null;
+      _onPlayerChanged();
+    });
     unawaited(_start());
   }
 
@@ -122,15 +149,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
     if (!mounted) return;
     _hideProgressSuggestion();
     _suggestionInteractions = _player.interactions;
-    _showNotice(
+    _suggestionNotice = AppNotice.of(context).syncHint(
       suggestion.message,
-      action: SnackBarAction(
+      action: (
         label: context.ui('跳過去'),
         onPressed: () => unawaited(suggestion.jump()),
       ),
-      duration: const Duration(seconds: 6),
+      resume: false,
     );
-    _suggestionNotice = _notice;
   }
 
   void _hideProgressSuggestion() {
@@ -153,16 +179,19 @@ class _AudiobookPageState extends State<AudiobookPage> {
         when _player.interactions != interactions) {
       _hideProgressSuggestion();
     }
+    _syncOffline();
     final error = _playbackError;
     if (error == _noticedError) return;
     _noticedError = error;
     if (error == null || !mounted) return;
     final remedy = SourceFailureRemedy.of(error, _player.source);
     _showNotice(
-      error,
+      remedy == null && _offline.isOffline(_failedPlace)
+          ? offlineNotice
+          : error,
       action: remedy == null
           ? null
-          : SnackBarAction(
+          : (
               label: context.ui(remedy.label),
               onPressed: () {
                 if (mounted) unawaited(_runRemedy(context, remedy));
@@ -171,32 +200,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
     );
   }
 
-  /// 跳一則提示；新的蓋掉還在畫面上的那一則。
-  void _showNotice(
-    String message, {
-    SnackBarAction? action,
-    Duration duration = const Duration(seconds: 4),
-  }) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
-    final notice = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        persist: false,
-        duration: duration,
-        action: action,
-      ),
-    );
-    _notice = notice;
-    unawaited(
-      notice.closed.then<void>((_) {
-        if (identical(_notice, notice)) _notice = null;
-        if (identical(_suggestionNotice, notice)) {
-          _suggestionNotice = null;
-          _suggestionInteractions = null;
-        }
-      }),
-    );
+  void _showNotice(String message, {NoticeAction? action}) {
+    if (mounted) _notice = AppNotice.of(context).show(message, action: action);
   }
 
   /// 這本書某一集播不出來的原因；整本打不開由狀態畫面顯示，不算在這裡。
@@ -204,6 +209,31 @@ class _AudiobookPageState extends State<AudiobookPage> {
       _player.isCurrent(widget.book) && _player.phase == AudiobookPhase.failed
       ? _player.error
       : null;
+
+  /// 這本書現在失敗的地方：整本打不開，或哪一集；沒有失敗是 null。
+  Object? get _failedPlace =>
+      !_player.isCurrent(widget.book) || _player.failure == null
+      ? null
+      : _player.phase == AudiobookPhase.openFailed
+      ? 'open'
+      : _player.chapterIndex;
+
+  /// 記下新的一次失敗；播得出來了就清掉。
+  void _syncOffline() {
+    final failure = _player.failure;
+    if (_player.playing || _player.phase == AudiobookPhase.paused) {
+      _offline.clear();
+    }
+    if (identical(failure, _seenFailure)) return;
+    _seenFailure = failure;
+    final place = _failedPlace;
+    if (failure == null || place == null) return;
+    _offline.failed(place, network: failure.network);
+    _leftSinceFailure = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused => true,
+      _ => false,
+    };
+  }
 
   /// 登入或驗證回來：有錯就重試（[_retry]）。
   Future<void> _runRemedy(
@@ -213,12 +243,13 @@ class _AudiobookPageState extends State<AudiobookPage> {
     if (await remedy.run(context) && mounted) _retry();
   }
 
-  /// 重試：打不開就重開這本書；不然重播，[AudiobookPlayer.play] 會重載
-  /// 失敗的那一集。播放器已經換成別本書時不動它。
+  /// 重試：打不開就照原本的方式重開這本書，本來就不出聲的（從桌面捷徑進來）
+  /// 開好停著；不然重播，[AudiobookPlayer.play] 會重載失敗的那一集。播放器
+  /// 已經換成別本書時不動它。
   void _retry() {
     if (!_player.isCurrent(widget.book)) return;
     if (_player.phase == AudiobookPhase.openFailed) {
-      unawaited(_player.open(widget.book, chapterIndex: widget.chapterIndex));
+      unawaited(_player.retryFailed(resume: true));
     } else {
       unawaited(_player.play());
     }
@@ -231,7 +262,13 @@ class _AudiobookPageState extends State<AudiobookPage> {
     await TransitionSettled.entered(context);
     if (!mounted) return;
     setState(() => _entered = true);
-    unawaited(_player.open(widget.book, chapterIndex: widget.chapterIndex));
+    unawaited(
+      _player.open(
+        widget.book,
+        chapterIndex: widget.chapterIndex,
+        play: widget.play,
+      ),
+    );
     unawaited(_loadDownloaded());
     _downloads = AppEventBus().onName(AppEventBus.upBookshelf).listen((event) {
       if (event.data == widget.book.bookUrl) unawaited(_loadDownloaded());
@@ -255,6 +292,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   void dispose() {
     _player.removeListener(_onPlayerChanged);
+    _lifecycle.dispose();
+    _offline.dispose();
     unawaited(_notices.cancel());
     unawaited(_suggestions.cancel());
     _suggestionNotice?.close();
@@ -288,7 +327,17 @@ class _AudiobookPageState extends State<AudiobookPage> {
             ),
             body: Stack(
               children: [
-                Positioned.fill(child: _buildBody(context, book)),
+                Positioned.fill(
+                  child: OfflineRetry(
+                    failures: _offline,
+                    place: _failedPlace,
+                    onRetry: () => unawaited(
+                      _player.retryFailed(resume: !_leftSinceFailure),
+                    ),
+                    builder: (context, offline) =>
+                        _buildBody(context, book, offline: offline),
+                  ),
+                ),
                 Positioned(
                   left: 0,
                   right: 0,
@@ -370,9 +419,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         if (url == null) return;
         await Clipboard.setData(ClipboardData(text: url));
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: UiText('已複製音訊網址')));
+        AppNotice.of(context).show('已複製音訊網址');
       case _MoreAction.editSource:
         if (source == null) return;
         await Navigator.of(context).push<bool>(
@@ -395,6 +442,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
       operationQuiescer: (oldBook) =>
           DownloadService().quiesceForSourceSwitch(oldBook),
       assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+      keepShelfDownloaded: (bookUrl) =>
+          DownloadService().keepShelfBookDownloaded(bookUrl),
     );
     final prepared = await ChangeSourceSheet.showForSwitch(
       context: context,
@@ -422,7 +471,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 目錄還沒到時畫骨架，到了照骨架換場換成清單（ADR 0024）；頁首下的書
   /// 資訊開頁就有，兩層一樣，換場時看不出來。
-  Widget _buildBody(BuildContext context, Book book) {
+  Widget _buildBody(BuildContext context, Book book, {required bool offline}) {
     final current = _player.isCurrent(widget.book);
     final chapters = current ? _player.chapters : const <BookChapter>[];
     final error = current && _player.phase == AudiobookPhase.openFailed
@@ -430,31 +479,21 @@ class _AudiobookPageState extends State<AudiobookPage> {
         : null;
     if (error != null) {
       final padding = MediaQuery.paddingOf(context);
-      final remedy = SourceFailureRemedy.of(error, _player.source);
-      final retry = AppStateAction(
-        label: '重試',
-        icon: Icons.refresh,
-        onPressed: _retry,
-      );
       return Padding(
         padding: EdgeInsets.only(
           top: _headerTop(context),
-          bottom: _ControlDock.height + padding.bottom,
+          bottom: _ControlDock.heightOf(context) + padding.bottom,
         ),
-        child: AppStateView(
-          icon: Icons.error_outline,
-          title: '有聲書打不開',
-          description: error,
-          tone: AppStateTone.error,
-          // 有解法（登入、前往驗證）時排第一，重試退成次要。
-          primaryAction: remedy == null
-              ? retry
-              : AppStateAction(
-                  label: remedy.label,
-                  icon: remedy.icon,
-                  onPressed: () => unawaited(_runRemedy(context, remedy)),
-                ),
-          secondaryAction: remedy == null ? null : retry,
+        child: RemedyOrRetry(
+          remedy: SourceFailureRemedy.of(error, _player.source),
+          onRetry: _retry,
+          builder: (_, first) => AppStateView(
+            icon: Icons.error_outline_rounded,
+            title: offline ? offlineTitle : '有聲書打不開',
+            description: offline ? offlineHint : error,
+            tone: AppStateTone.error,
+            actions: [first],
+          ),
         ),
       );
     }
@@ -466,7 +505,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
     );
   }
 
-  /// 清單的骨架：書資訊照真的畫，每集一列一條；捲到和清單一樣的位置。
+  /// 清單的骨架：書資訊照真的畫，只留已知集數的列框；捲到和清單一樣的位置。
   Widget _buildSkeleton(BuildContext context, Book book) {
     final count = math.max(book.totalChapterNum, 1);
     final index = (widget.chapterIndex ?? book.chapterIndex).clamp(
@@ -483,23 +522,16 @@ class _AudiobookPageState extends State<AudiobookPage> {
         ),
         physics: const NeverScrollableScrollPhysics(),
         rows: SliverFixedExtentList(
-          itemExtent: _rowExtent,
+          itemExtent: _rowExtentOf(context),
           delegate: SliverChildBuilderDelegate(
-            (context, i) => _SkeletonSlice(
-              index: i,
-              count: count,
-              child: _EpisodeSkeletonRow(widthFactor: _skeletonWidths[i % 4]),
-            ),
-            childCount: count,
+            (context, i) => _SkeletonSlice(index: i, count: count),
+            childCount: book.totalChapterNum.clamp(0, count),
             addRepaintBoundaries: false,
           ),
         ),
       ),
     );
   }
-
-  /// 還不知道集名多長：輪流用幾種長度（同書架沒記下書名時）。
-  static const _skeletonWidths = [0.42, 0.3, 0.36, 0.26];
 
   Widget _buildList(
     BuildContext context,
@@ -520,10 +552,11 @@ class _AudiobookPageState extends State<AudiobookPage> {
       episodes: chapters.where((c) => !c.isVolume).length,
       controller: scroll,
       rows: SliverFixedExtentList(
-        itemExtent: _rowExtent,
+        itemExtent: _rowExtentOf(context),
         delegate: SliverChildBuilderDelegate((context, i) {
           final chapter = chapters[i];
           return _sliceOf(
+            context,
             i,
             chapters.length,
             chapter.isVolume
@@ -541,13 +574,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
                     ),
                     // 付費章節不放，只提示（ADR 0057）。
                     onTap: chapter.isLocked
-                        ? () => ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              const SnackBar(
-                                content: UiText(lockedChapterNotice),
-                              ),
-                            )
+                        ? () => AppNotice.of(context).show(lockedChapterNotice)
                         : () => unawaited(_player.playChapter(i)),
                   ),
           );
@@ -557,17 +584,21 @@ class _AudiobookPageState extends State<AudiobookPage> {
   }
 
   /// 每列一樣高（含上方的分隔線），清單排好前就算得出正在播的那集在哪裡。
-  static const double _rowExtent = _EpisodeRow.height + AppGlass.hairline;
+  static double _rowExtentOf(BuildContext context) =>
+      _EpisodeRow.heightOf(context) + AppGlass.hairline;
 
   /// 分組卡片裡的第 [i] 列；第一列沒有分隔線，那一點高度補在列裡。
-  static Widget _sliceOf(int i, int count, Widget row) => GroupedSliceItem(
-    index: i,
-    count: count,
-    child: SizedBox(
-      height: i == 0 ? _rowExtent : _EpisodeRow.height,
-      child: row,
-    ),
-  );
+  static Widget _sliceOf(BuildContext context, int i, int count, Widget row) =>
+      GroupedSliceItem(
+        index: i,
+        count: count,
+        child: SizedBox(
+          height: i == 0
+              ? _rowExtentOf(context)
+              : _EpisodeRow.heightOf(context),
+          child: row,
+        ),
+      );
 
   Widget _scrollView(
     BuildContext context, {
@@ -597,7 +628,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
         rows,
         SliverToBoxAdapter(
           child: SizedBox(
-            height: _ControlDock.height + MediaQuery.paddingOf(context).bottom,
+            height:
+                _ControlDock.heightOf(context) +
+                MediaQuery.paddingOf(context).bottom,
           ),
         ),
       ],
@@ -625,15 +658,18 @@ class _AudiobookPageState extends State<AudiobookPage> {
         _headerTop(context) +
         _BookHeader.heightOf(context, book) +
         AppGrouped.sectionGap;
-    final rowTop = listTop + index * _rowExtent;
+    final rowExtent = _rowExtentOf(context);
+    final rowTop = listTop + index * rowExtent;
     final visibleTop = _headerTop(context);
     final visibleBottom =
-        media.size.height - _ControlDock.height - media.padding.bottom;
-    if (rowTop + _rowExtent <= visibleBottom) return 0;
+        media.size.height -
+        _ControlDock.heightOf(context) -
+        media.padding.bottom;
+    if (rowTop + rowExtent <= visibleBottom) return 0;
     final end =
         listTop +
-        count * _rowExtent +
-        _ControlDock.height +
+        count * rowExtent +
+        _ControlDock.heightOf(context) +
         media.padding.bottom;
     final target = rowTop - visibleTop - (visibleBottom - visibleTop) / 3;
     return target.clamp(0.0, math.max(0.0, end - media.size.height));
@@ -697,7 +733,11 @@ class _BookHeader extends StatelessWidget {
       textScaler: scaler,
       maxLines: 2,
     )..layout(maxWidth: math.max(0, width));
-    final metaLine = scaler.scale(_metaStyle.fontSize!) * _metaStyle.height!;
+    // 畫出來的每一行都進位到整數。
+    final metaLine = AppTextStyles.lineHeightOf(
+      context,
+      _metaStyle,
+    ).ceilToDouble();
     final text = title.height + AppSpacing.xs + metaLine + 2 + metaLine;
     title.dispose();
     return math.max(coverHeight, text);
@@ -797,15 +837,10 @@ class _BookHeader extends StatelessWidget {
 /// `Material` 與圓角裁切——骨架在換頁途中呼吸，每一列各一層會讓每一幀
 /// 都超過上限。
 class _SkeletonSlice extends StatelessWidget {
-  const _SkeletonSlice({
-    required this.index,
-    required this.count,
-    required this.child,
-  });
+  const _SkeletonSlice({required this.index, required this.count});
 
   final int index;
   final int count;
-  final Widget child;
 
   @override
   Widget build(BuildContext context) {
@@ -828,7 +863,7 @@ class _SkeletonSlice extends StatelessWidget {
               const SizedBox(height: AppGlass.hairline)
             else
               const InsetSeparator(indent: AppGrouped.rowPadding),
-            Expanded(child: child),
+            const Expanded(child: SizedBox.shrink()),
           ],
         ),
       ),
@@ -836,28 +871,9 @@ class _SkeletonSlice extends StatelessWidget {
   }
 }
 
-/// 集數清單骨架的一列：和 [_EpisodeRow] 同樣的內距與字樣，集名一條。
-class _EpisodeSkeletonRow extends StatelessWidget {
-  const _EpisodeSkeletonRow({required this.widthFactor});
-
-  final double widthFactor;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppGrouped.rowPadding),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: SkeletonLine(
-        style: AppTextStyles.bodyBase,
-        widthFactor: widthFactor,
-      ),
-    ),
-  );
-}
-
 enum _EpisodeState { finished, playing, paused, ahead }
 
-/// 集數清單的一列（列高 48）：右側只寫收聽狀態——聽完、聽到幾分幾秒、
+/// 集數清單的一列（列高 48，字放大時跟著長高）：右側只寫收聽狀態——聽完、聽到幾分幾秒、
 /// 正在播的音波圖示、已下載的小勾。
 class _EpisodeRow extends StatelessWidget {
   const _EpisodeRow({
@@ -869,6 +885,15 @@ class _EpisodeRow extends StatelessWidget {
   });
 
   static const double height = 48;
+
+  /// 每一列實際多高：集名與分卷標題（[GroupedRow]，一行字加上下內距）都放得
+  /// 下。清單照固定的列高換算捲動位置，所以先算好，不讓各列自己長高。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    MediaQuery.textScalerOf(context).scale(AppTextStyles.bodyBase.fontSize!) *
+            1.3 +
+        AppSpacing.md * 2,
+  );
 
   final BookChapter chapter;
   final _EpisodeState state;
@@ -911,7 +936,7 @@ class _EpisodeRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: height,
+          height: heightOf(context),
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppGrouped.rowPadding,
@@ -965,24 +990,38 @@ String formatPlayTime(Duration value) {
 
 /// 底部：膠囊上方的三顆圓鈕（倍速、定時、播放模式）與浮動玻璃膠囊（集名、
 /// 進度條、五顆控制鍵）。
+///
+/// 和閱讀選單同一套配色：清單的卡片和 App 的玻璃在淺色可以同色，用 App 的
+/// 玻璃會和底下的清單連成一片。
 class _ControlDock extends StatelessWidget {
   const _ControlDock({required this.player});
 
   /// 圓鈕、間距與膠囊的高度，清單底部讓出這麼多。
-  static const double height =
-      AppGlass.buttonSize + AppSpacing.md + _capsuleHeight + AppSpacing.sm;
-  static const double _capsuleHeight = 148;
+  static double heightOf(BuildContext context) =>
+      AppGlass.buttonSize +
+      AppSpacing.md +
+      _capsuleHeightOf(context) +
+      AppSpacing.sm;
+
+  /// 一般字級下膠囊高 148；集名與時間那兩行字放大多少，膠囊就跟著長多少，
+  /// 控制鍵才不會被擠出去。
+  static double _capsuleHeightOf(BuildContext context) {
+    double grown(TextStyle style) => math.max(
+      0,
+      AppTextStyles.lineHeightOf(context, style) -
+          style.fontSize! * style.height!,
+    );
+    return 148 + grown(AppTextStyles.uiMd) + grown(AppTextStyles.labelSm);
+  }
 
   final AudiobookPlayer player;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
+    final menuStyle = ReaderMenuStyle.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final tint = chrome.glassTint;
-    final accentMuted = scheme.primary.withValues(alpha: 0.16);
-    return Padding(
+    final tint = menuStyle.glassTintOf(context);
+    final dock = Padding(
       padding: EdgeInsets.fromLTRB(
         AppGrouped.margin,
         0,
@@ -1000,32 +1039,33 @@ class _ControlDock extends StatelessWidget {
                 label: '${_speedText(player.speed)}×',
                 tooltip: '倍速',
                 tint: tint,
-                color: scheme.onSurface,
+                color: menuStyle.foreground,
                 onPressed: () => _showSpeed(context),
               ),
               SleepTimerButton(
                 timer: player.sleepTimer,
                 tooltip: '定時',
                 tint: tint,
-                color: scheme.onSurface,
-                accent: scheme.primary,
-                accentMuted: accentMuted,
+                color: menuStyle.foreground,
+                accent: menuStyle.accent,
+                accentMuted: menuStyle.accentMuted,
                 onPressed: () => _showTimer(context),
               ),
               GlassIconButton(
                 icon: _modeIcon(player.mode),
                 tooltip: player.mode.label,
                 tint: tint,
-                color: scheme.onSurface,
+                color: menuStyle.foreground,
                 onPressed: player.cycleMode,
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.md),
           SizedBox(
-            height: _capsuleHeight,
+            height: _capsuleHeightOf(context),
             child: GlassSurface(
               borderRadius: AppRadius.cardXl,
+              tint: tint,
               grouped: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -1042,7 +1082,7 @@ class _ControlDock extends StatelessWidget {
                         translate: false,
                         maxLines: 1,
                         style: AppTextStyles.uiMd.copyWith(
-                          color: scheme.onSurface,
+                          color: menuStyle.foreground,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -1058,6 +1098,7 @@ class _ControlDock extends StatelessWidget {
         ],
       ),
     );
+    return DerivedTheme(derive: ReaderMenuStyle.menuThemeOf, child: dock);
   }
 
   static String _speedText(double speed) {
@@ -1084,8 +1125,8 @@ class _ControlDock extends StatelessWidget {
               NumberStepperRow(
                 label: '倍速',
                 value: player.speed,
-                min: 0.5,
-                max: 3,
+                min: AudiobookPlayer.minSpeed,
+                max: AudiobookPlayer.maxSpeed,
                 step: 0.25,
                 fractionDigits: 2,
                 trimZeroFraction: true,
@@ -1159,18 +1200,9 @@ class _ProgressBarState extends State<_ProgressBar> {
         return Column(
           children: [
             SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 4,
-                thumbShape: const RoundSliderThumbShape(
-                  enabledThumbRadius: 8,
-                  disabledThumbRadius: 8,
-                ),
-                overlayShape: SliderComponentShape.noOverlay,
-                activeTrackColor: scheme.primary,
-                inactiveTrackColor: scheme.onSurfaceVariant.withValues(
-                  alpha: 0.24,
-                ),
-                thumbColor: scheme.primary,
+              data: ReaderBottomMenu.sliderThemeOf(
+                context,
+                ReaderMenuStyle.of(context),
               ),
               child: SizedBox(
                 height: 28,
@@ -1228,11 +1260,15 @@ class _Controls extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     Widget button(IconData icon, String tooltip, VoidCallback? onPressed) =>
-        IconButton(
-          icon: Icon(icon, size: 28),
-          tooltip: tooltip,
-          color: scheme.onSurface,
-          onPressed: onPressed,
+        PressScaleButton(
+          builder: (_, states) => IconButton(
+            statesController: states,
+            style: PressScaleButton.style,
+            icon: Icon(icon, size: 28),
+            tooltip: tooltip,
+            color: scheme.onSurface,
+            onPressed: onPressed,
+          ),
         );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,

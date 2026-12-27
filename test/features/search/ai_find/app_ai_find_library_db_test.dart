@@ -15,10 +15,13 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/ai_find/app_ai_find_library.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../support/pending_searches.dart';
 
 /// 書籍詳情照書源給：[infos] 照書源網址，精確搜尋找回同一本。
 class _Sites extends BookSourceService {
@@ -54,6 +57,19 @@ class _Sites extends BookSourceService {
   ];
 }
 
+class _PausedWrites extends BookSourceDao {
+  _PausedWrites(super.db);
+  final started = Completer<Map<String, int>>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> updateRespondTimes(Map<String, int> times) async {
+    started.complete(times);
+    await release.future;
+    await super.updateRespondTimes(times);
+  }
+}
+
 /// 正式書庫接資料庫的那幾段：搜尋的時限與秘密、書架與閱讀紀錄。書源的搜尋
 /// 換成記憶體裡的 [SearchBookLoader]，不連網站。
 void main() {
@@ -65,12 +81,14 @@ void main() {
     await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
     registerDatabase(db);
+    await NetworkService().init(ephemeral: true);
     GetIt.instance.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
   });
 
   tearDown(() async {
+    await NetworkService().cookieJar.deleteAll();
     await db.close();
     await GetIt.instance.reset();
   });
@@ -81,7 +99,7 @@ void main() {
       bookSourceName: url,
       header: header,
     );
-    await getIt<BookSourceDao>().insertOrUpdateAll([source]);
+    await getIt<BookSourceDao>().upsertAll([source]);
     return source;
   }
 
@@ -100,22 +118,30 @@ void main() {
       'https://a.test',
       header: '{"Authorization":"Bearer token-abc-123456"}',
     );
+    await NetworkService().saveCookies(
+      'https://a.test/',
+      'sid=local-cookie-123',
+    );
+    final searches = PendingSearches();
+    addTearDown(searches.wait);
     final library = AppAiFindLibrary(
+      onSearchSettled: searches.track,
       scope: SearchScope(),
       searchLoader: (source, key, {cancelToken, page = 1}) async => [
         found(
           source.bookSourceUrl,
-          '海賊王之劍豪',
+          '星海王之劍豪',
           intro: '登入後才看得到 Bearer token-abc-123456',
         ),
       ],
     );
     final result = await library.search(
-      '海賊王',
+      '星海王',
       BookSourceKind.novel,
       CancelToken(),
     );
     expect(result.books, hasLength(1));
+    expect(library.secrets, contains('local-cookie-123'));
     expect(
       library.secrets,
       contains(contains('token-abc-123456')),
@@ -133,7 +159,7 @@ void main() {
       service: _Sites({
         'https://a.test': Book(
           bookUrl: 'https://a.test/x',
-          name: '獵魔人',
+          name: '獵影人',
           origin: 'https://a.test',
           kind: '玄幻',
           intro: '簡介',
@@ -142,7 +168,7 @@ void main() {
       }),
       secretsOf: (_) => secretsRead.future,
     );
-    final book = found('https://a.test', '獵魔人');
+    final book = found('https://a.test', '獵影人');
     final first = library.detail(book, CancelToken());
     await pumpEventQueue();
     Set<String>? secretsWhenSecondDone;
@@ -167,7 +193,7 @@ void main() {
       service: _Sites({
         'https://a.test': Book(
           bookUrl: 'https://a.test/x',
-          name: '獵魔人',
+          name: '獵影人',
           origin: 'https://a.test',
           kind: '玄幻',
           intro: '簡介',
@@ -177,7 +203,7 @@ void main() {
       secretsOf: (_) async => reads++ == 0 ? const {} : {'fresh-secret-123'},
     );
 
-    await library.detail(found('https://a.test', '獵魔人'), CancelToken());
+    await library.detail(found('https://a.test', '獵影人'), CancelToken());
 
     expect(library.secrets, contains('fresh-secret-123'));
   });
@@ -190,31 +216,31 @@ void main() {
     final sites = _Sites({
       'https://a.test': Book(
         bookUrl: 'https://a.test/x',
-        name: '獵魔人',
+        name: '獵影人',
         origin: 'https://a.test',
         kind: '玄幻',
       ),
       'https://b.test': Book(
         bookUrl: 'https://b.test/x',
-        name: '獵魔人',
+        name: '獵影人',
         origin: 'https://b.test',
-        intro: '穿越後獵魔',
+        intro: '穿越後獵影',
       ),
       'https://c.test': Book(
         bookUrl: 'https://c.test/x',
-        name: '獵魔人',
+        name: '獵影人',
         origin: 'https://c.test',
         intro: '別的簡介',
         wordCount: '120萬字',
       ),
     });
     final library = AppAiFindLibrary(scope: SearchScope(), service: sites);
-    final book = found('https://a.test', '獵魔人')
+    final book = found('https://a.test', '獵影人')
       ..origins.addAll(['https://b.test', 'https://c.test']);
     final detail = await library.detail(book, CancelToken());
     expect(detail.origin, 'https://a.test', reason: '還是主要書源那一本');
     expect(detail.kind, '玄幻');
-    expect(detail.intro, '穿越後獵魔', reason: '先補到的為準');
+    expect(detail.intro, '穿越後獵影', reason: '先補到的為準');
     expect(detail.wordCount, '120萬字');
     expect(sites.asked, ['https://a.test', 'https://b.test', 'https://c.test']);
   });
@@ -227,19 +253,19 @@ void main() {
     final sites = _Sites({
       'https://a.test': Book(
         bookUrl: 'https://a.test/x',
-        name: '海賊',
+        name: '星海',
         origin: 'https://a.test',
         intro: '航海冒險',
       ),
       'https://b.test': Book(
         bookUrl: 'https://b.test/x',
-        name: '海賊',
+        name: '星海',
         origin: 'https://b.test',
         wordCount: '300話',
       ),
     });
     final library = AppAiFindLibrary(scope: SearchScope(), service: sites);
-    final comic = found('https://a.test', '海賊')
+    final comic = found('https://a.test', '星海')
       ..type = BookType.image
       ..origins.add('https://b.test');
     final detail = await library.detail(comic, CancelToken());
@@ -251,24 +277,72 @@ void main() {
       'answers', () async {
     await addSource('https://fast.test');
     await addSource('https://stuck.test');
+    final writes = _PausedWrites(db);
+    await getIt.unregister<BookSourceDao>();
+    getIt.registerSingleton<BookSourceDao>(writes);
     final stuck = Completer<List<SearchBook>>();
+    late Future<void> settled;
+    var done = false;
     final library = AppAiFindLibrary(
       scope: SearchScope(),
+      onSearchSettled: (future) {
+        settled = future.whenComplete(() => done = true);
+      },
       searchLimit: const Duration(milliseconds: 200),
       searchLoader: (source, key, {cancelToken, page = 1}) =>
           source.bookSourceUrl == 'https://stuck.test'
           ? stuck.future
-          : Future.value([found(source.bookSourceUrl, '海賊王之劍豪')]),
+          : Future.value([found(source.bookSourceUrl, '星海王之劍豪')]),
     );
     final result = await library
-        .search('海賊王', BookSourceKind.novel, CancelToken())
+        .search('星海王', BookSourceKind.novel, CancelToken())
         .timeout(const Duration(seconds: 5));
-    expect(result.books.map((b) => b.name), ['海賊王之劍豪']);
+    expect(result.books.map((b) => b.name), ['星海王之劍豪']);
     expect(result.pending, 1);
     // 放行卡住的書源，等那次搜尋自己收尾（寫回書源回應時間）再關資料庫。
+    expect(done, isFalse);
     stuck.complete(const []);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final times = await writes.started.future;
+    expect(times, contains('https://fast.test'));
+    await Future<void>(() {});
+    expect(done, isFalse);
+    writes.release.complete();
+    await settled;
+    expect(done, isTrue);
+    expect(
+      (await writes.getByUrl('https://fast.test'))!.respondTime,
+      times['https://fast.test'],
+    );
   });
+
+  test(
+    'a failed response write reaches teardown after results return',
+    () async {
+      await addSource('https://fast.test');
+      final writes = _PausedWrites(db);
+      await getIt.unregister<BookSourceDao>();
+      getIt.registerSingleton<BookSourceDao>(writes);
+      final searches = PendingSearches();
+      final library = AppAiFindLibrary(
+        scope: SearchScope(),
+        onSearchSettled: searches.track,
+        searchLoader: (source, key, {cancelToken, page = 1}) async => [
+          found(source.bookSourceUrl, '星海王之劍豪'),
+        ],
+      );
+      final result = await library.search(
+        '星海王',
+        BookSourceKind.novel,
+        CancelToken(),
+      );
+      expect(result.books, hasLength(1));
+      await writes.started.future;
+      final failure = StateError('寫入失敗');
+      writes.release.completeError(failure);
+      await Future<void>(() {});
+      await expectLater(searches.wait(), throwsA(same(failure)));
+    },
+  );
 
   test('reading time of comics and audiobooks is matched by their record '
       'name; one only in the records keeps its kind', () async {
@@ -318,7 +392,7 @@ void main() {
       await getIt<BookDao>().upsertAll([
         Book(
           bookUrl: 'https://a.test/steal',
-          name: '偷香高手',
+          name: '夜行高手',
           author: '小刀',
           origin: 'https://a.test',
           originName: 'A 站',
@@ -343,7 +417,7 @@ void main() {
       final library = AppAiFindLibrary(scope: SearchScope());
       final shelf = await library.shelf();
       final byName = {for (final entry in shelf) entry.name: entry};
-      final steal = byName['偷香高手']!;
+      final steal = byName['夜行高手']!;
       expect(steal.category, '都市,後宮');
       expect(steal.intro, '穿越後的豔遇人生', reason: '不送使用者自己改寫的簡介');
       expect(steal.book?.bookUrl, 'https://a.test/steal');

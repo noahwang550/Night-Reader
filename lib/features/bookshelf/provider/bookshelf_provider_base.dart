@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
@@ -12,7 +11,6 @@ import 'package:night_reader/core/taxonomy/book_metadata_service.dart';
 import 'package:night_reader/core/taxonomy/book_taxonomy.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -60,13 +58,15 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   /// 清單（ADR 0037 策略一）。
   Future<void> loadBooksQuietly();
 
+  /// [shelf] 照目前的排序方式排好的新清單。
+  @protected
+  List<Book> sortedBooks(List<Book> shelf);
+
   /// 進行中的讀取（[loadBooks]）都讀完時完成；沒有在讀時馬上完成。要等
   /// 「書架讀完」的地方等這個，不等通知：讀回來的書沒變時不通知。
   Future<void> get loaded;
 
   final BookDao bookDao = getIt<BookDao>();
-  final BookSourceDao sourceDao = getIt<BookSourceDao>();
-  final BookSourceService service = BookSourceService();
   final ChapterDao chapterDao = getIt<ChapterDao>();
 
   /// 書架分組的資料存取；沒有註冊時（部分只驗書架的測試）當成沒有分組。

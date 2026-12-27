@@ -6,7 +6,7 @@ import 'package:night_reader/core/engine/parsers/analyze_by_xpath.dart';
 void main() {
   const html = '''
 <div id="list">
-  <h2 class="t">書名：斗羅大陸</h2>
+  <h2 class="t">書名：星羅大陸</h2>
   <ul class="toc">
     <li class="c a"><a href="/1.html" title="一">第1章 開始</a><span>2024-01-02</span></li>
     <li class="c"><a href="/2.html" title="二">第2章 風起</a><span>共 1234 字</span></li>
@@ -23,6 +23,14 @@ void main() {
       expect(list('//li[last()-1]/a/text()'), ['第2章 風起']);
       expect(list('//li[first()]/a/text()'), ['第1章 開始']);
       expect(list('//li[-1]/a/text()'), ['第3章 雲湧']);
+    });
+
+    test('node()：有子元素或自己的文字才算（JsoupXpath 遇到自己的文字會出錯，夜讀放寬）', () {
+      const page = '<ul><li><b>甲</b></li><li>乙</li><li></li></ul>';
+      final rule = AnalyzeByXPath(page);
+      expect(rule.getStringList('count(//li[node()])'), ['2']);
+      expect(rule.getStringList('//li[node()]/b/text()'), ['甲']);
+      expect(rule.getStringList('//li[not(node())]/b/text()'), isEmpty);
     });
 
     test('count()、string-length()、contains()、starts-with()、not()', () {
@@ -74,17 +82,17 @@ void main() {
     });
 
     test('substring 一族', () {
-      expect(list('//h2/substring(text(),3)'), ['：斗羅大陸']);
+      expect(list('//h2/substring(text(),3)'), ['：星羅大陸']);
       expect(list('//h2/substring(text(),1,2)'), ['書名']);
       expect(list('//h2/substring-ex(text(),0,2)'), ['書名']);
-      expect(list("//h2/substring-after(text(),'：')"), ['斗羅大陸']);
+      expect(list("//h2/substring-after(text(),'：')"), ['星羅大陸']);
       expect(list("//h2/substring-before(text(),'：')"), ['書名']);
       expect(list("//li[1]/a/substring-after-last(@href,'/')"), ['1.html']);
       expect(list("//li[1]/a/substring-before-last(@href,'.')"), ['/1']);
     });
 
     test('整段是 concat()、sum()', () {
-      expect(list("concat(//h2/text(),'!')"), ['書名：斗羅大陸!']);
+      expect(list("concat(//h2/text(),'!')"), ['書名：星羅大陸!']);
       expect(list('sum(//li/span/num())'), ['3258']);
     });
   });
@@ -103,7 +111,7 @@ void main() {
 
     test('preceding:: 是自己與祖先前面的兄弟', () {
       expect(list('//li[3]/preceding::li/a/text()'), ['第2章 風起', '第1章 開始']);
-      expect(list('//ul/preceding::h2/text()'), ['書名：斗羅大陸']);
+      expect(list('//ul/preceding::h2/text()'), ['書名：星羅大陸']);
     });
 
     test('attribute::', () {

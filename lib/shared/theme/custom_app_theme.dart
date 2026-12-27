@@ -28,44 +28,17 @@ ThemeData buildAppTheme(
     );
   }
   colors = colors.withContrast(contrast.factor);
-  // 淺色模式的提示訊息是深底，動作字取深色配色的主色才看得清楚。
-  final inversePrimary = style
-      .paletteFor(
-        brightness == Brightness.light ? Brightness.dark : Brightness.light,
-        accent,
-      )
-      .primary;
-  final primaryContainer = Color.alphaBlend(
-    colors.primary.withValues(
-      alpha: brightness == Brightness.light ? 0.14 : 0.24,
-    ),
-    colors.surface,
-  );
-  final secondaryContainer = Color.alphaBlend(
-    colors.secondary.withValues(
-      alpha: brightness == Brightness.light ? 0.13 : 0.22,
-    ),
-    colors.surface,
-  );
-
   final scheme =
-      ColorScheme.fromSeed(
-        seedColor: colors.primary,
-        brightness: brightness,
+      _withSurfaceRoles(
+        ColorScheme.fromSeed(seedColor: colors.primary, brightness: brightness),
+        colors,
       ).copyWith(
         primary: colors.primary,
         onPrimary: colors.onPrimary,
-        primaryContainer: primaryContainer,
         onPrimaryContainer: colors.text,
         secondary: colors.secondary,
-        secondaryContainer: secondaryContainer,
         onSecondaryContainer: colors.text,
-        surface: colors.surface,
         onSurface: colors.text,
-        onSurfaceVariant: colors.textMuted,
-        outline: colors.border,
-        outlineVariant: colors.border.withValues(alpha: 0.72),
-        inversePrimary: inversePrimary,
         // 危險色用設計的赭石（同 context.danger），不用 Material 預設紅。
         error: brightness == Brightness.light
             ? AppPalette.rust
@@ -100,7 +73,9 @@ ThemeData buildAppTheme(
     textPrimary: colors.text,
     textSecondary: colors.textMuted,
     border: colors.border,
-    inversePrimary: inversePrimary,
+    selectedPill: colors.selectedPill,
+    noticeTone: colors.noticeTones?.page,
+    contrast: colors.contrast,
     glassStrength: glassStrength,
   );
 
@@ -127,13 +102,13 @@ ThemeData buildAppTheme(
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       elevation: 0,
-      backgroundColor: chrome.toastBackground,
-      actionTextColor: chrome.toastAction,
-      closeIconColor: chrome.toastForeground,
+      // 底色、字色與按鈕色照提示浮在哪一層上，由 `AppNotice` 畫。
       contentTextStyle: AppTextStyles.uiMd
-          .copyWith(color: chrome.toastForeground, fontWeight: FontWeight.w400)
+          .copyWith(fontWeight: FontWeight.w400)
           .merge(fonts.bodyMedium),
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardLg),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
       insetPadding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
         AppSpacing.sm,
@@ -171,11 +146,6 @@ ThemeData buildAppTheme(
       space: 1,
       color: colors.border,
     ),
-    // outline 是髮絲分隔線色，當按鈕外框對頁面底只有約 1.3:1；外框按鈕
-    // 改用主色框線。
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(side: BorderSide(color: colors.primary)),
-    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surface,
@@ -201,7 +171,13 @@ TextTheme _uiFonts(String? uiFont) {
       .black;
   TextStyle font(TextStyle? style) => TextStyle(
     fontFamily: AppTextStyles.punctuationFontFamily,
-    fontFamilyFallback: [?(uiFont ?? style?.fontFamily)],
+    // Android 的介面和正文用同一個平台預設字族，避免指定固定的西文字型。
+    fontFamilyFallback: [
+      ?(uiFont ??
+          (defaultTargetPlatform == TargetPlatform.android
+              ? 'sans-serif'
+              : style?.fontFamily)),
+    ],
   );
   return TextTheme(
     displayLarge: font(platform.displayLarge),
@@ -238,22 +214,8 @@ ThemeData sheetThemeOf(ThemeData base) {
     return base;
   }
   final colors = palette.raisedForSheet();
-  final scheme = base.colorScheme;
   return base.copyWith(
-    colorScheme: scheme.copyWith(
-      primaryContainer: Color.alphaBlend(
-        colors.primary.withValues(alpha: 0.24),
-        colors.surface,
-      ),
-      secondaryContainer: Color.alphaBlend(
-        colors.secondary.withValues(alpha: 0.22),
-        colors.surface,
-      ),
-      surface: colors.surface,
-      onSurfaceVariant: colors.textMuted,
-      outline: colors.border,
-      outlineVariant: colors.border.withValues(alpha: 0.72),
-    ),
+    colorScheme: _withSurfaceRoles(base.colorScheme, colors),
     scaffoldBackgroundColor: colors.background,
     cardTheme: base.cardTheme.copyWith(color: colors.surface),
     bottomSheetTheme: base.bottomSheetTheme.copyWith(
@@ -269,16 +231,32 @@ ThemeData sheetThemeOf(ThemeData base) {
         if (extension is! AppChrome) extension,
       AppChrome.derive(
         brightness: base.brightness,
-        primary: scheme.primary,
+        primary: base.colorScheme.primary,
         background: colors.background,
         surface: colors.surface,
         bar: colors.bar,
         textPrimary: colors.text,
         textSecondary: colors.textMuted,
         border: colors.border,
-        inversePrimary: scheme.inversePrimary,
+        noticeTone: colors.noticeTones?.page,
+        contrast: palette.contrast,
         glassStrength: chrome.glassStrength,
       ),
     ],
+  );
+}
+
+/// 卡片、淡底色塊與框線照 [colors] 的底色調，深色時淡底濃一點。
+ColorScheme _withSurfaceRoles(ColorScheme scheme, StylePalette colors) {
+  final light = scheme.brightness == Brightness.light;
+  Color container(Color role, double alpha) =>
+      Color.alphaBlend(role.withValues(alpha: alpha), colors.surface);
+  return scheme.copyWith(
+    primaryContainer: container(colors.primary, light ? 0.14 : 0.24),
+    secondaryContainer: container(colors.secondary, light ? 0.13 : 0.22),
+    surface: colors.surface,
+    onSurfaceVariant: colors.textMuted,
+    outline: colors.border,
+    outlineVariant: colors.border.withValues(alpha: 0.72),
   );
 }

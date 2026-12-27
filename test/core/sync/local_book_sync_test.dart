@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/comic_reader/comic_test_pages.dart';
 import '../../support/sync_store_blobs.dart';
+import '../../support/path_providers.dart';
 
 /// 記在記憶體裡的同步空間；版本是寫入次數。
 class _MemoryStore with SyncStoreBlobs implements SyncStore {
@@ -55,6 +56,9 @@ class _MemoryStore with SyncStoreBlobs implements SyncStore {
   /// 傳原檔前先跑它，拿到這次傳輸的取消訊號（模擬網路慢、傳到一半）。
   Future<void> Function(String name, Future<void>? cancel)? beforeTransfer;
 
+  /// 下載時檔案收進哪裡。
+  final List<String> receivedAt = [];
+
   @override
   Future<void> upload(String name, String path, {Future<void>? cancel}) async {
     await beforeTransfer?.call(name, cancel);
@@ -69,6 +73,7 @@ class _MemoryStore with SyncStoreBlobs implements SyncStore {
     required String tooLarge,
     Future<void>? cancel,
   }) async {
+    receivedAt.add(path);
     await beforeTransfer?.call(name, cancel);
     return super.download(
       name,
@@ -100,26 +105,10 @@ class _MemoryStore with SyncStoreBlobs implements SyncStore {
       : SyncDocument.decode(files[LocalBookSync.fileName]!.$1).records;
 }
 
-/// 一台手機自己的 App 資料夾（本地書、封面、上次同步的紀錄）。
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
-
 class _Phone {
   _Phone(this.store, this.root)
     : db = AppDatabase.forTesting(NativeDatabase.memory()),
-      paths = _Paths(root.path) {
+      paths = RootPaths(root.path) {
     books = BookDao(db);
     chapters = ChapterDao(db);
     bases = SyncBaseStorage(
@@ -145,7 +134,7 @@ class _Phone {
   final _MemoryStore store;
   final Directory root;
   final AppDatabase db;
-  final _Paths paths;
+  final RootPaths paths;
   late final BookDao books;
   late final ChapterDao chapters;
   late final SyncBaseStorage bases;
@@ -154,13 +143,13 @@ class _Phone {
   /// 之後的檔案操作用這台的 App 資料夾。
   void use() => PathProviderPlatform.instance = paths;
 
-  LocalBookSync localBooks() {
+  LocalBookSync localBooks({ChapterDao? chapterDao}) {
     use();
     return LocalBookSync(
       store: store,
       bases: bases,
       bookDao: books,
-      chapterDao: chapters,
+      chapterDao: chapterDao ?? chapters,
       storage: BookStorageService(bookDao: books, chapterDao: chapters),
     );
   }
@@ -728,23 +717,33 @@ void main() {
       expect((await b.shelf()).single.charset, 'UTF-8');
     });
 
+    /// 每一話的圖照 [heights] 給的高度，話名可以和圖無關。
+    Future<Book> importNamed(
+      _Phone phone,
+      String folder,
+      Map<String, int> heights,
+    ) async {
+      phone.use();
+      final work = Directory(p.join(phone.root.path, 'picked', folder, '夜行'));
+      for (final MapEntry(key: name, value: height) in heights.entries) {
+        final dir = Directory(p.join(work.path, name))
+          ..createSync(recursive: true);
+        File(p.join(dir.path, '1.png'))
+            .writeAsBytesSync(stripedPng(4, height, 0x102030, 0x405060));
+      }
+      return (await LocalComicService(
+        bookDao: phone.books,
+        chapterDao: phone.chapters,
+      ).importPath(work.path))!;
+    }
+
     test('a local comic goes up one chapter file each, joins the other '
         'shelf, and a chapter added later reaches the same book there '
         '(ADR 0052)', () async {
-      Future<Book> importComic(_Phone phone, List<String> chapterNames) async {
-        phone.use();
-        final work = Directory(p.join(phone.root.path, 'picked', '夜行'));
-        for (final (i, name) in chapterNames.indexed) {
-          final dir = Directory(p.join(work.path, name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png'))
-              .writeAsBytesSync(stripedPng(4, 10 + i, 0x102030, 0x405060));
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(work.path))!;
-      }
+      Future<Book> importComic(_Phone phone, List<String> chapterNames) =>
+          importNamed(phone, '', {
+            for (final (i, name) in chapterNames.indexed) name: 10 + i,
+          });
 
       final mine = await importComic(a, ['第1話', '第2話']);
       final upload = await a.localBooks().plan();
@@ -803,23 +802,10 @@ void main() {
 
     group('local comics imported on both phones', () {
       /// 每一話的圖照話名決定，兩台匯入同一話就是同一個檔。
-      Future<Book> importComic(_Phone phone, List<String> chapterNames) async {
-        phone.use();
-        final work = Directory(
-          p.join(phone.root.path, 'picked', chapterNames.join()),
-        );
-        for (final name in chapterNames) {
-          final dir = Directory(p.join(work.path, '夜行', name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png')).writeAsBytesSync(
-            stripedPng(4, 10 + name.codeUnits[1], 0x102030, 0x405060),
-          );
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(p.join(work.path, '夜行')))!;
-      }
+      Future<Book> importComic(_Phone phone, List<String> chapterNames) =>
+          importNamed(phone, chapterNames.join(), {
+            for (final name in chapterNames) name: 10 + name.codeUnits[1],
+          });
 
       Future<void> sync(_Phone phone) async {
         final plan = await phone.localBooks().plan();
@@ -835,26 +821,6 @@ void main() {
               .map((c) => c.title),
           titles,
         );
-      }
-
-      /// 每一話的圖照 [heights] 給的高度，話名可以和圖無關。
-      Future<Book> importNamed(
-        _Phone phone,
-        String folder,
-        Map<String, int> heights,
-      ) async {
-        phone.use();
-        final work = Directory(p.join(phone.root.path, 'picked', folder, '夜行'));
-        for (final MapEntry(key: name, value: height) in heights.entries) {
-          final dir = Directory(p.join(work.path, name))
-            ..createSync(recursive: true);
-          File(p.join(dir.path, '1.png'))
-              .writeAsBytesSync(stripedPng(4, height, 0x102030, 0x405060));
-        }
-        return (await LocalComicService(
-          bookDao: phone.books,
-          chapterDao: phone.chapters,
-        ).importPath(work.path))!;
       }
 
       test('a chapter file missing here is downloaded back, not counted as '
@@ -1292,19 +1258,7 @@ void main() {
       await blocked.writeAsString('不是資料夾');
       final lostPath = p.join(blocked.path, '夜航.txt');
       final lostUrl = 'local://$lostPath';
-      final chapters = await b.chapters.getByBook(book.bookUrl);
-      await b.db.transaction(() async {
-        await b.books.deleteByUrl(book.bookUrl);
-        await b.books.upsert(progressed.copyWith(bookUrl: lostUrl));
-        await b.chapters.deleteByBook(book.bookUrl);
-        await b.chapters.insertChapters([
-          for (final chapter in chapters)
-            chapter.copyWith(
-              bookUrl: lostUrl,
-              url: '$lostUrl#${chapter.index}',
-            ),
-        ]);
-      });
+      await b.moveBook(progressed, lostUrl);
       File(LocalBookService.filePathOf(book)).deleteSync();
 
       final plan = await b.localBooks().plan();
@@ -1705,6 +1659,27 @@ void main() {
       );
     });
 
+    test('以前下載到一半留在本地書資料夾的 .part 檔，下次同步時清掉', () async {
+      final book = await a.import('甲.txt', '甲的內容\n');
+      final library = p.dirname(LocalBookService.filePathOf(book));
+      File(p.join(library, '乙.epub.part')).writeAsBytesSync([1]);
+      File(p.join(library, '丙 (2).txt.part')).writeAsBytesSync([2]);
+      // 漫畫資料夾裡的是匯入中的一話，不歸同步管。
+      final chapter = File(p.join(library, '漫畫', '00.cbz.part'))
+        ..createSync(recursive: true);
+
+      await a.localBooks().plan();
+
+      expect(
+        [
+          for (final file in Directory(library).listSync())
+            p.basename(file.path),
+        ]..sort(),
+        ['漫畫', '甲.txt'],
+      );
+      expect(chapter.existsSync(), isTrue);
+    });
+
     test('a book that fails is reported with the reason, the others go on, '
         'and it is sent again next time', () async {
       final first = await a.import('甲.txt', '甲的內容\n');
@@ -1754,6 +1729,131 @@ void main() {
       b.use();
       final dir = Directory(p.join(b.root.path, 'docs', 'InkpageBooks'));
       expect(dir.existsSync() ? dir.listSync() : const [], isEmpty);
+    });
+  });
+
+  group('下載的途中讀者自己匯入', () {
+    const other = '第一章 晨霧\n這是另一份。\n第二章 港口\n內容完全不同。\n';
+
+    String textOf(Book book) =>
+        File(LocalBookService.filePathOf(book)).readAsStringSync();
+
+    /// 這台放本地書原檔與同步暫存檔的資料夾裡還有的檔名。
+    List<String> filesOf(_Phone phone, List<String> folder) {
+      final dir = Directory(p.joinAll([phone.root.path, ...folder]));
+      if (!dir.existsSync()) return const [];
+      return [for (final file in dir.listSync()) p.basename(file.path)]..sort();
+    }
+
+    List<String> library(_Phone phone) =>
+        filesOf(phone, const ['docs', 'InkpageBooks']);
+    List<String> temp(_Phone phone) =>
+        filesOf(phone, const ['temp', 'local_book_sync']);
+
+    /// b 下載「夜航」的途中匯入 [content] 的「夜航.txt」。
+    Future<Book> Function() importWhileDownloading(String content) {
+      Book? own;
+      store.beforeTransfer = (_, _) async {
+        own ??= await b.import('夜航.txt', content);
+      };
+      return () async => (await b.books.getByUrl(own!.bookUrl))!;
+    }
+
+    setUp(() async {
+      await a.import('夜航.txt', _novel);
+      await a.syncLocalBooks();
+    });
+
+    test('同名、內容不同：兩本都在，各自的內容都對', () async {
+      final own = importWhileDownloading(other);
+
+      final result = await b.syncLocalBooks();
+
+      expect(result.failures, isEmpty);
+      expect(textOf(await own()), other);
+      final ownUrl = (await own()).bookUrl;
+      final synced = (await b.shelf()).singleWhere(
+        (book) => book.bookUrl != ownUrl,
+      );
+      expect(textOf(synced), _novel);
+      expect(synced.name, '夜航');
+      expect(library(b), ['夜航 (2).txt', '夜航.txt']);
+      expect(temp(b), isEmpty);
+    });
+
+    test('同一個檔：只有一本，原檔還在', () async {
+      final own = importWhileDownloading(_novel);
+
+      final result = await b.syncLocalBooks();
+
+      expect(result.failures, isEmpty);
+      expect((await b.shelf()).single.bookUrl, (await own()).bookUrl);
+      expect(textOf(await own()), _novel);
+      expect(library(b), ['夜航.txt']);
+      expect(temp(b), isEmpty);
+    });
+
+    test('下載的檔不完整：只丟掉暫存檔', () async {
+      final name = store.blobs.keys.single;
+      store.blobs[name] = Uint8List.fromList(gzip.encode('壞掉'.codeUnits));
+      final own = importWhileDownloading(other);
+
+      final result = await b.syncLocalBooks();
+
+      expect(result.failures.single.reason, '下載的原檔不完整，下次再試');
+      expect(textOf(await own()), other);
+      expect(library(b), ['夜航.txt']);
+      expect(temp(b), isEmpty);
+    });
+
+    test('下載中斷：只丟掉暫存檔', () async {
+      final own = importWhileDownloading(other);
+      store.failingBlobs[store.blobs.keys.single] =
+          const SyncStoreException.file('連線中斷');
+
+      final result = await b.syncLocalBooks();
+
+      expect(result.failures.single.reason, '連線中斷');
+      expect(textOf(await own()), other);
+      expect(library(b), ['夜航.txt']);
+      expect(temp(b), isEmpty);
+    });
+
+    test('兩種格式都收進同步的暫存資料夾：App 途中被關掉，下次同步會清', () async {
+      final epub = 'e' * 64;
+      store.files[LocalBookSync.fileName] = (
+        SyncDocument({
+          ...store.records,
+          epub: SyncRecord(
+            time: 1,
+            data: const {'name': '霧', 'author': '某人', 'ext': 'epub'},
+          ),
+        }).encode(),
+        2,
+      );
+
+      await b.syncLocalBooks();
+
+      expect(store.receivedAt, hasLength(2));
+      expect(
+        {for (final path in store.receivedAt) p.dirname(path)},
+        {p.join(b.root.path, 'temp', 'local_book_sync')},
+      );
+    });
+
+    test('加進書架失敗：讀者的檔不動，下次再下載', () async {
+      final own = importWhileDownloading(other);
+      final session = b.localBooks(chapterDao: _FailingChapterDao(b.db));
+
+      final result = await session.run(await session.plan());
+
+      expect(result.failures, hasLength(1));
+      expect((await b.shelf()).single.bookUrl, (await own()).bookUrl);
+      expect(textOf(await own()), other);
+      expect(library(b), ['夜航.txt']);
+      expect(temp(b), isEmpty);
+      expect((await b.syncLocalBooks()).failures, isEmpty);
+      expect(await b.shelf(), hasLength(2));
     });
   });
 

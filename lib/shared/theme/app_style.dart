@@ -58,18 +58,23 @@ enum AppStyle {
     light: StylePalette(
       brightness: Brightness.light,
       background: Color(0xFFDFD9CB),
-      surface: AppPalette.paper50,
-      bar: AppPalette.paper50,
+      surface: Color(0xFFFFFFFF),
+      bar: Color(0xFFFFFFFF),
       text: AppPalette.ink700,
       textMuted: AppPalette.ink300,
       border: AppPalette.paper400,
       primary: AppPalette.cinnabar,
       secondary: AppPalette.gold,
       readerBackground: AppPalette.paper100,
-      readerMenu: Color(0xFFD8D3C8),
+      readerMenu: FixedMenuColors.menuBackground,
       readerText: Color(0xFF2A241C),
       readerInfo: Color(0xFF6D675E),
       highlight: _amber,
+      fixedMenu: FixedMenuColors.warm,
+      brightnessColors: (
+        reached: FixedMenuColors.menuBackground,
+        unreached: Color(0xFFD8D3C8),
+      ),
     ),
     dark: StylePalette(
       brightness: Brightness.dark,
@@ -130,19 +135,28 @@ enum AppStyle {
     '牛皮',
     light: StylePalette(
       brightness: Brightness.light,
-      background: Color(0xFFD7C59B),
-      surface: Color(0xFFF4E7CC),
-      bar: Color(0xFFF4E7CC),
-      text: Color(0xFF2E2416),
-      textMuted: Color(0xFF6F5D40),
-      border: Color(0xFFDDD0B7),
-      primary: Color(0xFF86561C),
+      background: Color(0xFFF6E5C8),
+      surface: Color(0xFFFCF3E6),
+      bar: Color(0xFFFDF1DC),
+      text: Color(0xFF22150A),
+      textMuted: Color(0xFF6B5230),
+      border: Color(0xFFECE2D1),
+      primary: Color(0xFF7A5230),
       secondary: AppPalette.gold,
       readerBackground: Color(0xFFDDC090),
-      readerMenu: Color(0xFFB8A077),
+      readerMenu: FixedMenuColors.menuBackground,
       readerText: Color(0xFF3E3422),
       readerInfo: Color(0xFF55462D),
       highlight: _apricot,
+      selectedPill: Color(0xFFDEBC8F),
+      progressTrack: Color(0xFFE8D5B4),
+      fixedMenu: FixedMenuColors.warm,
+      brightnessColors: (reached: FixedMenuColors.menuCard, unreached: null),
+      noticeTones: (
+        page: Color(0xFFE8CDA8),
+        paper: FixedMenuColors.menuBackground,
+        menu: Color(0xFFCBA876),
+      ),
     ),
     dark: StylePalette(
       brightness: Brightness.dark,
@@ -197,7 +211,7 @@ enum AppStyle {
     ),
   ),
 
-  /// 閱讀紙與字照搬 Legado 內建的「微信读书」：淺色豆綠紙配近黑字，深色
+  /// 閱讀紙與字照搬 Legado 內建的豆綠閱讀主題：淺色豆綠紙配近黑字，深色
   /// 純黑配灰字。
   bean(
     '豆綠',
@@ -383,6 +397,13 @@ enum AppContrast {
       .firstWhere((c) => c.name == value, orElse: () => defaultContrast);
 }
 
+/// 亮度條兩段的顏色（[StylePalette.brightnessColors]）。
+typedef BrightnessColors = ({Color reached, Color? unreached});
+
+/// 底部提示的底色（[StylePalette.noticeTones]）：`page` 浮在 App 頁面與面板上，
+/// `paper` 浮在閱讀紙上，`menu` 是閱讀選單、目錄或閱讀器面板開著時。
+typedef NoticeTones = ({Color page, Color paper, Color menu});
+
 /// 一個風格在某個深淺下的完整配色。
 ///
 /// 以 [ThemeExtension] 掛在 App 主題上：閱讀器與選單一律經 [StylePalette.of]
@@ -406,7 +427,15 @@ class StylePalette extends ThemeExtension<StylePalette> {
     required this.readerInfo,
     required this.highlight,
     this.contrast = 1,
-  });
+    this.selectedPill,
+    this.progressTrack,
+    this.fixedMenu,
+    this.brightnessColors,
+    this.noticeTones,
+  }) : assert(
+         (fixedMenu == null) == (brightnessColors == null),
+         '亮度條的定色與共用選單配色一起給',
+       );
 
   final Brightness brightness;
 
@@ -435,7 +464,8 @@ class StylePalette extends ThemeExtension<StylePalette> {
   final Color readerText;
 
   /// 閱讀選單與閱讀器內面板的底色：色調照介面風格，和紙的明度差照
-  /// [AppLayers.readerMenuGap]，淺色比紙暗、深色比紙亮。
+  /// [AppLayers.readerMenuGap]，淺色比紙暗、深色比紙亮；有 [fixedMenu] 的
+  /// 風格是它的定色。
   final Color readerMenu;
 
   /// 閱讀器頁首／頁尾資訊列的文字與圖示。
@@ -444,14 +474,35 @@ class StylePalette extends ThemeExtension<StylePalette> {
   /// 朗讀高亮與選字反白選「跟隨主題」時的顏色（實際以設定的深淺疊上）。
   final Color highlight;
 
+  /// 分頁列與分段控制的選中膠囊；null 時分頁列照主色疊在卡片上、分段控制
+  /// 用卡片色（淺色）。
+  final Color? selectedPill;
+
+  /// 書架書卡進度線的底軌；null 時是分隔線色的一半不透明度。
+  final Color? progressTrack;
+
+  /// 閱讀選單、面板與「繼續閱讀」膠囊用的定色（[FixedMenuColors]）；
+  /// null 的風格照紙往暗（淺色）或往亮（深色）推算。有值時 [readerMenu]
+  /// 是它的 [FixedMenuColors.background]，[withText]、[withContrast] 不再
+  /// 重算選單色，閱讀選單的字、次要文字與分隔線也取它的。
+  final FixedMenuColors? fixedMenu;
+
+  /// 亮度條「到淺、沒到深」的兩個顏色，和 [fixedMenu] 一起給；自動亮度鈕用
+  /// `reached`，`unreached` 是 null 時沒到的那段和閱讀選單同色。整個是 null
+  /// 時亮度條照原本的畫法（到的那段深、加暗段用強調色）。
+  final BrightnessColors? brightnessColors;
+
+  /// 底部提示的定色（[NoticeTones]）；null 時照提示底下那一層往暗推算。
+  final NoticeTones? noticeTones;
+
   /// 層次對比：分層的明度差乘上這個倍數（[AppContrast]、[withContrast]）；
   /// 1 是 [AppLayers] 的原始數字。
   final double contrast;
 
   /// 疊在主色上的勾勾與文字：紙白、墨色中對主色對比較高的一個。
   Color get onPrimary =>
-      _contrast(AppPalette.paper50, primary) >=
-          _contrast(AppPalette.ink700, primary)
+      AppLayers.contrastRatio(AppPalette.paper50, primary) >=
+          AppLayers.contrastRatio(AppPalette.ink700, primary)
       ? AppPalette.paper50
       : AppPalette.ink700;
 
@@ -501,7 +552,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
 
   /// 介面照這一組、正文（紙、正文字、頁首頁尾、高亮）照 [text] 的配色。
   /// 紙不一樣時，閱讀選單保留這一組的色調，明度對著新的紙重算
-  /// （[AppLayers.readerMenuGap]）。
+  /// （[AppLayers.readerMenuGap]）；有 [fixedMenu] 的不重算。
   StylePalette withText(StylePalette text) {
     if (text == this) return this;
     final paper = text.readerBackground;
@@ -511,7 +562,7 @@ class StylePalette extends ThemeExtension<StylePalette> {
       readerText: text.readerText,
       readerInfo: text.readerInfo,
       highlight: text.highlight,
-      readerMenu: paper == readerBackground
+      readerMenu: paper == readerBackground || fixedMenu != null
           ? readerMenu
           : AppLayers.withLightness(
               readerMenu,
@@ -521,11 +572,11 @@ class StylePalette extends ThemeExtension<StylePalette> {
     );
   }
 
-  /// 分層的明度差都乘上 [factor]（使用者 2026-11-22：「選單要和紙分得出來，
-  /// 對比要夠。淺色就選比較暗的，深色就選比較亮的。」所以調高是離底色更遠：
-  /// 淺色的頁面與閱讀選單往暗，深色的卡片、玻璃與閱讀選單往亮）。各層保留
-  /// 原本的色調；淺色以卡片為準、深色以頁面為準，紙不動，字色不動（深色
-  /// 的次要文字照原本的規則跟著卡片保持差距）。只套在原始數字的配色上。
+  /// 分層的明度差都乘上 [factor]（調高是離底色更遠：淺色的頁面與閱讀選單
+  /// 往暗，深色的卡片、玻璃與閱讀選單往亮）。各層保留原本的色調；淺色以
+  /// 卡片為準、深色以頁面為準，紙不動，字色不動（深色的次要文字照原本的
+  /// 規則跟著卡片保持差距）。有 [fixedMenu] 的風格選單不動，頁面與卡片
+  /// 照原本的倍數。只套在原始數字的配色上。
   StylePalette withContrast(double factor) {
     assert(contrast == 1, '對比只套一次');
     if (factor == 1) return this;
@@ -537,22 +588,39 @@ class StylePalette extends ThemeExtension<StylePalette> {
     // 字色不動：選單往字的方向移到和字只差 [AppLayers.minTextGap] 就停。
     // 深色另外留出面板卡片再亮一階的空間。
     final menuTarget = l(readerBackground) + menuGap * factor;
-    final readerMenuScaled = at(
-      readerMenu,
-      dark
-          ? math.min(
-              menuTarget,
-              l(text) - AppLayers.minTextGap - AppLayers.floatGapDark * factor,
-            )
-          : math.max(menuTarget, l(text) + AppLayers.minTextGap),
-    );
+    final readerMenuScaled = fixedMenu != null
+        ? readerMenu
+        : at(
+            readerMenu,
+            dark
+                ? math.min(
+                    menuTarget,
+                    l(text) -
+                        AppLayers.minTextGap -
+                        AppLayers.floatGapDark * factor,
+                  )
+                : math.max(menuTarget, l(text) + AppLayers.minTextGap),
+          );
     final borderGap = l(border) - l(surface);
     if (!dark) {
+      final page = at(
+        background,
+        l(surface) - (l(surface) - l(background)) * factor,
+      );
+      final tones = noticeTones;
       return copyWith(
-        background: at(
-          background,
-          l(surface) - (l(surface) - l(background)) * factor,
-        ),
+        background: page,
+        // 提示離頁面的差距也乘倍數；閱讀器裡的兩個和選單定色一樣不動。
+        noticeTones: tones == null
+            ? null
+            : (
+                page: at(
+                  tones.page,
+                  l(page) - (l(background) - l(tones.page)) * factor,
+                ),
+                paper: tones.paper,
+                menu: tones.menu,
+              ),
         border: at(border, l(surface) + borderGap * factor),
         readerMenu: readerMenuScaled,
         contrast: factor,
@@ -596,6 +664,11 @@ class StylePalette extends ThemeExtension<StylePalette> {
     Color? readerInfo,
     Color? highlight,
     double? contrast,
+    Color? selectedPill,
+    Color? progressTrack,
+    FixedMenuColors? fixedMenu,
+    BrightnessColors? brightnessColors,
+    NoticeTones? noticeTones,
   }) {
     return StylePalette(
       brightness: brightness ?? this.brightness,
@@ -613,6 +686,11 @@ class StylePalette extends ThemeExtension<StylePalette> {
       readerInfo: readerInfo ?? this.readerInfo,
       highlight: highlight ?? this.highlight,
       contrast: contrast ?? this.contrast,
+      selectedPill: selectedPill ?? this.selectedPill,
+      progressTrack: progressTrack ?? this.progressTrack,
+      fixedMenu: fixedMenu ?? this.fixedMenu,
+      brightnessColors: brightnessColors ?? this.brightnessColors,
+      noticeTones: noticeTones ?? this.noticeTones,
     );
   }
 
@@ -635,7 +713,12 @@ class StylePalette extends ThemeExtension<StylePalette> {
       other.readerText == readerText &&
       other.readerInfo == readerInfo &&
       other.highlight == highlight &&
-      other.contrast == contrast;
+      other.contrast == contrast &&
+      other.selectedPill == selectedPill &&
+      other.progressTrack == progressTrack &&
+      other.fixedMenu == fixedMenu &&
+      other.brightnessColors == brightnessColors &&
+      other.noticeTones == noticeTones;
 
   @override
   int get hashCode => Object.hash(
@@ -654,6 +737,11 @@ class StylePalette extends ThemeExtension<StylePalette> {
     readerInfo,
     highlight,
     contrast,
+    selectedPill,
+    progressTrack,
+    fixedMenu,
+    brightnessColors,
+    noticeTones,
   );
 
   /// 換風格或深淺時不做漸變，在動畫中點一次切換：正文段落快取以文字色
@@ -665,9 +753,51 @@ class StylePalette extends ThemeExtension<StylePalette> {
   }
 }
 
-/// WCAG 2.x 對比度。
-double _contrast(Color a, Color b) {
-  final la = a.computeLuminance();
-  final lb = b.computeLuminance();
-  return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+/// 牛皮、紙墨淺色共用的閱讀選單與「繼續閱讀」膠囊配色：色碼定好，
+/// 不照紙往暗推算（[StylePalette.fixedMenu]）。兩個風格的表指向同一份
+/// [warm]；選單上的字、次要文字與分隔線取牛皮淺色改色前的那一組。
+@immutable
+class FixedMenuColors {
+  const FixedMenuColors({
+    required this.background,
+    required this.card,
+    required this.text,
+    required this.textMuted,
+    required this.border,
+    required this.capsuleFill,
+    required this.capsuleText,
+  });
+
+  /// 閱讀選單與面板的底色。
+  static const Color menuBackground = Color(0xFFEFE3C7);
+
+  /// 面板裡的卡片。
+  static const Color menuCard = Color(0xFFF9F4E6);
+
+  static const FixedMenuColors warm = FixedMenuColors(
+    background: menuBackground,
+    card: menuCard,
+    text: Color(0xFF2E2416),
+    textMuted: Color(0xFF6F5D40),
+    border: Color(0xFFDDD0B7),
+    capsuleFill: Color(0xFF7A5230),
+    capsuleText: menuCard,
+  );
+
+  final Color background;
+  final Color card;
+
+  /// 選單上的字與圖示。
+  final Color text;
+
+  /// 次要文字，照 [card] 調、在 [background] 上跟著加深（[AppLayers.keepGap]）。
+  final Color textMuted;
+
+  /// 分隔線的參考色：和 [card] 的明度差，就是選單底與面板卡片上分隔線和
+  /// 底色的差。
+  final Color border;
+
+  /// 書籍詳情「繼續閱讀」膠囊的底色與字、圖示。
+  final Color capsuleFill;
+  final Color capsuleText;
 }

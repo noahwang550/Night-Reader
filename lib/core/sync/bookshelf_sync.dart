@@ -131,9 +131,10 @@ class BookshelfSync extends SyncKind {
     });
   }
 
-  /// 從沒同步過這一筆、雲端那筆是刪除紀錄時，比書上「加進書架的時間」
-  /// （[Book.syncTime]）和雲端刪掉的時間：之後才加的是這台才有的，送上去；
-  /// 先加的照雲端刪掉（同「同步本地書」，ADR 0039）。
+  /// 從沒同步過這一筆（或上次同步之後才加回書架，[reconcile]）、雲端那筆是
+  /// 刪除紀錄時，比書上「加進書架的時間」（[Book.syncTime]）和雲端刪掉的
+  /// 時間：之後才加的是這台才有的，送上去；先加的照雲端刪掉（同「同步本地
+  /// 書」，ADR 0039）。
   @override
   SyncAddedTime get addedTimeOf => _addedTimeOf;
 
@@ -190,6 +191,10 @@ class BookshelfSync extends SyncKind {
   /// 不會出現在 [apply] 拿到的那批裡，改名要看整份才知道舊鍵是不是被刪了。
   Map<String, SyncRecord> _cloud = const {};
 
+  /// 比對時這台書架上的網路書。之後讀者把同一本移出又加回的，內容一樣、只有
+  /// 加入的時間不同，套用前要和這時的比才看得出來。
+  Map<String, List<Book>>? _planned;
+
   @override
   Future<Map<String, SyncRecord>> reconcile(
     Map<String, SyncRecord> local,
@@ -197,6 +202,7 @@ class BookshelfSync extends SyncKind {
     Map<String, SyncBaseEntry> base,
   ) async {
     _cloud = remote;
+    _planned = _networkBooks;
     // 舊版把本地書也送進了書架同步，上次同步的紀錄還記著它。這台不再送
     // 本地書，照常比的話會被當成移出書架、送出刪除紀錄，刪掉另一台同名同
     // 作者的網路書。這種紀錄作廢，照這台從沒同步過這一筆合併：雲端那筆是
@@ -210,6 +216,22 @@ class BookshelfSync extends SyncKind {
       if (sentLocalBook ||
           (cloud != null && _isLocalRecord(cloud)) ||
           _heldUnderAnotherKey(key, cloud, local)) {
+        base.remove(key);
+      }
+    }
+    // 上次同步之後移出書架又加回來的：加入書架的時間比上次同步那筆的時間
+    // 晚，內容卻可能和上次一樣，照常比會當成沒改過；雲端那筆是別台在這之前
+    // 送的刪除紀錄時，加回來的書（連同下載好的正文）會被刪掉。這種照從沒
+    // 同步過這一筆合併，比加入的時間和刪掉的時間（[addedTimeOf]）：之後才
+    // 加的送上去，先加的照雲端刪。雲端那筆還在的照舊比內容。
+    for (final MapEntry(:key, value: record) in local.entries) {
+      final last = base[key];
+      final added = _addedTimeOf(record);
+      if (last != null &&
+          remote[key]?.deleted == true &&
+          added != null &&
+          added > last.time &&
+          _fingerprintOf(record) == last.local) {
         base.remove(key);
       }
     }
@@ -249,6 +271,18 @@ class BookshelfSync extends SyncKind {
   /// 傳回這次寫進去的樣子，不重讀：寫完才又改的，下次同步比得出來。
   @override
   Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
+    final before = _networkBooks;
+    final compared = {
+      for (final books in (_planned ?? before).values)
+        for (final book in books) book.bookUrl: book,
+    };
+    // 比對之後讀者又改過、或移出又加回來的：留著，下次同步再比。
+    bool edited(Book book) => switch (compared[book.bookUrl]) {
+      final then? =>
+        then.syncTime != book.syncTime ||
+            _fingerprintOf(recordOf(then)) != _fingerprintOf(recordOf(book)),
+      null => true,
+    };
     final shelf = await _shelf();
     final added = <String>[];
     final applied = <String, SyncRecord>{};
@@ -262,8 +296,10 @@ class BookshelfSync extends SyncKind {
       if (record.deleted) {
         final storage = _storage ?? BookStorageService();
         for (final book in books) {
-          await storage.discardBook(book);
+          await storage.discardBook(book, keepIf: edited);
         }
+        // 留下的也記成看過這筆刪除：讀者是在那之後改的，下次同步把書送回
+        // 雲端。不記的話，下次會拿加入時間和刪除時間比，這台時鐘慢就又刪掉。
         applied[key] = record;
         continue;
       }
@@ -275,50 +311,62 @@ class BookshelfSync extends SyncKind {
         continue;
       }
       if (books.isNotEmpty) {
-        for (final book in books) {
-          await _writeUserFields(from: incoming, to: book);
-        }
-        applied[key] = recordOf(_latest(books));
+        final written = await _bookDao.transaction(() async {
+          final now = <Book>[];
+          for (final book in books) {
+            final stored = await _bookDao.getByUrl(book.bookUrl);
+            if (stored == null || edited(stored)) return null;
+            now.add(stored);
+          }
+          for (final book in now) {
+            await _writeUserFields(from: incoming, to: book);
+          }
+          return now;
+        });
+        if (written != null) applied[key] = recordOf(_latest(written));
         continue;
       }
+      // 決定要套用時還在書架上，現在不在了：剛被移出（移出要等下載停下來，
+      // 可能這時才寫進資料庫），不當成新書加回來。這筆不記成套用過，下次
+      // 同步送出移出。
+      if (before.containsKey(key)) continue;
       if (incoming.bookUrl.isEmpty) continue;
-      // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
-      final existing = await _bookDao.getByUrl(incoming.bookUrl);
-      // 同一本書在這台書架上用另一個書名或作者（開同步之前、停用同步期間
-      // 改過名，沒有改名紀錄）：兩台各留各的名字，這一筆留在雲端不動。記成
-      // 套用了的話，這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出
-      // 刪除，刪掉另一台的書。
-      if (existing != null && existing.isInBookshelf) continue;
-      // 這台開著它（播放器聽著沒加進書架的有聲書）：不在背景改名、加進書架。
-      if (existing != null && _isOpen(ProgressSync.keyOf(existing))) continue;
-      if (existing != null) {
-        // 另一台把這本書改過名：跟著用新名字，鍵才和雲端這筆對得上。
-        if (ProgressSync.keyOf(existing) != key &&
-            ProgressSync.keyOf(incoming) == key &&
-            !existing.isInBookshelf) {
-          await _bookDao.renameBook(
-            existing.bookUrl,
-            name: incoming.name,
-            author: incoming.author,
-            type: incoming.type,
-          );
-          existing
-            ..name = incoming.name
-            ..author = incoming.author
-            ..type = incoming.type;
+      final joined = await _bookDao.transaction(() async {
+        // 讀完書架之後讀者自己剛加了同一本（用這台的書源）：不再加一本。這筆
+        // 不記成套用過，下次同步和那本合併。
+        if (await _onShelf(incoming)) return null;
+        // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
+        final existing = await _bookDao.getByUrl(incoming.bookUrl);
+        // 同一本書在這台書架上用另一個書名或作者（開同步之前、停用同步期間
+        // 改過名，沒有改名紀錄）：兩台各留各的名字，這一筆留在雲端不動。記成
+        // 套用了的話，這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出
+        // 刪除，刪掉另一台的書。
+        if (existing != null && existing.isInBookshelf) return null;
+        // 這台開著它（播放器聽著沒加進書架的有聲書）：不在背景改名、加進書架。
+        if (existing != null && _isOpen(ProgressSync.keyOf(existing))) {
+          return null;
         }
-        await _writeUserFields(from: incoming, to: existing);
-        await _bookDao.updateInBookshelf(existing.bookUrl, true);
-        existing.isInBookshelf = true;
-        _reportIfHeld(applied, key, existing);
-      } else {
+        if (existing != null) {
+          // 另一台把這本書改過名：跟著用新名字，鍵才和雲端這筆對得上。
+          if (ProgressSync.keyOf(existing) != key &&
+              ProgressSync.keyOf(incoming) == key &&
+              !existing.isInBookshelf) {
+            await _renameTo(existing, incoming);
+          }
+          await _writeUserFields(from: incoming, to: existing);
+          await _bookDao.updateInBookshelf(existing.bookUrl, true);
+          existing.isInBookshelf = true;
+          return existing;
+        }
         if (incoming.syncTime == 0) {
           incoming.syncTime = DateTime.now().millisecondsSinceEpoch;
         }
         incoming.isInBookshelf = true;
         await _bookDao.upsert(incoming);
-        _reportIfHeld(applied, key, incoming);
-      }
+        return incoming;
+      });
+      if (joined == null) continue;
+      _reportIfHeld(applied, key, joined);
       added.add(incoming.bookUrl);
     }
     // 沒有加入或套用任何一本就不通知：書架與開著的頁面不必為了沒變的資料
@@ -328,6 +376,16 @@ class BookshelfSync extends SyncKind {
     }
     added.forEach(_download);
     return applied;
+  }
+
+  Future<bool> _onShelf(Book incoming) async {
+    final key = ProgressSync.nameKeyOf(incoming);
+    return (await _bookDao.getByRecordName(incoming.recordName)).any(
+      (book) =>
+          book.isInBookshelf &&
+          !book.isLocal &&
+          ProgressSync.nameKeyOf(book) == key,
+    );
   }
 
   /// 加進書架的書鍵和雲端這筆相同才回報成套用了。不同的（舊版沒帶類別的
@@ -384,16 +442,7 @@ class BookshelfSync extends SyncKind {
         final fromKind = books.first.bookKind;
         final fromName = books.first.recordName;
         for (final book in books) {
-          await _bookDao.renameBook(
-            book.bookUrl,
-            name: incoming.name,
-            author: incoming.author,
-            type: incoming.type,
-          );
-          book
-            ..name = incoming.name
-            ..author = incoming.author
-            ..type = incoming.type;
+          await _renameTo(book, incoming);
         }
         (shelf[key] ??= []).addAll(books);
         shelf.remove(old);
@@ -419,6 +468,20 @@ class BookshelfSync extends SyncKind {
       }
     }
     return deferred;
+  }
+
+  /// [book] 改成 [renamed] 的書名、作者與類別。
+  Future<void> _renameTo(Book book, Book renamed) async {
+    await _bookDao.renameBook(
+      book.bookUrl,
+      name: renamed.name,
+      author: renamed.author,
+      type: renamed.type,
+    );
+    book
+      ..name = renamed.name
+      ..author = renamed.author
+      ..type = renamed.type;
   }
 
   /// 只寫使用者改的欄位，[to] 也跟著改成寫進去的樣子。

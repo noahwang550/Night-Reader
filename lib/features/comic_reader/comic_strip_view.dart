@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'comic_chapter_transition.dart';
@@ -59,7 +61,7 @@ class ComicStripController {
   void checkScreenReady() => _state?._scheduleReadyCheck();
 }
 
-/// 漫畫閱讀器的條漫（ADR 0052、`docs/design/comics.md`）：一話的圖由上往下
+/// 漫畫閱讀器的條漫：一話的圖由上往下
 /// 接成一長條，撐滿寬度、圖與圖之間不留縫，換章分隔夾在兩話之間；只直向
 /// 捲動，雙指 0.5–3 倍縮放，點兩下在原本大小時以點的位置放大到 2 倍、其他
 /// 大小時回到原本大小（200ms）。手感照 Mihon 的 `WebtoonRecyclerView`。
@@ -77,6 +79,7 @@ class ComicStripView extends StatefulWidget {
     required this.accent,
     required this.onLocation,
     required this.onTap,
+    this.onDragStart,
     required this.titleOf,
     required this.gapBetween,
     this.controller,
@@ -98,6 +101,9 @@ class ComicStripView extends StatefulWidget {
   /// 點了一下（已扣掉點兩下），參數是點在三乘三九格的哪一格（左上 0、
   /// 右下 8，照文字閱讀器的切法）。那一格做什麼由呼叫端照點擊區域決定。
   final ValueChanged<int> onTap;
+
+  /// 只在手指開始拖動條漫時收閱讀選單，進度條定位、慣性與載圖不觸發。
+  final VoidCallback? onDragStart;
 
   /// 第幾話的章名。
   final String Function(int chapterIndex) titleOf;
@@ -208,6 +214,7 @@ class _ComicStripViewState extends State<ComicStripView>
     source: widget.model.source,
     onSize: _onImageSize,
     onSettled: (_) => _scheduleReadyCheck(),
+    offline: widget.model.offline,
   );
 
   bool _readyCheckScheduled = false;
@@ -365,9 +372,7 @@ class _ComicStripViewState extends State<ComicStripView>
     final ComicTransitionStatus status = switch (pending == null
         ? const ComicChapterReady([])
         : _model.stateOf(pending)) {
-      ComicChapterFailed(:final error) => ComicTransitionFailed(
-        ComicLoadError.describe(error),
-      ),
+      ComicChapterFailed(:final error) => _chapterFailed(pending!, error),
       ComicChapterReady() => const ComicTransitionIdle(),
       // 還沒開始載或正在載。
       _ => const ComicTransitionLoading(),
@@ -381,6 +386,24 @@ class _ComicStripViewState extends State<ComicStripView>
       status: status,
     );
   }
+
+  /// 第 [chapterIndex] 話載不下來的原因，畫面與高度都照它。
+  ComicTransitionFailed _chapterFailed(int chapterIndex, Object error) =>
+      ComicTransitionFailed(
+        _model.offline?.isOffline(chapterIndex) ?? false
+            ? offlineNotice
+            : ComicLoadError.describe(error),
+      );
+
+  /// 等著的那一話是因為手機沒有網路載不下來時，連上後替讀者重試。
+  Widget _offlineRetry(Key key, int? chapterIndex, Widget child) =>
+      OfflineRetry(
+        key: key,
+        failures: _model.offline,
+        place: chapterIndex,
+        onRetry: () => _model.retry(chapterIndex!),
+        builder: (_, _) => child,
+      );
 
   String _titleOf(int index) => widget.titleOf(index);
 
@@ -429,12 +452,12 @@ class _ComicStripViewState extends State<ComicStripView>
   /// 上面沒有內容時，落在上面的位置算第 0 塊。
   (int, double) _itemAt(double pixels) {
     if (pixels >= 0 || _model.before.isEmpty) {
-      final i = _upperBound(_afterTops, pixels) - 1;
+      final i = _countBelow(_afterTops, pixels, orEqual: true) - 1;
       final index = i.clamp(0, math.max(0, _model.after.length - 1)).toInt();
       return (index, pixels - _afterTops[index]);
     }
     final distance = -pixels;
-    final k = (_lowerBound(_beforeEnds, distance) - 1)
+    final k = (_countBelow(_beforeEnds, distance) - 1)
         .clamp(0, math.max(0, _model.before.length - 1))
         .toInt();
     return (-k - 1, _beforeEnds[k + 1] - distance);
@@ -615,16 +638,14 @@ class _ComicStripViewState extends State<ComicStripView>
 
   /// 捲動位置換到 [anchor]（照現在的高度表），畫面還沒照新尺寸排之前呼叫。
   void _keepAnchor(({ComicStripItem item, double fraction}) anchor) {
-    final a = _model.after.indexOf(anchor.item);
-    final b = _model.before.indexOf(anchor.item);
-    final g = a >= 0 ? a : (b >= 0 ? -b - 1 : null);
+    final g = _indexOf(anchor.item);
     if (g == null) return;
     _scroll.position.correctPixels(
       _topOf(g) + anchor.fraction * _extentOf(anchor.item),
     );
   }
 
-  int? _indexOf(ComicPageItem item) {
+  int? _indexOf(ComicStripItem item) {
     final a = _model.after.indexOf(item);
     if (a >= 0) return a;
     final b = _model.before.indexOf(item);
@@ -666,6 +687,7 @@ class _ComicStripViewState extends State<ComicStripView>
   }
 
   void _onScaleStart(ScaleStartDetails details) {
+    if (details.pointerCount == 1) widget.onDragStart?.call();
     _zoomAnimation?.stop();
     _panAnimation?.stop();
     _pointers = details.pointerCount;
@@ -737,19 +759,10 @@ class _ComicStripViewState extends State<ComicStripView>
         vsync: this,
         duration: const Duration(milliseconds: 400),
       );
-      final curve = CurvedAnimation(
-        parent: animation,
-        curve: Curves.decelerate,
+      _decelerate(
+        animation,
+        (t) => setState(() => _tx = from + (to - from) * t),
       );
-      void tick() => setState(() => _tx = from + (to - from) * curve.value);
-      animation
-        ..stop()
-        ..value = 0;
-      animation.addListener(tick);
-      animation.forward().whenCompleteOrCancel(() {
-        animation.removeListener(tick);
-        curve.dispose();
-      });
     }
     _pointers = 0;
   }
@@ -780,15 +793,25 @@ class _ComicStripViewState extends State<ComicStripView>
       vsync: this,
       duration: ComicStripView.zoomDuration,
     );
+    _decelerate(
+      animation,
+      (t) => _zoomTo(from + (target - from) * t, focal, content),
+    );
+  }
+
+  /// [animation] 從頭減速播一次，每一幀把進度交給 [tick]。
+  static void _decelerate(
+    AnimationController animation,
+    void Function(double t) tick,
+  ) {
     final curve = CurvedAnimation(parent: animation, curve: Curves.decelerate);
-    void tick() =>
-        _zoomTo(from + (target - from) * curve.value, focal, content);
+    void onTick() => tick(curve.value);
     animation
       ..stop()
       ..value = 0;
-    animation.addListener(tick);
+    animation.addListener(onTick);
     animation.forward().whenCompleteOrCancel(() {
-      animation.removeListener(tick);
+      animation.removeListener(onTick);
       curve.dispose();
     });
   }
@@ -830,8 +853,8 @@ class _ComicStripViewState extends State<ComicStripView>
     unawaited(
       position.animateTo(
         target,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.scroll,
+        curve: AppMotion.scrollCurve,
       ),
     );
   }
@@ -990,22 +1013,13 @@ class _ComicStripViewState extends State<ComicStripView>
     return index < 0 ? null : index;
   }
 
-  /// 第 [chapterIndex] 話載入失敗、有解法（登入、前往驗證）時的那一顆按鈕；
-  /// 其他是 null。按了回來、登入資料有變就重抓那一話。
-  ({String label, VoidCallback onPressed})? _remedyOf(int chapterIndex) {
-    final state = _model.stateOf(chapterIndex);
-    if (state is! ComicChapterFailed) return null;
-    final remedy = widget.remedyFor?.call(state.error);
-    if (remedy == null) return null;
-    return (
-      label: remedy.label,
-      onPressed: () => unawaited(_runRemedy(remedy, chapterIndex)),
-    );
-  }
-
-  Future<void> _runRemedy(SourceFailureRemedy remedy, int chapterIndex) async {
-    if (await remedy.run(context) && mounted) _model.retry(chapterIndex);
-  }
+  /// 第 [chapterIndex] 話載入失敗、有解法（登入、前往驗證）時的那一步；
+  /// 其他是 null。
+  SourceFailureRemedy? _remedyOf(int chapterIndex) =>
+      switch (_model.stateOf(chapterIndex)) {
+        ComicChapterFailed(:final error) => widget.remedyFor?.call(error),
+        _ => null,
+      };
 
   Widget _buildItem(ComicStripItem item) {
     final key = ValueKey<ComicStripItem>(item);
@@ -1027,34 +1041,34 @@ class _ComicStripViewState extends State<ComicStripView>
         );
       case ComicTransitionItem():
         final pending = _model.pendingChapterOf(item);
-        final remedy = pending == null ? null : _remedyOf(pending);
-        return ComicChapterTransition(
-          key: key,
-          content: _transitionContent(item),
-          foreground: widget.foreground,
-          accent: widget.accent,
-          onRetry: pending == null ? null : () => _model.retry(pending),
-          remedyLabel: remedy?.label,
-          onRemedy: remedy?.onPressed,
+        return _offlineRetry(
+          key,
+          pending,
+          ComicChapterTransition(
+            content: _transitionContent(item),
+            foreground: widget.foreground,
+            accent: widget.accent,
+            onRetry: pending == null ? null : () => _model.retry(pending),
+            remedy: pending == null ? null : _remedyOf(pending),
+          ),
         );
       case ComicChapterPlaceholderItem():
         final state = _model.stateOf(item.chapterIndex);
         if (state is ComicChapterFailed) {
-          final remedy = _remedyOf(item.chapterIndex);
-          return ComicChapterTransition(
-            key: key,
-            content: ComicTransitionContent(
-              fromTitle: null,
-              toTitle: _titleOf(item.chapterIndex),
-              status: ComicTransitionFailed(
-                ComicLoadError.describe(state.error),
+          return _offlineRetry(
+            key,
+            item.chapterIndex,
+            ComicChapterTransition(
+              content: ComicTransitionContent(
+                fromTitle: null,
+                toTitle: _titleOf(item.chapterIndex),
+                status: _chapterFailed(item.chapterIndex, state.error),
               ),
+              foreground: widget.foreground,
+              accent: widget.accent,
+              onRetry: () => _model.retry(item.chapterIndex),
+              remedy: _remedyOf(item.chapterIndex),
             ),
-            foreground: widget.foreground,
-            accent: widget.accent,
-            onRetry: () => _model.retry(item.chapterIndex),
-            remedyLabel: remedy?.label,
-            onRemedy: remedy?.onPressed,
           );
         }
         return SkeletonBox(
@@ -1066,26 +1080,17 @@ class _ComicStripViewState extends State<ComicStripView>
     }
   }
 
-  static int _upperBound(List<double> values, double target) {
+  /// 由小到大的 [values] 裡有幾個比 [target] 小（[orEqual] 時一樣大的也算）。
+  static int _countBelow(
+    List<double> values,
+    double target, {
+    bool orEqual = false,
+  }) {
     var lo = 0;
     var hi = values.length;
     while (lo < hi) {
       final mid = (lo + hi) >> 1;
-      if (values[mid] <= target) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo;
-  }
-
-  static int _lowerBound(List<double> values, double target) {
-    var lo = 0;
-    var hi = values.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (values[mid] < target) {
+      if (values[mid] < target || (orEqual && values[mid] == target)) {
         lo = mid + 1;
       } else {
         hi = mid;

@@ -408,7 +408,13 @@ class CrossSourceVerifier {
         );
       }
       final toc = await bounded(
-        loadSourceToc(service, source, candidate, cancelToken: callToken),
+        loadSourceToc(
+          service,
+          source,
+          candidate,
+          requireComplete: true,
+          cancelToken: callToken,
+        ),
       );
       if (isCancelled()) {
         return (

@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/features/reader/screen/sync_hint.dart';
+import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/comic/comic_chapter_download.dart';
 import 'package:night_reader/core/comic/comic_chapter_numbers.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -12,9 +15,11 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
@@ -35,6 +40,7 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/brightness/reader_dim_overlay.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_departure.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_layout.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_panel.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -51,8 +57,11 @@ import 'package:night_reader/features/reader/screen/reader_window_settings.dart'
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/navigation/status_bar.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
@@ -73,7 +82,7 @@ import 'comic_strip_model.dart';
 import 'comic_strip_view.dart';
 import 'network_comic_page_source.dart';
 
-/// 漫畫閱讀器（ADR 0052、`docs/design/comics.md`）：條漫加上閱讀選單。
+/// 漫畫閱讀器：條漫加上閱讀選單。
 /// 平常只有圖，點一下照閱讀偏好的點擊區域叫出選單或捲動；進度記「第幾話
 /// 第幾張」（`Book.charOffset` 是第幾張，`visualOffsetPx` 是在那張讀到幾成，
 /// 只用在這台回到原處）。
@@ -107,7 +116,7 @@ enum _MoreAction {
   globalSettings,
 }
 
-/// 紙在哪一段（`docs/design/comics.md`「開書與跳章」）。
+/// 紙在哪一段。
 enum _Paper {
   /// 紙蓋著或正在淡入，等內容：條漫畫在紙底下（圖不淡入、骨架不呼吸），
   /// 點一下只叫出或收起選單，捲動、縮放、音量鍵與自動捲動都不動條漫。
@@ -122,31 +131,28 @@ enum _Paper {
 }
 
 class _ComicReaderPageState extends State<ComicReaderPage>
-    with TickerProviderStateMixin
+    with TickerProviderStateMixin, SyncHint<ComicReaderPage, ComicLocation>
     implements ReaderExitFlowDelegate {
   static const Duration _saveDelay = Duration(milliseconds: 400);
 
   final ReaderSettingsController _settings = ReaderSettingsController();
-  final ValueNotifier<bool> _menuVisible = ValueNotifier(false);
+  final _menu = ReaderMenuController();
+  late final _departure = ReaderMenuDeparture(_menu);
   final ValueNotifier<bool> _autoScrolling = ValueNotifier(false);
   final ValueNotifier<int> _currentChapter = ValueNotifier(0);
   final ValueNotifier<ComicMenuProgress> _progress = ValueNotifier(
     const ComicMenuProgress(chapterIndex: 0, pageIndex: 0, pageCount: 0),
   );
-  final ValueNotifier<ReaderScrubState> _scrub = ValueNotifier((
-    isScrubbing: false,
-    holdsSlider: false,
-    percent: 0,
-  ));
   final ReaderSidePanelController _chapterPanel = ReaderSidePanelController();
   final ComicStripController _strip = ComicStripController();
 
-  /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套（ADR 0037
-  /// 策略一、二；`docs/design/comics.md`「開書與跳章」）：骨架長完停在最深，
+  /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套
+  /// ：骨架長完停在最深，
   /// 畫面上的圖讀完才收住呼吸、照骨架換場掀開。
   late final LoadingVeilController _veil = LoadingVeilController(
     vsync: this,
     onHidden: () => _paperShown.value = false,
+    rhythm: AppMotion.comicVeil,
   );
 
   _Paper _paper = _Paper.waiting;
@@ -176,6 +182,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   double _initialFraction = 0;
   Object? _loadError;
 
+  /// 因為手機沒有網路載不到的：開書（[_openPlace]）、哪一話、哪一張圖。
+  final OfflineFailures _offline = OfflineFailures();
+  static const Object _openPlace = 'open';
+
   /// 條漫畫出來時用到的設定：紙色與章名的繁簡。只有這兩項變了才重建條漫
   /// 與選單，拖亮度條這類每幀都通知的設定不重建它們。
   late ({ComicPaperTint tint, int chineseConvert}) _stripLook;
@@ -196,15 +206,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   );
   ComicLocation? _location;
 
-  /// 問要不要跳到另一台進度時畫面停在的位置；一捲動、打開選單就收起提示。
-  ComicLocation? _syncHintAt;
-
-  static const String _syncHintMessage = '另一台讀到較新的地方';
-
-  /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
-  String? _visibleNoticeMessage;
-
   ComicLocation get _readingLocation {
     final model = _model;
     return _location ??
@@ -222,7 +223,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     flush: _flush,
     titles: () => [for (final chapter in _chapters) chapter.title],
     ids: () => [for (final chapter in _chapters) chapter.url],
-    jumpTo: _jumpToSynced,
+    jumpTo: _jumpToLanding,
     onProgressSuggestion: _showSyncHint,
     resumes: widget.startChapter == null,
     busy: () => _autoScrolling.value,
@@ -250,10 +251,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           .listen((event) => _followMove(event.data as SourceMovedEvent));
     }
     _strip.onAutoScrollStopped = () => _autoScrolling.value = false;
-    _menuVisible.addListener(() {
-      if (_menuVisible.value) _dismissSyncHint();
+    _menu.controlsVisible.addListener(() {
+      if (_menu.controlsVisible.value) dismissSyncHint();
       final behind = _menuBehind;
-      if (_menuVisible.value && behind != null) {
+      if (_menu.controlsVisible.value && behind != null) {
         _refreshProgress(behind.chapterIndex, behind.pageIndex);
       }
     });
@@ -277,19 +278,21 @@ class _ComicReaderPageState extends State<ComicReaderPage>
 
   @override
   void dispose() {
+    dismissSyncHint();
     // 存好最後的位置再上傳（[ComicProgressSync.dispose] 會先 flush）。
     _sync.dispose();
     _inUse.release();
     unawaited(_moves?.cancel());
     _model?.dispose();
+    _offline.dispose();
     _settings
       ..removeListener(_onSettings)
       ..dispose();
-    _menuVisible.dispose();
+    _departure.dispose();
+    _menu.dispose();
     _autoScrolling.dispose();
     _currentChapter.dispose();
     _progress.dispose();
-    _scrub.dispose();
     _chapterPanel.dispose();
     _veil.dispose();
     _paperHolds.dispose();
@@ -313,8 +316,13 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         _source = source;
         if (chapters.isEmpty) {
           chapters = await BookSourceService().getChapterList(source, _book);
+          if (chapters.isEmpty) throw TocEmptyException('目錄是空的');
           if (_book.isInBookshelf) {
-            await getIt<ChapterDao>().insertChapters(chapters);
+            chapters = await getIt<ChapterDao>().fillMissingChapters(
+              _book.bookUrl,
+              chapters,
+              revision: await _inUse.revision,
+            );
           }
         }
       }
@@ -361,6 +369,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         chapterIndex: chapterIndex,
         pageIndex: start == null ? resume?.pageIndex ?? _book.charOffset : 0,
         isReadable: (index) => !chapters[index].isSkippedWhenReading,
+        offline: _offline,
       )..addListener(_onModel);
       setState(() {
         _chapters = chapters;
@@ -381,6 +390,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       if (mounted && _screenWaiter != null) _veil.resumeBreath();
     } catch (error) {
       if (!mounted) return;
+      _offline.failed(_openPlace, network: isNetworkFailure(error));
       setState(() => _loadError = error);
       _onScreenReady();
     }
@@ -459,11 +469,12 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   }
 
   /// 紙蓋著時點一下：只叫出或收起選單。
-  void _onPaperTap() => _menuVisible.value = !_menuVisible.value;
-
-  /// 登入或驗證回來：登入資料有變才重開。
-  Future<void> _runOpenRemedy(SourceFailureRemedy remedy) async {
-    if (await remedy.run(context) && mounted) _retryOpen();
+  void _onPaperTap() {
+    if (_menu.controlsVisible.value) {
+      _menu.dismissControls();
+    } else {
+      _menu.showControls();
+    }
   }
 
   /// 這一頁的進場動畫播完（沒有動畫時馬上完成）。
@@ -471,7 +482,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     // 開書從 initState 開始，那時還不能查上層的路由：先讓出一次。
     await Future<void>.value();
     if (!mounted) return;
-    final animation = ModalRoute.of(context)?.animation;
+    final animation = pageRouteOf(context)?.animation;
     if (animation == null || animation.isCompleted) return;
     final done = Completer<void>();
     void listener(AnimationStatus status) {
@@ -500,7 +511,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   ({int chapterIndex, int pageIndex})? _menuBehind;
 
   void _refreshProgress(int chapterIndex, int pageIndex) {
-    if (!_menuVisible.value) {
+    if (!_menu.controlsVisible.value) {
       _menuBehind = (chapterIndex: chapterIndex, pageIndex: pageIndex);
       return;
     }
@@ -535,7 +546,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     // （`ReaderProgressController`）。
     final chapterDao = getIt<ChapterDao>();
     int? movedAt;
-    await chapterDao.transaction(() async {
+    final saved = await chapterDao.transaction(() async {
+      if (!await _inUse.isCurrent(getIt<BookDao>())) return false;
       final stored = chapter == null
           ? null
           : await MovedChapters.indexOf(
@@ -553,7 +565,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         location.pageIndex,
         visualOffsetPx: location.fraction,
       );
+      return true;
     });
+    if (!saved) return;
     _book
       ..chapterIndex = location.chapterIndex
       ..charOffset = location.pageIndex
@@ -588,8 +602,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   /// 值）。上一頁、下一頁是捲四分之三屏，上一章、下一章是上一話、下一話；
   /// 漫畫沒有字可以朗讀，「朗讀」當成喚起選單。選單開著時點哪裡都是收起。
   void _onTap(int zone) {
-    if (_menuVisible.value) {
-      _menuVisible.value = false;
+    if (_menu.controlsVisible.value) {
+      _menu.dismissControls();
       return;
     }
     final actions = _settings.clickActions;
@@ -599,7 +613,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     switch (action) {
       case ReaderTapAction.menu:
       case ReaderTapAction.toggleTts:
-        _menuVisible.value = true;
+        _menu.showControls();
       case ReaderTapAction.prevPage:
         _strip.scrollByScreen(forward: false);
       case ReaderTapAction.nextPage:
@@ -617,13 +631,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     }
   }
 
-  void _openChapters() {
-    _menuVisible.value = false;
-    _chapterPanel.open();
+  void _openChapters() => _chapterPanel.open();
+
+  void _dismissForReading() {
+    _departure.cancel();
+    _menu.dismissControls();
   }
 
-  void _jumpTo(int chapterIndex, {int pageIndex = 0}) =>
-      unawaited(_jumpToLanding(chapterIndex, pageIndex));
+  void _jumpTo(int chapterIndex) => unawaited(_jumpToLanding(chapterIndex, 0));
 
   /// 紙蓋滿後跳到第 [chapterIndex] 話第 [pageIndex] 張，傳回錨點有沒有落在
   /// 那一話那一張；紙蓋著時又跳了別處、或那一話載不下來是 false。
@@ -656,10 +671,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     unawaited(_jumpModel(_currentChapter.value, page));
   }
 
-  /// 跳到另一台的位置，傳回錨點有沒有落在那一話那一張。
-  Future<bool> _jumpToSynced(int chapterIndex, int pageIndex) =>
-      _jumpToLanding(chapterIndex, pageIndex);
-
   /// 上一話、下一話：跳過分卷標題與付費章節（[BookChapter.isSkippedWhenReading]）。
   /// 這一側沒有能讀的話時，還有付費章節就是都要付費（ADR 0057），不然就是
   /// 到頭了。
@@ -687,66 +698,24 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   }
 
   /// 正文已經在畫面上之後才抓到另一台較新的進度：先問要不要跳過去。
-  void _showSyncHint(Future<void> Function() jump) {
+  void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final at = _sync.current();
     if (!mounted || at == null) return;
-    _syncHintAt = at;
-    _showNotice(
-      _syncHintMessage,
-      action: (label: '跳過去', onPressed: () => unawaited(jump())),
-      duration: const Duration(seconds: 6),
-    );
-  }
-
-  void _dismissSyncHint() {
-    final hintAt = _syncHintAt;
-    _syncHintAt = null;
-    if (hintAt == null || _visibleNoticeMessage != _syncHintMessage) return;
-    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    offerSyncJump(at, jump, chapterTitle);
   }
 
   void _dismissSyncHintIfMoved() {
-    final hintAt = _syncHintAt;
+    final hintAt = syncHintAt;
     final now = _sync.current();
     if (hintAt != null &&
         now != null &&
         !ComicProgressSync.sameSpot(now, hintAt)) {
-      _dismissSyncHint();
+      dismissSyncHint();
     }
   }
 
-  void _showNotice(
-    String message, {
-    ({String label, VoidCallback onPressed})? action,
-    Duration duration = const Duration(milliseconds: 4000),
-  }) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    _visibleNoticeMessage = message;
-    messenger.hideCurrentSnackBar();
-    final notice = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        action: action == null
-            ? null
-            : SnackBarAction(
-                label: context.ui(action.label),
-                onPressed: action.onPressed,
-              ),
-        // 帶按鈕的提示預設不會自己收起，會一直蓋在正文上。
-        persist: false,
-        duration: duration,
-      ),
-    );
-    _visibleNotice = notice;
-    unawaited(
-      notice.closed.then<void>((_) {
-        if (!identical(_visibleNotice, notice)) return;
-        _visibleNotice = null;
-        _visibleNoticeMessage = null;
-      }),
-    );
+  void _showNotice(String message) {
+    if (mounted) AppNotice.maybeOf(context)?.show(message);
   }
 
   void _toggleAutoScroll() {
@@ -757,7 +726,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     // 紙蓋著時不開始：底下的條漫還沒露出來。
     if (_paper != _Paper.open) return;
     _autoScrolling.value = true;
-    _menuVisible.value = false;
+    _menu.dismissControls();
     _strip.setAutoScroll(_settings.autoPageSpeed);
   }
 
@@ -791,8 +760,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         },
       ),
     ),
-    hideMenu: () => _menuVisible.value = false,
-    showMenu: () => _menuVisible.value = true,
+    hideMenu: _menu.dismissControls,
+    showMenu: _menu.showControls,
   );
 
   Future<void> _showMore() async {
@@ -831,7 +800,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       ],
     );
     if (!mounted || action == null) return;
-    _menuVisible.value = false;
+    if (action != _MoreAction.bookDetail &&
+        action != _MoreAction.globalSettings) {
+      _menu.dismissControls();
+    }
     switch (action) {
       case _MoreAction.changeSource:
         await _showChangeSource();
@@ -845,10 +817,26 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       case _MoreAction.bookDetail:
         await _showBookDetail();
       case _MoreAction.globalSettings:
-        await Navigator.of(
+        final ticket = _departure.depart();
+        final pushed = await ticket.push(
           context,
-        ).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
-        if (mounted) unawaited(_settings.loadSettings());
+          MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+        );
+        if (!mounted || pushed == null) return;
+        await TransitionSettled.uncovered(context);
+        if (!mounted) return;
+        final restored = await _inUse.replacement(getIt<BookDao>());
+        if (!mounted) return;
+        if (restored != null) {
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          unawaited(
+            Navigator.of(context)
+                .pushReplacement(BookOpenRoute(book: restored)),
+          );
+          return;
+        }
+        unawaited(_settings.loadSettings());
+        _restoreMenu(ticket);
     }
   }
 
@@ -877,6 +865,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       operationQuiescer: (oldBook) =>
           DownloadService().quiesceForSourceSwitch(oldBook),
       assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+      keepShelfDownloaded: (bookUrl) =>
+          DownloadService().keepShelfBookDownloaded(bookUrl),
     );
     await _flush();
     final location = _readingLocation;
@@ -964,6 +954,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       chapterIndex: here.chapterIndex,
       pageIndex: here.pageIndex,
       isReadable: (i) => !_chapters[i].isSkippedWhenReading,
+      offline: _offline..clear(),
     )..addListener(_onModel);
     model
       ..removeListener(_onModel)
@@ -978,15 +969,30 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     fresh.start();
   }
 
+  void _restoreMenu(ReaderMenuDepartureTicket ticket) {
+    if (ticket.canDepart &&
+        !_chapterPanel.isOnScreen &&
+        (pageRouteOf(context)?.isCurrent ?? false)) {
+      _menu.showControls();
+    }
+  }
+
   Future<void> _showBookDetail() async {
+    final ticket = _departure.depart();
     await _flush();
     if (!mounted) return;
-    final targetUrl = await Navigator.of(context).push<String>(
+    final pushed = await ticket.push(
+      context,
       MaterialPageRoute<String>(
         builder: (_) => BookDetailPage(book: _book, fromReader: true),
       ),
     );
     if (!mounted) return;
+    if (pushed == null) return;
+    final (targetUrl,) = pushed;
+    await TransitionSettled.uncovered(context);
+    if (!mounted) return;
+    if (targetUrl == null) _restoreMenu(ticket);
     // 書籍詳情可能檢查到新的話：目錄變了就重讀，新的話接得上、點得到。
     final latest = await getIt<ChapterDao>().getByBook(_book.bookUrl);
     if (!mounted) return;
@@ -1043,6 +1049,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       chapterIndex: index < 0 ? 0 : index,
       pageIndex: index < 0 ? 0 : here.pageIndex,
       isReadable: (i) => !chapters[i].isSkippedWhenReading,
+      offline: _offline..clear(),
     )..addListener(_onModel);
     model
       ..removeListener(_onModel)
@@ -1068,8 +1075,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         ? _chapters[index].webPageUrl
         : null;
     if (url == null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('這一話沒有網頁可以開')));
+      AppNotice.maybeOf(context)?.show('這一話沒有網頁可以開');
       return;
     }
     unawaited(_openWeb(url));
@@ -1099,6 +1105,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   @override
   Future<void> addCurrentBookToBookshelf() async {
     await const ReaderSessionFacade().addCurrentBookToBookshelf(
+      inUse: _inUse,
       book: _book,
       chapters: _chapters,
       location: ReaderLocation(
@@ -1132,15 +1139,19 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         if (didPop) return;
         if (_chapterPanel.isOnScreen) {
           _chapterPanel.close();
-        } else if (_menuVisible.value) {
-          _menuVisible.value = false;
+        } else if (_menu.controlsVisible.value) {
+          _menu.dismissControls();
         } else {
           unawaited(_exit());
         }
       },
-      child: Scaffold(
-        backgroundColor: palette.readerBackground,
-        body: _buildBody(context, palette, dark),
+      // 提示浮在紙上，淺色照閱讀選單的顏色；目錄或選單開著時比它們暗一階。
+      child: ReaderNoticeSurface(
+        menus: [_chapterPanel.shown, _menu.controlsVisible],
+        child: Scaffold(
+          backgroundColor: palette.readerBackground,
+          body: _buildBody(context, palette, dark),
+        ),
       ),
     );
     return ListenableBuilder(
@@ -1178,7 +1189,11 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                     _settings.volumeKeyPage &&
                     ReaderDeviceChannel.supportsVolumeKeys &&
                     _model != null,
-                blockers: [_menuVisible, _chapterPanel.shown, _paperHolds],
+                blockers: [
+                  _menu.controlsVisible,
+                  _chapterPanel.shown,
+                  _paperHolds,
+                ],
                 onKey: (volumeDown) => _strip.scrollByScreen(
                   forward: volumeDown != _settings.volumeKeyReversed,
                 ),
@@ -1198,43 +1213,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       },
     );
   }
-
-  /// 開書失敗的按鈕：有解法（登入、前往驗證）時排第一，「重試」退成次要。
-  Widget _openFailureActions(Object error) {
-    final remedy = SourceFailureRemedy.of(error.toString(), _source);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (remedy != null) ...[
-          FilledButton(
-            onPressed: () => unawaited(_runOpenRemedy(remedy)),
-            child: UiText(remedy.label),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          TextButton(onPressed: _retryOpen, child: const UiText('重試')),
-        ] else
-          FilledButton(onPressed: _retryOpen, child: const UiText('重試')),
-      ],
-    );
-  }
-
-  Widget _buildOpenFailure(Object loadError, StylePalette palette) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          UiText(
-            '打不開這本漫畫：$loadError',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: palette.readerText),
-          ),
-          const SizedBox(height: 16),
-          _openFailureActions(loadError),
-        ],
-      ),
-    ),
-  );
 
   /// 紙上骨架的方塊：和條漫還不知道寬高時的骨架同大小（寬滿、高是寬的
   /// [ComicStripModel.defaultAspectRatio] 倍），由上往下排滿畫面。
@@ -1288,7 +1266,22 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       return Stack(
         fit: StackFit.expand,
         children: [
-          if (loadError != null) _buildOpenFailure(loadError, palette),
+          if (loadError != null)
+            ReaderFailureLayer(
+              onBack: () => unawaited(_exit()),
+              child: OfflineRetry(
+                failures: _offline,
+                place: _openPlace,
+                onRetry: _retryOpen,
+                builder: (_, offline) => ComicLoadError.view(
+                  title: '打不開這本漫畫',
+                  error: loadError,
+                  offline: offline,
+                  onRetry: _retryOpen,
+                  remedy: SourceFailureRemedy.of(loadError.toString(), _source),
+                ),
+              ),
+            ),
           _buildPaper(palette),
         ],
       );
@@ -1296,11 +1289,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     final navigation = ReaderChapterNavigationState(
       chapterCount: _chapters.length,
       current: _currentChapter,
-      scrub: _scrub,
+      scrub: _menu.scrub,
       titleFor: _shownTitleOf,
     );
     return ReaderSidePanel(
       controller: _chapterPanel,
+      onOpenChanged: (open) {
+        if (open) _dismissForReading();
+      },
       panel: ReaderChaptersDrawer(
         shown: _chapterPanel.shown,
         chapters: _chapters,
@@ -1328,6 +1324,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
               initialFraction: _initialFraction,
               onLocation: _onLocation,
               onTap: _onTap,
+              onDragStart: _dismissForReading,
               titleOf: _shownTitleOf,
               gapBetween: _gapBetween,
               webUrlOpener: (url) => unawaited(_openWeb(url)),
@@ -1341,22 +1338,21 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           _buildPaper(palette),
           Positioned.fill(
             child: ReaderMenuLayout(
-              controlsVisible: _menuVisible,
+              controlsVisible: _menu.controlsVisible,
               // 上下選單離邊 [AppGrouped.margin]，亮度條和它們的左緣對齊。
               brightnessSide: AppGrouped.margin,
               top: ReaderTopMenu(
-                controlsVisible: _menuVisible,
+                controlsVisible: _menu.controlsVisible,
                 bookName: context.zh(_book.name),
                 navigation: navigation,
                 // 本地漫畫同本地書寫「本地」（ADR 0059），不能點。
                 originName: _book.isLocal ? '本地' : _book.originName,
                 onOpenOrigin: _book.isLocal ? null : _openChapterWeb,
-                showReadTitleAddition: true,
                 onBack: () => unawaited(_exit()),
                 onMore: () => unawaited(_showMore()),
               ),
               bottom: ComicReaderBottomMenu(
-                controlsVisible: _menuVisible,
+                controlsVisible: _menu.controlsVisible,
                 progress: _progress,
                 chapterCount: _chapters.length,
                 autoScrolling: _autoScrolling,
@@ -1371,6 +1367,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 onSeekPage: _seekPage,
                 onOpenChapters: _openChapters,
                 onPreferences: _openPreferences,
+                onHidden: _departure.menusHidden,
               ),
               brightness: ReaderDeviceChannel.supportsWindowBrightness
                   ? ListenableBuilder(

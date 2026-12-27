@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
+import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/tap_reach.dart';
 
 class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   _FakeTts(this.phase);
@@ -13,39 +16,22 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   @override
   ReaderTtsPhase phase;
 
-  int previous = 0;
-  int next = 0;
+  int stopped = 0;
 
   @override
   late final SleepTimer sleepTimer = SleepTimer(onExpired: () {});
 
   @override
-  bool get canSkipSentence =>
-      phase == ReaderTtsPhase.reading || phase == ReaderTtsPhase.paused;
-
-  @override
   double get rate => 1;
-
-  @override
-  double get pitch => 1;
 
   @override
   Future<void> toggle() async {}
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => stopped++;
 
   @override
   Future<void> setRate(double value) async {}
-
-  @override
-  Future<void> setPitch(double value) async {}
-
-  @override
-  Future<void> skipToPreviousSentence() async => previous++;
-
-  @override
-  Future<void> skipToNextSentence() async => next++;
 
   @override
   void dispose() {
@@ -87,56 +73,69 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('上一句、下一句排在播放列下面、結束朗讀上面', (tester) async {
-    final tts = _FakeTts(ReaderTtsPhase.reading);
-    addTearDown(tts.dispose);
-    await pumpPanel(tester, tts);
+  testWidgets('第一組只有播放列與結束朗讀，沒有上一句、下一句', (tester) async {
+    for (final phase in ReaderTtsPhase.values) {
+      final tts = _FakeTts(phase);
+      addTearDown(tts.dispose);
+      await pumpPanel(tester, tts);
 
-    final play = tester.getTopLeft(find.text('暫停朗讀')).dy;
-    final previous = tester.getTopLeft(find.text('上一句')).dy;
-    final next = tester.getTopLeft(find.text('下一句')).dy;
-    final stop = tester.getTopLeft(find.text('結束朗讀')).dy;
-    expect(previous, greaterThan(play));
-    expect(next, greaterThan(previous));
-    expect(stop, greaterThan(next));
+      expect(find.text('上一句'), findsNothing, reason: '$phase');
+      expect(find.text('下一句'), findsNothing, reason: '$phase');
+      final play = tester
+          .getTopLeft(
+            find.text(switch (phase) {
+              ReaderTtsPhase.idle => '開始朗讀',
+              ReaderTtsPhase.reading => '暫停朗讀',
+              ReaderTtsPhase.paused => '繼續朗讀',
+            }),
+          )
+          .dy;
+      expect(tester.getTopLeft(find.text('結束朗讀')).dy, greaterThan(play));
+    }
   });
 
-  testWidgets('朗讀中按上一句、下一句交給控制器', (tester) async {
-    final tts = _FakeTts(ReaderTtsPhase.reading);
-    addTearDown(tts.dispose);
-    await pumpPanel(tester, tts);
-
-    await tester.tap(find.text('上一句'));
-    await tester.tap(find.text('下一句'));
+  testWidgets('沒在朗讀時結束朗讀灰著，朗讀中與暫停中按了交給控制器', (tester) async {
+    final idle = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(idle.dispose);
+    await pumpPanel(tester, idle);
+    await tester.tap(find.text('結束朗讀'));
     await tester.pump();
+    expect(idle.stopped, 0);
 
-    expect(tts.previous, 1);
-    expect(tts.next, 1);
+    for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+      final tts = _FakeTts(phase);
+      addTearDown(tts.dispose);
+      await pumpPanel(tester, tts);
+      await tester.tap(find.text('結束朗讀'));
+      await tester.pump();
+      expect(tts.stopped, 1, reason: '$phase');
+    }
   });
 
-  testWidgets('暫停中也能按上一句、下一句', (tester) async {
-    final tts = _FakeTts(ReaderTtsPhase.paused);
-    addTearDown(tts.dispose);
-    await pumpPanel(tester, tts);
-
-    await tester.tap(find.text('上一句'));
-    await tester.tap(find.text('下一句'));
-    await tester.pump();
-
-    expect(tts.previous, 1);
-    expect(tts.next, 1);
-  });
-
-  testWidgets('沒在朗讀時上一句、下一句灰著，按了不動', (tester) async {
+  testWidgets('高亮色票只有色票寬的格子，色票之間左右各多 7 點得到（補到 44 寬）', (tester) async {
     final tts = _FakeTts(ReaderTtsPhase.idle);
     addTearDown(tts.dispose);
     await pumpPanel(tester, tts);
-
-    await tester.tap(find.text('上一句'));
-    await tester.tap(find.text('下一句'));
+    await tester.ensureVisible(find.bySemanticsLabel('灰'));
     await tester.pump();
 
-    expect(tts.previous, 0);
-    expect(tts.next, 0);
+    for (final label in ['琥珀', '藍', '綠', '粉', '灰']) {
+      final cell = find.bySemanticsLabel(label);
+      final rect = tester.getRect(cell);
+      expect(rect.width, 30, reason: label);
+      final r = reach(tester, rect, cell);
+      expect(r.left, closeTo(7, 0.5), reason: label);
+      expect(r.right, closeTo(7, 0.5), reason: label);
+    }
+
+    final blue = tester.getRect(find.bySemanticsLabel('藍'));
+    await tester.tapAt(blue.centerLeft - const Offset(6, 0));
+    await tester.pump();
+    expect(settings.highlightColor, ReaderHighlightColor.blue);
+
+    final gray = tester.getRect(find.bySemanticsLabel('灰'));
+    await tester.tapAt(gray.centerRight + const Offset(6.9, 0));
+    await tester.pump();
+    expect(settings.highlightColor, ReaderHighlightColor.gray);
   });
 }

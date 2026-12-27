@@ -1,22 +1,14 @@
 // 書架列表檢視的書卡沒有左滑動作（使用者 2026-10-23 決定）：在書卡上橫拖
-// 是主畫面換分頁，不滑出「檢查更新」「移出書架」（DESIGN.md「否決過的方向」）。
+// 是主畫面換分頁，不滑出「檢查更新」「移出書架」。
 // 整個 App（記憶體資料庫）跑一次。
-
-import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/shelf_fakes.dart';
 
 void main() {
-  /// 手機上清單與 PageView 用裝置的觸控門檻（Android 約 8）。
-  void useDeviceTouchSlop(WidgetTester tester) {
-    tester.view.gestureSettings = ui.GestureSettings(
-      physicalTouchSlop: 8 * tester.view.devicePixelRatio,
-    );
-  }
-
   double page(WidgetTester tester) =>
       tester.widget<PageView>(find.byType(PageView).first).controller!.page!;
 

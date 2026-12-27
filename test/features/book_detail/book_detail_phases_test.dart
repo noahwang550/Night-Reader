@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
-import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -16,6 +15,9 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+
+import '../../support/book_detail_fakes.dart';
+import '../../support/settle_io.dart';
 
 /// 書籍詳情讀者看得到的階段：載入中（骨架）、載入失敗（「重試」）、可以
 /// 操作；書源問題那一列寫什麼、有沒有「登入」；檢查更新、加入或移出書架、
@@ -62,7 +64,7 @@ class _Source extends BookSourceService {
     final mode = toc;
     await tocGate?.future;
     return switch (mode) {
-      _Toc.ok => chaptersOf(book.bookUrl, 3),
+      _Toc.ok => numberedChapters(book.bookUrl, 3),
       _Toc.empty => <BookChapter>[],
       _Toc.fails => throw Exception('目錄連不上'),
       _Toc.needsLogin => throw LoginCheckException('目錄需要登入後閱讀'),
@@ -91,6 +93,9 @@ class _Updates extends BookUpdateService {
   Completer<void>? gate;
   int checks = 0;
 
+  /// 檢查途中書被移出書架或換了書源：結果沒有寫入。
+  bool skips = false;
+
   static Future<void> _noDownload(
     String bookUrl, {
     bool hasNewChapters = false,
@@ -100,18 +105,22 @@ class _Updates extends BookUpdateService {
   Future<BookUpdateCheckResult> check(Book book) async {
     checks++;
     await gate?.future;
-    await db.chapterDao.insertChapters(chaptersOf(book.bookUrl, 4));
+    if (skips) return BookUpdateCheckResult.skipped(bookUrl: book.bookUrl);
+    await db.chapterDao.insertChapters(numberedChapters(book.bookUrl, 4));
     return BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 4);
   }
 }
 
 /// 換源到 [_newOrigin]：照換源服務寫進資料庫的結果，換源事件也照發；
-/// [gate] 給了就等它才寫。
+/// [gate] 給了就等它才準備，[commitGate] 給了就等它才寫（[committing] 是
+/// 正在等）。
 class _Switch implements SourceSwitchService {
   _Switch(this.db);
 
   final AppDatabase db;
   Completer<void>? gate;
+  Completer<void>? commitGate;
+  bool committing = false;
 
   @override
   Future<PreparedSourceSwitch> prepareSwitch(
@@ -122,7 +131,7 @@ class _Switch implements SourceSwitchService {
     SourceToc? toc,
   }) async {
     await gate?.future;
-    final chapters = chaptersOf(_newUrl, 5);
+    final chapters = numberedChapters(_newUrl, 5);
     return PreparedSourceSwitch(
       searchBook: candidate,
       source: BookSource(bookSourceUrl: _newOrigin, bookSourceName: '新書源'),
@@ -145,6 +154,9 @@ class _Switch implements SourceSwitchService {
     dynamic chapterDao,
     dynamic refresh,
   }) async {
+    committing = true;
+    await commitGate?.future;
+    committing = false;
     await db.bookDao.deleteByUrl(oldBook.bookUrl);
     await db.bookDao.upsert(prepared.migratedBook);
     await db.chapterDao.insertChapters(prepared.chapters);
@@ -178,31 +190,10 @@ class _FlakyChapters extends ChapterDao {
   }
 }
 
-class _Downloads implements DownloadService {
-  @override
-  Future<void> keepShelfBookDownloaded(
-    String bookUrl, {
-    bool hasNewChapters = false,
-  }) async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 const _origin = 'https://source.example';
 const _bookUrl = 'https://source.example/book/1';
 const _newOrigin = 'https://new.example';
 const _newUrl = 'https://new.example/book/9';
-
-List<BookChapter> chaptersOf(String bookUrl, int count) => [
-  for (var i = 0; i < count; i++)
-    BookChapter(
-      url: '$bookUrl/c$i',
-      title: '第${i + 1}章',
-      bookUrl: bookUrl,
-      index: i,
-    ),
-];
 
 const _staleInfo = '書籍資訊更新失敗，目前顯示已儲存內容';
 const _tocFailed = '目前來源目錄載入失敗，建議換源後再試';
@@ -242,15 +233,6 @@ void main() {
     author: '作者',
   );
 
-  /// 等到 [condition] 成立；兩秒還不成立就算失敗。
-  Future<void> until(bool Function() condition) async {
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
-    while (!condition()) {
-      if (DateTime.now().isAfter(deadline)) fail('等不到預期的狀態');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-  }
-
   Future<BookDetailProvider> open({
     _Updates? updates,
     SourceSwitchService? switcher,
@@ -266,10 +248,10 @@ void main() {
       service: service,
       updates: updates,
       sourceSwitchService: switcher,
-      downloadService: _Downloads(),
+      downloadService: IdleDownloads(),
     );
     addTearDown(provider.dispose);
-    if (waitReady) await until(() => !provider.isLoading);
+    if (waitReady) await waitUntil(() => !provider.isLoading);
     return provider;
   }
 
@@ -280,6 +262,19 @@ void main() {
     return (message, provider.loginRequired);
   }
 
+  test('詳情回來前移出書架，舊詳情和目錄都不寫回', () async {
+    await storeSource();
+    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
+    service.infoGate = Completer<void>();
+    final provider = await open(waitReady: false);
+    await waitUntil(() => service.infoCalls == 1);
+    await db.bookDao.deleteByUrl(_bookUrl);
+    service.infoGate!.complete();
+    await waitUntil(() => !provider.isLoading);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect(await db.chapterDao.getByBook(_bookUrl), isEmpty);
+  });
+
   test('fetching the book info keeps what an update check and sync wrote '
       'meanwhile', () async {
     await storeSource();
@@ -287,7 +282,7 @@ void main() {
     await db.bookDao.upsert(searchResult()..isInBookshelf = true);
     service.infoGate = Completer<void>();
     final provider = await open(waitReady: false);
-    await until(() => provider.isLoading);
+    await waitUntil(() => provider.isLoading);
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
     // 抓詳情的這段時間，書架的檢查更新寫了章數、同步套用了另一台的進度。
@@ -299,7 +294,7 @@ void main() {
       ..durChapterTitle = '第6章';
     await db.bookDao.upsert(meanwhile);
     service.infoGate!.complete();
-    await until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
 
     final stored = (await db.bookDao.getByUrl(_bookUrl))!;
     expect(stored.intro, '詳情頁的簡介');
@@ -388,6 +383,20 @@ void main() {
       expect(row(provider), (null, false));
     });
 
+    test('檢查途中移出書架或換了書源：照實說沒有更新，原本的錯誤留著', () async {
+      await storeSource();
+      service.infoFails = true;
+      final provider = await open(updates: _Updates(db)..skips = true);
+      final chapters = provider.totalChapterCount;
+
+      final result = await provider.checkForUpdates();
+      expect(result.success, isFalse);
+      expect(result.hasUpdate, isFalse);
+      expect(result.message, '書已移出或換了書源，沒有更新');
+      expect(row(provider), (_staleInfo, false));
+      expect(provider.totalChapterCount, chapters);
+    });
+
     test(
       'adding to the shelf with a TOC in hand keeps stale book info',
       () async {
@@ -410,6 +419,7 @@ void main() {
         SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
       );
       expect(result.success, isTrue);
+      expect(result.message, '已切換到 新書源：第1章', reason: '提示寫出換過去後落在的那一章');
       expect(provider.book.bookUrl, _newUrl);
       expect(row(provider), (null, false));
     });
@@ -423,7 +433,7 @@ void main() {
       await db.bookDao.upsert(
         searchResult().copyWith(bookUrl: _newUrl, origin: _newOrigin),
       );
-      await db.chapterDao.insertChapters(chaptersOf(_newUrl, 5));
+      await db.chapterDao.insertChapters(numberedChapters(_newUrl, 5));
       AppEventBus().fire(
         AppEventBus.bookSwitched,
         data: const BookSwitchedEvent(
@@ -437,6 +447,48 @@ void main() {
       expect(provider.book.bookUrl, _newUrl);
       expect(provider.totalChapterCount, 5);
       expect(row(provider), (null, false));
+    });
+  });
+
+  group('加入書架時目錄沒抓到', () {
+    for (final (name, toc, login) in [
+      ('failed', _Toc.fails, false),
+      ('was behind a login', _Toc.needsLogin, true),
+    ]) {
+      test('a TOC that $name still adds the book and says the TOC is '
+          'missing', () async {
+        await storeSource(login: login);
+        service.toc = toc;
+        final provider = await open();
+
+        final result = await provider.setInBookshelf(true);
+        expect(result.needsConfirmation, isTrue);
+        expect(provider.isInBookshelf, isFalse);
+        final forced = await provider.setInBookshelf(true, force: true);
+        expect(forced.success, isTrue);
+        expect(provider.isInBookshelf, isTrue);
+        expect(forced.message, '已加入書架，目錄沒抓到');
+      });
+    }
+
+    test('a TOC the phone already has is not reported missing', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open();
+
+      await db.chapterDao.insertChapters(numberedChapters(_bookUrl, 3));
+      final result = await provider.setInBookshelf(true);
+      expect(result.message, '已加入書架');
+    });
+
+    test('a TOC that comes in when adding is not reported missing', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open();
+
+      service.toc = _Toc.ok;
+      final result = await provider.setInBookshelf(true);
+      expect(result.message, '已加入書架');
     });
   });
 
@@ -476,10 +528,25 @@ void main() {
       service.toc = _Toc.needsLogin;
       final provider = await open();
 
-      await db.chapterDao.insertChapters(chaptersOf(_bookUrl, 3));
+      await db.chapterDao.insertChapters(numberedChapters(_bookUrl, 3));
       await provider.setInBookshelf(true);
       expect(provider.totalChapterCount, 3);
       expect(row(provider), (null, false));
+    });
+
+    test('空目錄補抓晚於檢查更新，畫面和資料庫都沿用新目錄', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open(updates: _Updates(db));
+      service.toc = _Toc.ok;
+      service.tocGate = Completer<void>();
+      final adding = provider.setInBookshelf(true);
+      await waitUntil(() => service.chapterListCalls == 2);
+      expect((await provider.checkForUpdates()).success, isTrue);
+      service.tocGate!.complete();
+      await adding;
+      expect(provider.totalChapterCount, 4);
+      expect(await db.chapterDao.getByBook(_bookUrl), hasLength(4));
     });
 
     test('a refetch that fails after an update check brought the TOC keeps '
@@ -490,7 +557,7 @@ void main() {
 
       service.tocGate = Completer<void>();
       final adding = provider.setInBookshelf(true);
-      await until(() => service.chapterListCalls == 2);
+      await waitUntil(() => service.chapterListCalls == 2);
       expect((await provider.checkForUpdates()).success, isTrue);
       service.tocGate!.complete();
       await adding;
@@ -509,6 +576,62 @@ void main() {
       expect(provider.totalChapterCount, 4);
       expect(row(provider), (null, false));
     });
+  });
+
+  // 加入書架時目錄還沒有，向舊書源抓；抓的途中換了源。舊書源的目錄晚回來
+  // 時不算：不蓋掉換好的目錄，也不寫進已經刪掉的舊書。
+  test('a TOC for the old source that comes back after switching source is '
+      'dropped', () async {
+    await storeSource();
+    service.toc = _Toc.fails;
+    final provider = await open(switcher: _Switch(db));
+    expect(provider.totalChapterCount, 0);
+
+    service
+      ..toc = _Toc.ok
+      ..tocGate = Completer<void>();
+    final adding = provider.setInBookshelf(true);
+    await waitUntil(() => service.chapterListCalls == 2);
+
+    final switched = await provider.changeSource(
+      SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
+    );
+    expect(switched.success, isTrue);
+
+    service.tocGate!.complete();
+    expect((await adding).success, isTrue);
+
+    expect(provider.book.bookUrl, _newUrl);
+    expect(provider.totalChapterCount, 5);
+    expect(provider.allChapters.first.bookUrl, _newUrl);
+    expect(await db.chapterDao.getByBook(_bookUrl), isEmpty);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect((await db.bookDao.getByUrl(_newUrl))?.isInBookshelf, isTrue);
+  });
+
+  // 換源正在寫時按了加入書架：等換源寫完，加入的是換好的那本；換源是照
+  // 按下之前還不在書架上的書準備的，也要記上在書架上。
+  test('adding to the shelf while a switch is being written adds the '
+      'switched book', () async {
+    await storeSource();
+    final switcher = _Switch(db)..commitGate = Completer<void>();
+    final provider = await open(switcher: switcher);
+
+    final switching = provider.changeSource(
+      SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
+    );
+    await waitUntil(() => switcher.committing);
+    final adding = provider.setInBookshelf(true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    switcher.commitGate!.complete();
+    expect((await switching).success, isTrue);
+    expect((await adding).message, '已加入書架');
+
+    expect(provider.book.bookUrl, _newUrl);
+    expect(provider.isInBookshelf, isTrue);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect((await db.bookDao.getByUrl(_newUrl))?.isInBookshelf, isTrue);
   });
 
   group('從書源編輯或除錯頁回來', () {
@@ -635,7 +758,7 @@ void main() {
       final provider = await open(waitReady: false);
       final states = <BookDetailWorldState>[];
       provider.addListener(() => states.add(provider.worldState));
-      await until(() => states.length >= 3);
+      await waitUntil(() => states.length >= 3);
       // 再等一下，確認沒有第四次。
       await Future<void>.delayed(const Duration(milliseconds: 50));
       // 進場後開始載入不通知（ADR 0018）；排好目錄時骨架還在，換成內容
@@ -676,7 +799,7 @@ void main() {
         ..tocGate = Completer<void>();
 
       final adding = provider.setInBookshelf(true);
-      await until(() => service.chapterListCalls == 2);
+      await waitUntil(() => service.chapterListCalls == 2);
       expect(provider.isRunning(BookDetailAction.updateBookshelf), isTrue);
       final second = await provider.setInBookshelf(false);
       expect(second.success, isFalse);
@@ -712,7 +835,7 @@ void main() {
           origin: 'https://other.example',
         ),
       );
-      await db.chapterDao.insertChapters(chaptersOf(otherUrl, 7));
+      await db.chapterDao.insertChapters(numberedChapters(otherUrl, 7));
       AppEventBus().fire(
         AppEventBus.bookSwitched,
         data: const BookSwitchedEvent(
@@ -727,6 +850,91 @@ void main() {
       await provider.reloadAfterReading();
       expect(provider.book.bookUrl, _newUrl);
       expect(provider.totalChapterCount, 5);
+    });
+  });
+
+  group('編輯書籍資訊時換源', () {
+    /// 照面板打開時預填的來源名稱與目錄網址儲存，只改書名。
+    Future<BookDetailOperationResult> save(
+      BookDetailProvider provider,
+      Book opened,
+    ) => provider.updateBookInfo(
+      '新書名',
+      '作者',
+      '',
+      '',
+      originName: opened.originName,
+      tocUrl: opened.tocUrl,
+    );
+
+    late _Switch switcher;
+    Future<BookDetailProvider> openShelved() async {
+      await storeSource();
+      await db.bookDao.upsert(
+        searchResult()
+          ..tocUrl = '$_bookUrl/toc'
+          ..isInBookshelf = true,
+      );
+      switcher = _Switch(db);
+      return open(switcher: switcher);
+    }
+
+    Future<BookDetailOperationResult> change(BookDetailProvider provider) =>
+        provider.changeSource(
+          SearchBook(bookUrl: _newUrl, name: '測試書', origin: _newOrigin),
+        );
+
+    Future<void> expectSwitchedOnly() async {
+      final stored = (await db.bookDao.getAll()).single;
+      expect(
+        (stored.bookUrl, stored.originName, stored.name),
+        (_newUrl, '新書源', '測試書'),
+      );
+    }
+
+    test('還在準備或正在寫：先不存，說明正在換源', () async {
+      final provider = await openShelved();
+      final prepare = switcher.gate = Completer<void>();
+      final commit = switcher.commitGate = Completer<void>();
+      final switching = change(provider);
+      final opened = provider.book.copyWith();
+      provider.beginInfoEdit();
+
+      final preparing = await save(provider, opened);
+      prepare.complete();
+      await waitUntil(() => switcher.committing);
+      final writing = await save(provider, opened);
+      commit.complete();
+
+      for (final result in [preparing, writing]) {
+        expect((result.success, result.message), (false, '正在換源，請稍候'));
+      }
+      expect((await switching).success, isTrue);
+      await expectSwitchedOnly();
+    });
+
+    test('面板打開之後換好了：舊書源的欄位不寫到換好的那本，重新打開就能存', () async {
+      final provider = await openShelved();
+      switcher.gate = Completer<void>();
+      final switching = change(provider);
+      final opened = provider.book.copyWith();
+      provider.beginInfoEdit();
+      switcher.gate!.complete();
+      expect((await switching).success, isTrue);
+
+      final stale = await save(provider, opened);
+
+      expect((stale.success, stale.message), (false, '這本書已換源，請重新打開編輯資訊'));
+      await expectSwitchedOnly();
+
+      final now = provider.book.copyWith();
+      provider.beginInfoEdit();
+      expect((await save(provider, now)).success, isTrue);
+      final stored = (await db.bookDao.getAll()).single;
+      expect(
+        (stored.bookUrl, stored.originName, stored.name),
+        (_newUrl, '新書源', '新書名'),
+      );
     });
   });
 }

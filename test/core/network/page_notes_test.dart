@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/page_notes.dart';
 
-/// 防搜刮的算術驗證頁（2026-11-12 話本小說的搜尋，1659 位元組）的樣子。
+/// 防搜刮的算術驗證頁（2026-11-12 示範話本的搜尋，1659 位元組）的樣子。
 const _mathCheck =
     '<html><head><title>安全验证</title></head><body>'
     '<h3>防搜刮安全验证</h3><div class="q">请计算 3 + 4 = ?</div>'
@@ -79,6 +79,25 @@ void main() {
     }
   });
 
+  test('名稱以 location 結尾的變數與別的物件的 location 不是轉址', () {
+    for (final body in [
+      '<script>var relocation = "/logout";</script>',
+      '<script>my_location = "/logout";</script>',
+      r'<script>$location = "/logout";</script>',
+      '<script>item.location = "/logout";</script>',
+      '<script>item.location.replace("/logout");</script>',
+    ]) {
+      expect(scriptRedirectOf(body), isNull, reason: body);
+    }
+    for (final body in [
+      '<script>location = "/new/";</script>',
+      '<script>window.top.location.href = "/new/";</script>',
+      '<script>self.location.assign("/new/");</script>',
+    ]) {
+      expect(scriptRedirectOf(body), '/new/', reason: body);
+    }
+  });
+
   // 註解裡的程式與轉址都不會執行；網站檢查跟過去會把讀者帶到登出之類的網址。
   test('a redirect written in an HTML comment is not a redirect', () {
     for (final body in [
@@ -144,9 +163,15 @@ void main() {
 
   test('a page full of unclosed <script is scanned once', () {
     final body = '<html>${'<script' * 40000}';
-    final watch = Stopwatch()..start();
+    var searches = 0;
+    final page = scanPage(body, (pattern, from) {
+      expect(++searches, 1, reason: '沒有結尾時不能反覆查找');
+      return body.indexOf(pattern, from);
+    });
+    expect(searches, 1);
+    expect(page.visible, body);
+    expect(page.redirect, isNull);
     expect(scriptRedirectOf(body), isNull);
-    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
   });
 
   test('a page with content keeps its script redirects to itself', () {

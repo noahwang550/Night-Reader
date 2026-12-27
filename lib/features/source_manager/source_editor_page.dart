@@ -3,11 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:night_reader/core/exception/app_exception.dart';
-import 'package:night_reader/core/exception/user_error.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
 import 'widgets/source_manager_dialogs.dart';
@@ -22,6 +19,8 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -29,9 +28,6 @@ import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 
 /// 編輯器分頁標籤，順序對應 [TabBarView] 的子頁。
 const List<String> _tabLabels = ['基礎', '搜尋', '發現', '詳情', '目錄', '正文'];
-
-/// 頁首分段控制佔用的高度（36 軌道加上下內距）。
-const double _kTabsHeight = GlassSegmented.trackHeight;
 
 /// 頁首「更多」的動作。
 enum _EditorAction { save, login, search, clearCookies, copy, paste }
@@ -100,19 +96,6 @@ class _SourceEditorPageState extends State<SourceEditorPage>
           (entry) => entry.value.text != _initialTexts[entry.key],
         );
     if (dirty != _dirty) setState(() => _dirty = dirty);
-  }
-
-  Future<void> _confirmDiscard() async {
-    final discard = await showAppConfirm(
-      context: context,
-      title: '放棄這次的修改？',
-      confirmLabel: '放棄',
-      destructive: true,
-      irreversible: true,
-      // 這個框是按返回跳出來的：再按一次返回就是真的要離開。
-      backConfirms: true,
-    );
-    if (discard && mounted) Navigator.pop(context);
   }
 
   void _initControllers() {
@@ -321,6 +304,21 @@ class _SourceEditorPageState extends State<SourceEditorPage>
     try {
       final previousUrl = _savedUrl;
       final url = _editingSource.bookSourceUrl;
+      // 編輯時背景的 AI 修復可能剛改好這個書源：先問，不默默蓋掉。
+      if ((previousUrl, _savedSource) case (final opened?, final saved?)) {
+        final current = await _bookSourceService.getSourceByUrl(opened);
+        if (!mounted) return false;
+        if (current != null && rulesChanged(saved, current)) {
+          final overwrite = await showAppConfirm(
+            context: context,
+            title: '覆蓋「${current.bookSourceName}」？',
+            message: '編輯時這個書源的規則被改過（例如 AI 修復），會換成這次的內容。',
+            confirmLabel: '覆蓋',
+            irreversible: true,
+          );
+          if (!overwrite || !mounted) return false;
+        }
+      }
       if (url != previousUrl) {
         final existing = await _bookSourceService.getSourceByUrl(url);
         if (!mounted) return false;
@@ -328,9 +326,8 @@ class _SourceEditorPageState extends State<SourceEditorPage>
           final overwrite = await showAppConfirm(
             context: context,
             title: '覆蓋「${existing.bookSourceName}」？',
-            message: '它用的是同一個網址，儲存後換成這次的內容。',
+            message: '同網址的書源會換成這次的內容。',
             confirmLabel: '覆蓋',
-            destructive: true,
             irreversible: true,
           );
           if (!overwrite || !mounted) return false;
@@ -361,18 +358,9 @@ class _SourceEditorPageState extends State<SourceEditorPage>
         Navigator.pop(context, true);
       }
       return true;
-    } on SourceGoneException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(error.message)));
-      }
-      return false;
     } catch (error, stackTrace) {
-      AppLog.e('儲存書源失敗', error: error, stackTrace: stackTrace);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('儲存失敗，請稍後再試')));
-      }
+      final message = failureMessage('儲存書源', error, stackTrace);
+      if (mounted) AppNotice.of(context).show(message);
       return false;
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -494,9 +482,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
 
   void _showNotice(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   bool _validateRequiredFields() {
@@ -508,8 +494,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
     }
     if (message == null) return true;
     _tabController.animateTo(0);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
     return false;
   }
 
@@ -521,13 +506,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
 
   @override
   Widget build(BuildContext context) {
-    return PopScope<Object?>(
-      canPop: !_dirty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _confirmDiscard();
-      },
-      child: _buildScaffold(context),
-    );
+    return DiscardChangesScope(dirty: _dirty, child: _buildScaffold(context));
   }
 
   Widget _buildScaffold(BuildContext context) {
@@ -535,8 +514,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
         title: widget.source == null ? '新建書源' : '編輯書源',
-        // 有好幾個動作時頁首右邊是「更多」（docs/design/components.md
-        // 「左右各一顆」）：儲存和其他書源動作都收在這裡。除錯書源在
+        // 有好幾個動作時頁首右邊是「更多」：儲存和其他書源動作都收在這裡。除錯書源在
         // 「基礎」分頁最下面。
         actions: [
           GlassMenuButton<_EditorAction>(
@@ -584,7 +562,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
             },
           ),
         ],
-        bottomHeight: _kTabsHeight,
+        bottomHeight: GlassSegmented.trackHeightOf(context),
         bottom: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: AnimatedBuilder(
@@ -602,22 +580,33 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       ),
       body: TabBarView(
         controller: _tabController,
-        children: [
-          SourceEditBasic(
-            source: _editingSource,
-            controllers: _controllers,
-            onTypeChanged: (type) {
-              setState(() => _editingSource.bookSourceType = type);
-              _updateDirty();
-            },
-            onDebug: _isSaving ? null : _openDebug,
-          ),
-          SourceEditSearch(controllers: _controllers),
-          SourceEditExplore(controllers: _controllers),
-          SourceEditBookInfo(controllers: _controllers),
-          SourceEditToc(controllers: _controllers),
-          SourceEditContent(controllers: _controllers),
-        ],
+        children:
+            [
+              SourceEditBasic(
+                source: _editingSource,
+                controllers: _controllers,
+                onTypeChanged: (type) {
+                  setState(() => _editingSource.bookSourceType = type);
+                  _updateDirty();
+                },
+                onDebug: _isSaving ? null : _openDebug,
+              ),
+              SourceEditSearch(controllers: _controllers),
+              SourceEditExplore(controllers: _controllers),
+              SourceEditBookInfo(controllers: _controllers),
+              SourceEditToc(controllers: _controllers),
+              SourceEditContent(controllers: _controllers),
+            ].indexed.map((entry) {
+              final (index, page) = entry;
+              return ListenableBuilder(
+                listenable: _tabController,
+                builder: (context, child) => ExcludeFocus(
+                  excluding: _tabController.index != index,
+                  child: child!,
+                ),
+                child: page,
+              );
+            }).toList(),
       ),
     );
   }

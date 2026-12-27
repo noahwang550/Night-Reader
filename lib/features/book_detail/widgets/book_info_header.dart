@@ -6,7 +6,7 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -128,13 +128,13 @@ class BookInfoHeader extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: SizedBox(
-            height: _ActionButton.height,
+            height: ActionTile.heightOf(context),
             child: SkeletonSwitcher(
               loading: loading,
               skeleton: _actionRow([
                 for (var i = 0; i < 3; i++)
-                  const SkeletonBox(
-                    height: _ActionButton.height,
+                  SkeletonBox(
+                    height: ActionTile.heightOf(context),
                     borderRadius: AppRadius.cardMd,
                   ),
               ]),
@@ -156,7 +156,7 @@ class BookInfoHeader extends StatelessWidget {
   );
 
   List<Widget> _actionButtons() => [
-    _ActionButton(
+    ActionTile(
       icon: provider.isInBookshelf
           ? Icons.library_add_check_rounded
           : Icons.library_add_outlined,
@@ -164,91 +164,17 @@ class BookInfoHeader extends StatelessWidget {
       tooltip: provider.isInBookshelf ? '移出書架' : '加入書架',
       onTap: onToggleBookshelf,
     ),
-    _ActionButton(
+    ActionTile(
       icon: Icons.swap_horiz_rounded,
       label: '換源',
       onTap: onChangeSource,
     ),
-    _ActionButton(
+    ActionTile(
       icon: Icons.format_list_bulleted_rounded,
       label: '目錄',
       onTap: onShowToc,
     ),
   ];
-}
-
-/// 頁首動作按鈕：圓角玻璃塊，圖示在上、小字在下（Telegram 個人頁按鈕）。
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.tooltip,
-  });
-
-  final IconData icon;
-  final String label;
-
-  /// null 時停用：變淡、點了沒反應。
-  final VoidCallback? onTap;
-  final String? tooltip;
-
-  static const double height = 58;
-
-  @override
-  Widget build(BuildContext context) {
-    // 停用時強調色換回一般字色，整顆再降透明度（[AppDisabled]）。
-    final scheme = Theme.of(context).colorScheme;
-    final color = onTap == null ? scheme.onSurface : scheme.primary;
-    Widget button = Semantics(
-      button: true,
-      enabled: onTap != null,
-      label: context.ui(tooltip ?? label),
-      excludeSemantics: true,
-      // excludeSemantics 也排除了子樹手勢的點擊動作，要在這裡補上。
-      onTap: onTap,
-      child: PressScale(
-        scale: 0.95,
-        onTap: onTap,
-        child: SizedBox(
-          height: height,
-          child: GlassSurface(
-            borderRadius: AppRadius.cardMd,
-            shadow: false,
-            floating: false,
-            blur: false,
-            tint: AppChrome.of(context).groupedSurface,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 22, color: color),
-                const SizedBox(height: 3),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                  ),
-                  child: DragOverflowText(
-                    child: UiText(
-                      label,
-                      maxLines: 1,
-                      style: AppTextStyles.uiXs.copyWith(color: color),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (onTap == null) {
-      button = DisabledDim(child: button);
-    }
-    if (tooltip != null && tooltip != label) {
-      button = Tooltip(message: context.ui(tooltip!), child: button);
-    }
-    return button;
-  }
 }
 
 /// 書源狀態小標籤（正常／異常），放在「來源」列右側。

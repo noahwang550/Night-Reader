@@ -7,7 +7,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
-import 'package:night_reader/core/storage/book_toc_reverser.dart';
+import 'package:night_reader/core/backup/book_import.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/backup_format.dart';
@@ -85,6 +85,7 @@ class RestoreResult {
     this.restoredAny = false,
     this.failedFiles = const [],
     this.invalidArchive = false,
+    this.interrupted = false,
   });
 
   const RestoreResult.invalid() : this(invalidArchive: true);
@@ -92,6 +93,9 @@ class RestoreResult {
   final bool restoredAny;
   final List<String> failedFiles;
   final bool invalidArchive;
+
+  /// 已經還原了一部分，之後讀寫檔案失敗（例如備份檔被移走）而中止。
+  final bool interrupted;
 }
 
 /// RestoreService - 統一恢復調度器
@@ -128,7 +132,8 @@ class RestoreService {
   /// [restoreSettings] 是 false 時設定（`config.json`）不動、保留這台的，
   /// 其他資料照樣還原；登入資料不算設定（ADR 0039）。
   ///
-  /// 讀不到檔案時丟出例外，交給呼叫端顯示原因。
+  /// 還沒還原任何資料就讀不到檔案時丟出例外，交給呼叫端顯示原因；已經還原
+  /// 一部分的傳回 [RestoreResult.interrupted]。
   Future<RestoreResult> restoreFromZip(
     File zipFile, {
     bool restoreSettings = true,
@@ -183,18 +188,41 @@ class RestoreService {
         }
       }
     }
-    final releaseDownloads = downloadBooks.isEmpty
-        ? () async {}
-        : await DownloadService().holdForRestore(downloadBooks);
-    try {
-      return await _restore(
-        outline,
-        reader: reader,
+    // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
+    // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
+    final restoredBooks = <String>{};
+    final tocDirections = <(String, String), bool>{};
+    for (final file in outline.files) {
+      if (!_bookFiles.contains(file.fileName)) continue;
+      _mergeTocDirections(
+        tocDirections,
+        restoredBooks,
+        await reader.read(file),
         fromLegado: fromLegado,
-        restoreSettings: restoreSettings,
       );
+    }
+    // 書籍檔沒有附下載清單時，停住舊工作，保留這台的下載範圍與暫停狀態。
+    final keepTasks = restoredBooks.difference(downloadBooks);
+    final resume = keepTasks.isEmpty || !getIt.isRegistered<DownloadDao>()
+        ? null
+        : await DownloadService().holdBooks(keepTasks);
+    try {
+      final releaseDownloads = downloadBooks.isEmpty
+          ? null
+          : await DownloadService().holdForRestore(downloadBooks);
+      try {
+        return await _restore(
+          outline,
+          reader: reader,
+          tocDirections: tocDirections,
+          fromLegado: fromLegado,
+          restoreSettings: restoreSettings,
+        );
+      } finally {
+        await releaseDownloads?.call();
+      }
     } finally {
-      await releaseDownloads();
+      resume?.call();
     }
   }
 
@@ -263,10 +291,12 @@ class RestoreService {
   Future<RestoreResult> _restore(
     _BackupOutline backup, {
     required _BackupReader reader,
+    required Map<(String, String), bool> tocDirections,
     required bool fromLegado,
     required bool restoreSettings,
   }) async {
     var restoredAny = false;
+    var interrupted = false;
     final failedFiles = <String>[];
     // 本地書原檔、字型與 AI 對話先還原，匯入書架時才能把本地書的網址換到
     // 這台的位置。
@@ -275,17 +305,6 @@ class RestoreService {
       final assets = await _restoreAssets(backup.assets, reader, failedFiles);
       restoredAny = restoredAny || assets.restoredAny;
       localBookPaths.addAll(assets.localBookPaths);
-    }
-    // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
-    // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
-    final tocDirections = <(String, String), bool>{};
-    for (final file in backup.files) {
-      if (!_bookFiles.contains(file.fileName)) continue;
-      _mergeTocDirections(
-        tocDirections,
-        await reader.read(file),
-        fromLegado: fromLegado,
-      );
     }
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
     // 先收起來，其他檔案還原完再讀、再一起寫。
@@ -336,9 +355,13 @@ class RestoreService {
           );
           restoredAny = restoredAny || restored;
         }
-      } on FileSystemException {
-        // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。
-        rethrow;
+      } on FileSystemException catch (e) {
+        // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。已經
+        // 還原的留著，下面的整理照做，再告訴讀者只還原了一部分。
+        if (!restoredAny) rethrow;
+        AppLog.e('Restore interrupted at $fileName: $e', error: e);
+        interrupted = true;
+        break;
       } catch (e) {
         // 單一檔案失敗不中斷，其他檔案照樣還原，最後一起回報。
         AppLog.e('Restore failed for $fileName: $e', error: e);
@@ -365,7 +388,7 @@ class RestoreService {
     } catch (e) {
       AppLog.e('Restore: discard unshelved books failed: $e', error: e);
     }
-    if (readStatsFiles.isNotEmpty) {
+    if (readStatsFiles.isNotEmpty && !interrupted) {
       try {
         restoredAny =
             await _restoreReadingStats(
@@ -377,14 +400,20 @@ class RestoreService {
                   backup.manifest?[BackupService.readTimeInMillisKey] == true,
             ) ||
             restoredAny;
-      } on FileSystemException {
-        rethrow;
+      } on FileSystemException catch (e) {
+        if (!restoredAny) rethrow;
+        AppLog.e('Restore interrupted at reading stats: $e', error: e);
+        interrupted = true;
       } catch (e) {
         AppLog.e('Restore failed for reading stats: $e', error: e);
         failedFiles.addAll(readStatsFiles.map((file) => file.fileName));
       }
     }
-    return RestoreResult(restoredAny: restoredAny, failedFiles: failedFiles);
+    return RestoreResult(
+      restoredAny: restoredAny,
+      failedFiles: failedFiles,
+      interrupted: interrupted,
+    );
   }
 
   /// 還原備份裡的本地書原檔、字型與 AI 對話。路徑都先在目錄裡組出來、確認
@@ -740,10 +769,10 @@ class RestoreService {
   /// （ADR 0085）。同名同作者有好幾本時，書架上的優先。
   static void _mergeTocDirections(
     Map<(String, String), bool> directions,
+    Set<String> restoredBooks,
     _DecodedFile file, {
     required bool fromLegado,
   }) {
-    if (!_bookFiles.contains(file.fileName)) return;
     final decoded = file.decoded;
     if (decoded is! List<dynamic>) return;
     for (final item in decoded.whereType<Map<String, dynamic>>()) {
@@ -753,6 +782,7 @@ class RestoreService {
       } catch (_) {
         continue;
       }
+      if (book.isInBookshelf) restoredBooks.add(book.bookUrl);
       final reversed = book.getReverseToc();
       // 書籤記的書名是 `recordName`（Legado 的是書名）。
       for (final name in {book.name, book.recordName}) {
@@ -839,18 +869,7 @@ class RestoreService {
               // 書本資料夾不在備份裡（`BookChapterFiles`）：新手機上沒有
               // 存好的封面檔，改用網址。
               await BookCoverStorageService.dropMissingCoverFiles(book);
-              // 這台存著的目錄照這台的反轉開關排：和備份的不同時先照備份的
-              // 翻過來（這台沒記方向的書籤與標註記下翻之前的），開書時上一章、
-              // 下一章才不會反了。進度照備份的寫進來。
-              final existing = await _bookDao.getByUrl(book.bookUrl);
-              if (existing != null &&
-                  existing.getReverseToc() != book.getReverseToc()) {
-                await BookTocReverser().setReversed(
-                  existing,
-                  book.getReverseToc(),
-                );
-              }
-              await _bookDao.upsert(book);
+              await _bookDao.importBook(book, keepShelfBook: false);
             }
             break;
           case 'bookClassification.json':
@@ -1014,7 +1033,11 @@ class RestoreService {
     for (final entry in values.entries) {
       if (BackupService.deviceOnlyKeys.contains(entry.key)) continue;
       final val = entry.value;
-      if (val is String) {
+      if (val == null) {
+        if (BackupService.unsetIsChoiceKeys.contains(entry.key)) {
+          restoredAny = await prefs.remove(entry.key) || restoredAny;
+        }
+      } else if (val is String) {
         restoredAny = await prefs.setString(entry.key, val) || restoredAny;
       } else if (val is int) {
         restoredAny = await prefs.setInt(entry.key, val) || restoredAny;

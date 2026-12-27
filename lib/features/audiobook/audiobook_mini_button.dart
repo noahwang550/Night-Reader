@@ -12,15 +12,15 @@ import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import 'audiobook_player.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 離開播放器還在播時，書架、發現、我的在搜尋鈕上方浮的圓鈕
-/// （`docs/design/audiobook.md`「離開播放器還在播：圓鈕」）：封面縮圖、外圈
+/// ：封面縮圖、外圈
 /// 是本集收聽進度、中間是暫停／播放。點一下暫停／繼續，往上滑展開成播放器，
 /// 往下滑停止播放。
 ///
@@ -93,15 +93,7 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
 
   void _showNotice(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: UiText(message),
-          persist: false,
-          duration: const Duration(seconds: 4),
-        ),
-      );
+    AppNotice.of(context).show(message);
   }
 
   @override
@@ -121,7 +113,7 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
       unawaited(_enter());
     } else if (_shown.value > 0 &&
         !(_shown.status == AnimationStatus.reverse)) {
-      _shown.animateBack(0, curve: Curves.easeInCubic);
+      _shown.animateBack(0, curve: AppMotion.exitCurve);
     }
   }
 
@@ -159,13 +151,15 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
       label: '${context.ui('有聲書：')}${context.zh(book.name)}',
       hint: context.ui('點兩下暫停或繼續，往上滑打開播放器，往下滑結束（記住聽到哪裡）'),
       child: GestureDetector(
-        onTap: () => unawaited(_player.toggle()),
         onVerticalDragEnd: _onVerticalDragEnd,
-        child: SizedBox.square(
-          dimension: AudiobookMiniButton.size,
-          child: GlassSurface(
-            shape: BoxShape.circle,
-            child: _MiniFace(player: _player, book: book),
+        child: PressScale(
+          onTap: () => unawaited(_player.toggle()),
+          child: SizedBox.square(
+            dimension: AudiobookMiniButton.size,
+            child: GlassSurface(
+              shape: BoxShape.circle,
+              child: _MiniFace(player: _player, book: book),
+            ),
           ),
         ),
       ),
@@ -174,7 +168,7 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
     return TweenAnimationBuilder<double>(
       tween: Tween(end: widget.hidden ? 0 : 1),
       duration: AppMotion.menu,
-      curve: widget.hidden ? Curves.easeInCubic : AppMotion.menuCurve,
+      curve: widget.hidden ? AppMotion.exitCurve : AppMotion.menuCurve,
       child: button,
       builder: (context, bar, child) => _slide(context, bar, child!),
     );

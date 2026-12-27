@@ -1,0 +1,300 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+
+Widget _app(Widget child, {bool disableAnimations = false}) => MaterialApp(
+  home: MediaQuery(
+    data: MediaQueryData(disableAnimations: disableAnimations),
+    child: Scaffold(body: Center(child: child)),
+  ),
+);
+
+void main() {
+  group('LoadingSpinner', () {
+    testWidgets('平常是轉圈', (tester) async {
+      await tester.pumpWidget(_app(const LoadingSpinner()));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.autorenew_rounded), findsNothing);
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
+    });
+
+    testWidgets('移除動畫時是靜止圖示、沒有排著的動畫幀', (tester) async {
+      await tester.pumpWidget(
+        _app(const LoadingSpinner(), disableAnimations: true),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.autorenew_rounded), findsOneWidget);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('App 開著時切換移除動畫，跟著即時換', (tester) async {
+      await tester.pumpWidget(_app(const LoadingSpinner(size: 18)));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      await tester.pumpWidget(
+        _app(const LoadingSpinner(size: 18), disableAnimations: true),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.autorenew_rounded), findsOneWidget);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await tester.pumpWidget(_app(const LoadingSpinner(size: 18)));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byIcon(Icons.autorenew_rounded), findsNothing);
+    });
+
+    for (final size in <double?>[null, 12, 16, 18, 22, 24]) {
+      testWidgets('兩種樣子佔一樣大（大小 $size）', (tester) async {
+        Future<Size> sizeOf({required bool disableAnimations}) async {
+          await tester.pumpWidget(
+            _app(
+              LoadingSpinner(size: size),
+              disableAnimations: disableAnimations,
+            ),
+          );
+          return tester.getSize(find.byType(LoadingSpinner));
+        }
+
+        final spinning = await sizeOf(disableAnimations: false);
+        final still = await sizeOf(disableAnimations: true);
+        expect(spinning, Size.square(size ?? LoadingSpinner.defaultSize));
+        expect(still, spinning);
+      });
+    }
+
+    testWidgets('外面強制給更大的固定尺寸時，兩種樣子都排得出來', (tester) async {
+      for (final disableAnimations in [false, true]) {
+        await tester.pumpWidget(
+          _app(
+            const SizedBox.square(
+              dimension: 60,
+              child: LoadingSpinner(size: 18, strokeWidth: 2),
+            ),
+            disableAnimations: disableAnimations,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getSize(find.byType(LoadingSpinner)),
+          const Size.square(60),
+        );
+      }
+    });
+
+    testWidgets('沒給顏色時兩種樣子同色', (tester) async {
+      await tester.pumpWidget(_app(const LoadingSpinner()));
+      final context = tester.element(find.byType(LoadingSpinner));
+      final primary = Theme.of(context).colorScheme.primary;
+      final spinner = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(spinner.color, isNull, reason: '轉圈沒給色時用主色');
+
+      await tester.pumpWidget(
+        _app(const LoadingSpinner(), disableAnimations: true),
+      );
+      final icon = tester.widget<Icon>(find.byIcon(Icons.autorenew_rounded));
+      expect(icon.color, primary);
+    });
+
+    testWidgets('給了顏色時兩種樣子同色', (tester) async {
+      const color = Color(0xFF884422);
+      await tester.pumpWidget(_app(const LoadingSpinner(color: color)));
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            )
+            .color,
+        color,
+      );
+      await tester.pumpWidget(
+        _app(const LoadingSpinner(color: color), disableAnimations: true),
+      );
+      expect(
+        tester.widget<Icon>(find.byIcon(Icons.autorenew_rounded)).color,
+        color,
+      );
+    });
+
+    for (final label in <String?>['正在載入分類', null]) {
+      testWidgets('兩種樣子的語意一樣（標籤 $label）', (tester) async {
+        final handle = tester.ensureSemantics();
+        Future<SemanticsData> semanticsOf({
+          required bool disableAnimations,
+        }) async {
+          await tester.pumpWidget(
+            _app(
+              LoadingSpinner(semanticsLabel: label),
+              disableAnimations: disableAnimations,
+            ),
+          );
+          return tester
+              .getSemantics(find.byType(LoadingSpinner))
+              .getSemanticsData();
+        }
+
+        final spinning = await semanticsOf(disableAnimations: false);
+        final still = await semanticsOf(disableAnimations: true);
+        expect(spinning.role, SemanticsRole.loadingSpinner);
+        expect(still.role, spinning.role);
+        expect(still.label, spinning.label);
+        expect(still.label, label ?? '');
+        handle.dispose();
+      });
+    }
+
+    testWidgets('外層語意加內層排除時只念外層', (tester) async {
+      final handle = tester.ensureSemantics();
+      for (final disableAnimations in [false, true]) {
+        await tester.pumpWidget(
+          _app(
+            Semantics(
+              container: true,
+              liveRegion: true,
+              label: '正在載入日誌',
+              child: const ExcludeSemantics(child: LoadingSpinner()),
+            ),
+            disableAnimations: disableAnimations,
+          ),
+        );
+        expect(find.bySemanticsLabel('正在載入日誌'), findsOneWidget);
+        final data = tester
+            .getSemantics(find.byType(LoadingSpinner))
+            .getSemanticsData();
+        expect(data.label, '正在載入日誌');
+        expect(data.role, isNot(SemanticsRole.loadingSpinner));
+      }
+      handle.dispose();
+    });
+  });
+
+  group('圖形大小', () {
+    // 轉圈畫滿一圈時的筆畫外緣，和靜止圖示整個圖形（含箭頭尖端）的可見外緣。
+    for (final (size, stroke) in <(double?, double?)>[
+      (12, 2),
+      (16, 2),
+      (18, 2),
+      (22, 2),
+      (24, 2.5),
+      (36, 2),
+      (null, null),
+    ]) {
+      testWidgets('靜止圖示看起來和轉圈一樣大（大小 $size、線寬 $stroke）', (tester) async {
+        final box = size ?? LoadingSpinner.defaultSize;
+        await tester.pumpWidget(
+          _app(
+            SizedBox.square(
+              dimension: box,
+              child: CircularProgressIndicator(
+                value: 1,
+                strokeWidth: stroke,
+                color: Colors.black,
+              ),
+            ),
+          ),
+        );
+        final target = find.descendant(
+          of: find.byType(CircularProgressIndicator),
+          matching: find.byType(CustomPaint),
+        );
+        final canvas = _RingCanvas();
+        tester
+            .widget<CustomPaint>(target)
+            .painter!
+            .paint(canvas, tester.getSize(target));
+        final ring = canvas.bounds.shift(tester.getTopLeft(target));
+        await tester.pumpWidget(
+          _app(
+            LoadingSpinner(
+              size: size,
+              strokeWidth: stroke,
+              color: Colors.black,
+            ),
+            disableAnimations: true,
+          ),
+        );
+        final icon = find.byIcon(Icons.autorenew_rounded);
+        final glyph = tester.getRect(icon);
+        // Material 圓形箭頭在 24 格字框中高 20.6 格，寬度小於高度。
+        final still = Rect.fromCenter(
+          center: glyph.center,
+          width: glyph.width * 20.6 / 24,
+          height: glyph.height * 20.6 / 24,
+        );
+        expect(ring.width, greaterThan(box), reason: '轉圈的筆畫跨在外框上');
+        const edge = 1e-6;
+        final reason = '圖形 $still、轉圈 $ring';
+        expect(
+          still.top - ring.top,
+          inInclusiveRange(-edge, 1),
+          reason: reason,
+        );
+        expect(
+          ring.bottom - still.bottom,
+          inInclusiveRange(-edge, 1),
+          reason: reason,
+        );
+        expect(
+          still.left - ring.left,
+          greaterThanOrEqualTo(-edge),
+          reason: reason,
+        );
+        expect(
+          ring.right - still.right,
+          greaterThanOrEqualTo(-edge),
+          reason: reason,
+        );
+        expect(
+          tester.getSize(find.byType(LoadingSpinner)),
+          Size.square(box),
+          reason: '靜止圖示佔的外框和轉圈一樣',
+        );
+      });
+    }
+  });
+
+  group('骨架', () {
+    // 期望形狀直接寫出：沒給大小是直徑見方的圓；給了大小時外框是該大小，
+    // 圓照直徑置中。
+    for (final size in <double?>[null, 12, 16, 18, 22]) {
+      testWidgets('共用小轉圈算出的骨架（大小 $size）', (tester) async {
+        await tester.pumpWidget(_app(const SizedBox()));
+        final context = tester.element(find.byType(Scaffold));
+        final now = groupedPartShape(
+          LoadingSpinner(size: size, strokeWidth: 2),
+          context,
+        );
+        const d = LoadingSpinner.defaultSize;
+        final outer = size ?? d;
+        final inset = (outer - d) / 2;
+        expect(now.height, outer);
+        expect(now.width, outer);
+        expect(
+          [for (final m in now.marks) (m.rect, m.radius)],
+          [(Rect.fromLTWH(inset, inset, d, d), BorderRadius.circular(d / 2))],
+        );
+      });
+    }
+  });
+}
+
+class _RingCanvas extends Fake implements Canvas {
+  late Rect bounds;
+  @override
+  void drawArc(
+    Rect rect,
+    double startAngle,
+    double sweepAngle,
+    bool useCenter,
+    Paint paint,
+  ) {
+    bounds = rect.inflate(paint.strokeWidth / 2);
+  }
+}

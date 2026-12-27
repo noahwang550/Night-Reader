@@ -3,10 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
@@ -41,11 +44,15 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 /// 閱讀設定的各組與它們的暫存值。所在頁面的 State 在 initState 建立、
 /// dispose 時呼叫 [dispose]（還沒提交的步進在這時提交）。
 class ReaderSettingsGroups {
-  ReaderSettingsGroups(this.settings, {this.margin}) {
+  ReaderSettingsGroups(this.settings, {this.margin, this.undoNotice}) {
     settings.addListener(_onSettingsChanged);
   }
 
   final ReaderSettingsController settings;
+
+  /// 「恢復預設」之後跳「復原」提示用的；沒給就不跳（卡片放在提示條被
+  /// 蓋住的面板裡時）。
+  final UndoNotice? undoNotice;
 
   /// 各組卡片的外距；null 時是分組清單的預設（左右 [AppGrouped.margin]）。
   /// 閱讀器面板自己有左右內距，傳 [EdgeInsets.zero]。
@@ -117,10 +124,11 @@ class ReaderSettingsGroups {
     return settings.isTypographyChoicesDefault;
   }
 
-  void _resetTypography() {
-    // 丟棄尚未提交的步進，避免延遲提交把預設值覆蓋回去。
-    _typography.discard();
-    settings.resetTypography();
+  void _resetTypography(BuildContext context) {
+    // 還沒提交的步進先提交：算進「重設前」的值，也不讓延遲提交把預設值
+    // 覆蓋回去。
+    _typography.commitNow();
+    _showResetNotice(undoNotice, context, settings.resetTypography());
   }
 
   /// 排版：字號、標題、行高、字距、段距與縮排。[compact] 是閱讀器面板的精簡版：
@@ -216,6 +224,7 @@ class ReaderSettingsGroups {
             select: () => settings.readerFont,
             builder: (context, font) => AppFontPickerRow(
               title: '字型',
+              forReader: true,
               value: font,
               onChanged: settings.setReaderFont,
             ),
@@ -246,12 +255,24 @@ class ReaderSettingsGroups {
           _Watch<bool>(
             listenable: Listenable.merge([_typography, settings]),
             select: () => _typographyIsDefault,
-            builder: (context, isDefault) =>
-                _ResetRow(onPressed: isDefault ? null : _resetTypography),
+            builder: (context, isDefault) => _ResetRow(
+              onPressed: isDefault ? null : () => _resetTypography(context),
+            ),
           ),
       ],
     );
   }
+
+  Widget _boolSwitchRow(
+    String title,
+    bool Function() select,
+    ValueChanged<bool> onChanged,
+  ) => _Watch<bool>(
+    listenable: settings,
+    select: select,
+    builder: (context, value) =>
+        GroupedSwitchRow(title: title, value: value, onChanged: onChanged),
+  );
 
   /// 一列兩個選項的分段：[off] 對應 false、[on] 對應 true。
   Widget _boolSegmentRow({
@@ -278,10 +299,9 @@ class ReaderSettingsGroups {
 
   static const _paddingStep = 2.0;
 
-  void _resetPageLayout() {
-    // 丟棄尚未提交的步進，避免延遲提交把預設值覆蓋回去。
-    _padding.discard();
-    settings.resetPageLayout();
+  void _resetPageLayout(BuildContext context) {
+    _padding.commitNow();
+    _showResetNotice(undoNotice, context, settings.resetPageLayout());
   }
 
   Widget _paddingStepper(_PaddingField field, String label) => _StagedStepper(
@@ -325,14 +345,10 @@ class ReaderSettingsGroups {
         margin: margin,
         children: [
           horizontal,
-          _Watch<bool>(
-            listenable: settings,
-            select: () => settings.justifyText,
-            builder: (context, justify) => GroupedSwitchRow(
-              title: '左右對齊',
-              value: justify,
-              onChanged: settings.setJustifyText,
-            ),
+          _boolSwitchRow(
+            '左右對齊',
+            () => settings.justifyText,
+            settings.setJustifyText,
           ),
           _paddingStepper(_PaddingField.top, '上邊距'),
           _paddingStepper(_PaddingField.bottom, '下邊距'),
@@ -369,34 +385,27 @@ class ReaderSettingsGroups {
           _Watch<bool>(
             listenable: Listenable.merge([_padding, settings]),
             select: () => settings.isPageLayoutDefault && !_padding.hasPending,
-            builder: (context, isDefault) =>
-                _ResetRow(onPressed: isDefault ? null : _resetPageLayout),
+            builder: (context, isDefault) => _ResetRow(
+              onPressed: isDefault ? null : () => _resetPageLayout(context),
+            ),
           ),
         ],
       ),
       GroupedSection(
         margin: margin,
         children: [
-          _Watch<bool>(
-            listenable: settings,
-            select: () => settings.hideStatusBar,
-            builder: (context, hidden) => GroupedSwitchRow(
-              title: '隱藏系統狀態列',
-              value: hidden,
-              onChanged: settings.setHideStatusBar,
-            ),
+          _boolSwitchRow(
+            '隱藏系統狀態列',
+            () => settings.hideStatusBar,
+            settings.setHideStatusBar,
           ),
           // 只藏導覽列時，Android 碰一下畫面就把它叫回來；和狀態列一起藏才
           // 是滑動叫出、幾秒後自己收回的全螢幕。
           if (_shape.value.statusBarHidden)
-            _Watch<bool>(
-              listenable: settings,
-              select: () => settings.hideNavigationBar,
-              builder: (context, hidden) => GroupedSwitchRow(
-                title: '一起隱藏導覽列',
-                value: hidden,
-                onChanged: settings.setHideNavigationBar,
-              ),
+            _boolSwitchRow(
+              '一起隱藏導覽列',
+              () => settings.hideNavigationBar,
+              settings.setHideNavigationBar,
             ),
         ],
       ),
@@ -447,19 +456,19 @@ class ReaderSettingsGroups {
               ),
             ),
           ),
-          _Watch<bool>(
+          _Watch<ReaderClockFormat>(
             listenable: settings,
-            select: () => settings.use24HourClock,
-            builder: (context, use24) => GroupedLabeledRow(
+            select: () => settings.clockFormat,
+            builder: (context, format) => GroupedLabeledRow(
               label: '時間',
-              child: GlassSegmented<bool>(
+              child: GlassSegmented<ReaderClockFormat>(
                 expand: false,
-                segments: const [
-                  GlassSegment(true, '24 小時制'),
-                  GlassSegment(false, '12 小時制'),
+                segments: [
+                  for (final option in ReaderClockFormat.values)
+                    GlassSegment(option, option.label),
                 ],
-                selected: use24,
-                onChanged: settings.setUse24HourClock,
+                selected: format,
+                onChanged: settings.setClockFormat,
               ),
             ),
           ),
@@ -575,14 +584,10 @@ class ReaderSettingsGroups {
   GroupedSection screen({required bool maxDim}) => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.keepScreenOn,
-        builder: (context, on) => GroupedSwitchRow(
-          title: '螢幕常亮',
-          value: on,
-          onChanged: settings.setKeepScreenOn,
-        ),
+      _boolSwitchRow(
+        '螢幕常亮',
+        () => settings.keepScreenOn,
+        settings.setKeepScreenOn,
       ),
       _Watch<ReaderOrientation>(
         listenable: settings,
@@ -671,26 +676,24 @@ class ReaderSettingsGroups {
   GroupedSection illustrations() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.showIllustrations,
-        builder: (context, on) => GroupedSwitchRow(
-          title: '顯示插圖',
-          value: on,
-          onChanged: settings.setShowIllustrations,
-        ),
+      _boolSwitchRow(
+        '顯示插圖',
+        () => settings.showIllustrations,
+        settings.setShowIllustrations,
       ),
     ],
   );
 
   /// 九宮格點擊區域，見 [clickActionsOf]。
-  GroupedSection clickActions() => clickActionsOf(settings, margin: margin);
+  GroupedSection clickActions() =>
+      clickActionsOf(settings, margin: margin, undoNotice: undoNotice);
 
   /// 九宮格點擊區域與最後一列「恢復預設」。閱讀偏好與漫畫閱讀器的「漫畫
   /// 偏好」共用，改的是同一個值。
   static GroupedSection clickActionsOf(
     ReaderSettingsController settings, {
     EdgeInsetsGeometry? margin,
+    UndoNotice? undoNotice,
   }) {
     bool isDefault() =>
         listEquals(settings.clickActions, ReaderTapAction.defaultGrid());
@@ -712,7 +715,13 @@ class ReaderSettingsGroups {
           listenable: settings,
           select: isDefault,
           builder: (context, isDefault) => _ResetRow(
-            onPressed: isDefault ? null : settings.resetClickActions,
+            onPressed: isDefault
+                ? null
+                : () => _showResetNotice(
+                    undoNotice,
+                    context,
+                    settings.resetClickActions(),
+                  ),
           ),
         ),
       ],
@@ -723,24 +732,16 @@ class ReaderSettingsGroups {
   GroupedSection volumeKey() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.volumeKeyPage,
-        builder: (context, enabled) => GroupedSwitchRow(
-          title: '音量鍵翻頁',
-          value: enabled,
-          onChanged: settings.setVolumeKeyPage,
-        ),
+      _boolSwitchRow(
+        '音量鍵翻頁',
+        () => settings.volumeKeyPage,
+        settings.setVolumeKeyPage,
       ),
       if (_shape.value.volumeKey)
-        _Watch<bool>(
-          listenable: settings,
-          select: () => settings.volumeKeyReversed,
-          builder: (context, reversed) => GroupedSwitchRow(
-            title: '反向：音量上翻到下一頁',
-            value: reversed,
-            onChanged: settings.setVolumeKeyReversed,
-          ),
+        _boolSwitchRow(
+          '反向：音量上翻到下一頁',
+          () => settings.volumeKeyReversed,
+          settings.setVolumeKeyReversed,
         ),
     ],
   );
@@ -749,14 +750,10 @@ class ReaderSettingsGroups {
   GroupedSection tts() => GroupedSection(
     margin: margin,
     children: [
-      _Watch<bool>(
-        listenable: settings,
-        select: () => settings.ttsFollow,
-        builder: (context, follow) => GroupedSwitchRow(
-          title: '畫面跟著朗讀捲動',
-          value: follow,
-          onChanged: settings.setTtsFollow,
-        ),
+      _boolSwitchRow(
+        '畫面跟著朗讀捲動',
+        () => settings.ttsFollow,
+        settings.setTtsFollow,
       ),
     ],
   );
@@ -857,14 +854,6 @@ class _StagedEdits<F extends Enum> extends ChangeNotifier {
     _dirty.clear();
     _commit(values);
     notifyListeners();
-  }
-
-  /// 丟掉還沒提交的步進，顯示回到設定裡的值。
-  void discard() {
-    _timer?.cancel();
-    _timer = null;
-    _dirty.clear();
-    _sync();
   }
 
   void _sync() {
@@ -1055,6 +1044,17 @@ class _WatchState<T> extends State<_Watch<T>> {
   Widget build(BuildContext context) => widget.builder(context, _value);
 }
 
+/// 「恢復預設」做完後跳提示，「復原」把重設前的值寫回（ADR 0076）。
+void _showResetNotice(
+  UndoNotice? notice,
+  BuildContext context,
+  VoidCallback undo,
+) => notice?.show(
+  context,
+  message: (count) => count == 1 ? '已恢復預設' : '已恢復 $count 組預設值',
+  undo: undo,
+);
+
 /// 卡片最後一列的「恢復預設」（ADR 0076）；已經是預設值時灰掉。
 class _ResetRow extends StatelessWidget implements GroupedSkeletonItem {
   const _ResetRow({required this.onPressed});
@@ -1135,6 +1135,12 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
   static const double _aspectRatio = 1.6;
   static const double _gap = AppSpacing.sm;
 
+  /// 每格的高度：照固定的寬高比，字放大到兩行放不下時跟著長高。
+  static double _cellHeight(BuildContext context, double cellWidth) => math.max(
+    cellWidth / _aspectRatio,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) * 2,
+  );
+
   /// 九格各畫一塊，和格子一樣大。
   @override
   GroupedItemShape skeletonShape(
@@ -1142,7 +1148,7 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final cellWidth = (width - _gap * (_columns - 1)) / _columns;
-    final cellHeight = cellWidth / _aspectRatio;
+    final cellHeight = _cellHeight(context, cellWidth);
     const rows = 9 ~/ _columns;
     return GroupedItemShape(
       rows * cellHeight + (rows - 1) * _gap,
@@ -1164,74 +1170,90 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return GridView.builder(
-      shrinkWrap: true,
-      padding: EdgeInsets.zero,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: _columns,
-        childAspectRatio: _aspectRatio,
-        crossAxisSpacing: _gap,
-        mainAxisSpacing: _gap,
-      ),
-      itemCount: 9,
-      itemBuilder: (context, index) {
-        final label = ReaderTapAction.fromCode(actions[index]).label;
-        final isCenter = index == 4;
-        return Material(
-          // 格子用淡墨底與卡片區隔；中央格（預設喚起選單）以主色標示。
-          color: isCenter
-              ? colorScheme.primary.withValues(alpha: 0.12)
-              : colorScheme.onSurface.withValues(alpha: 0.05),
-          shape: RoundedRectangleBorder(
-            borderRadius: AppRadius.cardMd,
-            side: isCenter
-                ? BorderSide(
-                    color: colorScheme.primary.withValues(alpha: 0.6),
-                    width: AppGlass.hairline * 2,
-                  )
-                : BorderSide.none,
+    return LayoutBuilder(
+      builder: (context, box) => GridView.builder(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: _columns,
+          mainAxisExtent: _cellHeight(
+            context,
+            (box.maxWidth - _gap * (_columns - 1)) / _columns,
           ),
-          child: InkWell(
-            customBorder: const RoundedRectangleBorder(
+          crossAxisSpacing: _gap,
+          mainAxisSpacing: _gap,
+        ),
+        itemCount: 9,
+        itemBuilder: (context, index) {
+          final label = ReaderTapAction.fromCode(actions[index]).label;
+          final isCenter = index == 4;
+          return Material(
+            // 格子用淡墨底與卡片區隔；中央格（預設喚起選單）以主色標示。
+            color: isCenter
+                ? colorScheme.primary.withValues(alpha: 0.12)
+                : colorScheme.onSurface.withValues(alpha: 0.05),
+            shape: RoundedRectangleBorder(
               borderRadius: AppRadius.cardMd,
+              side: isCenter
+                  ? BorderSide(
+                      color: colorScheme.primary.withValues(alpha: 0.6),
+                      width: AppGlass.hairline * 2,
+                    )
+                  : BorderSide.none,
             ),
-            onTap: () => _showActionPicker(context, index),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: DragOverflowText(
-                  child: UiText(
-                    label,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    style: AppTextStyles.uiSm.copyWith(
-                      color: isCenter
-                          ? colorScheme.primary
-                          : colorScheme.onSurface,
-                      fontWeight: isCenter ? FontWeight.w600 : FontWeight.w500,
+            child: PressInk(
+              customBorder: const RoundedRectangleBorder(
+                borderRadius: AppRadius.cardMd,
+              ),
+              onTap: () => _showActionPicker(context, index),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: DragOverflowText(
+                    child: UiText(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      style: AppTextStyles.uiSm.copyWith(
+                        color: isCenter
+                            ? colorScheme.primary
+                            : colorScheme.onSurface,
+                        fontWeight: isCenter
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
   Future<void> _showActionPicker(BuildContext context, int zone) async {
     final current = actions[zone];
+    // 最後一格喚起選單不能換掉：九格都換掉就再也叫不出選單。其他功能灰著，
+    // 選項表上說明原因。
+    final lastMenu =
+        current == ReaderTapAction.menu.code &&
+        actions.where((code) => code == ReaderTapAction.menu.code).length == 1;
     final picked = await showAppActionSheet<ReaderTapAction>(
       context: context,
       title: '選擇點擊功能',
+      message: lastMenu ? '至少要留一格「喚起選單」' : null,
       actions: [
         for (final action in ReaderTapAction.values)
           AppSheetAction(
             label: action.label,
             value: action,
             selected: current == action.code,
+            enabled: !lastMenu || action == ReaderTapAction.menu,
           ),
       ],
     );

@@ -20,6 +20,8 @@ import 'provider/bookshelf_import_mixin.dart';
 export 'provider/bookshelf_provider_base.dart'
     show BookshelfSortMode, BookshelfSortModeLabel;
 
+export 'provider/bookshelf_logic_mixin.dart' show ShelfArrangement;
+
 export 'package:night_reader/core/download/book_update_service.dart'
     show BookUpdateCheckResult;
 
@@ -45,7 +47,25 @@ class BookshelfProvider extends BookshelfProviderBase
   void _bookSwitched(AppEvent event) {
     if (event.data case final BookSwitchedEvent switched) {
       ShelfLook.bookSwitched(switched);
+      final BookSwitchedEvent(fromBookUrl: from, toBookUrl: to) = switched;
+      if (from == to) return;
+      _movedTo
+        ..remove(to)
+        ..[from] = to;
     }
+  }
+
+  /// 換了網址的書：舊網址 → 新網址。確認移出的視窗開著時書可能換到新檔案或
+  /// 換了源，頁面手上還是舊網址，移出時照這份找到它（[_currentUrlOf]）。
+  /// 舊網址又有書上了書架時拿掉那一筆，不會移到換走的那一本。
+  final Map<String, String> _movedTo = {};
+
+  String _currentUrlOf(String url) {
+    var current = url;
+    for (String? next = url; next != null; next = _movedTo[current]) {
+      current = next;
+    }
+    return current;
   }
 
   void _reloadSoon() {
@@ -131,7 +151,11 @@ class BookshelfProvider extends BookshelfProviderBase
       final previous = books;
       final previousGroups = groups;
       books = await bookDao.getInBookshelf();
-      _sortBooks();
+      for (final book in books) {
+        _movedTo.remove(book.bookUrl);
+      }
+      applyUnsavedOrder(books);
+      books = sortedBooks(books);
       groups = await readGroups();
       // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
       if (groupFilterId != null &&
@@ -251,30 +275,24 @@ class BookshelfProvider extends BookshelfProviderBase
     return true;
   }
 
-  void _sortBooks() {
-    switch (sortMode) {
-      case BookshelfSortMode.custom:
-        books.sort((a, b) => a.order.compareTo(b.order));
-        break;
-      case BookshelfSortMode.recentRead:
-        books.sort((a, b) => b.durChapterTime.compareTo(a.durChapterTime));
-        break;
-      case BookshelfSortMode.addedTime:
-        books.sort((a, b) => _addedTimeOf(b).compareTo(_addedTimeOf(a)));
-        break;
-      case BookshelfSortMode.updateTime:
-        books.sort((a, b) => _updateTimeOf(b).compareTo(_updateTimeOf(a)));
-        break;
-      case BookshelfSortMode.bookName:
-        books.sort((a, b) => a.name.compareTo(b.name));
-        break;
-      case BookshelfSortMode.author:
-        books.sort((a, b) {
-          final author = a.author.compareTo(b.author);
-          return author != 0 ? author : a.name.compareTo(b.name);
-        });
-        break;
-    }
+  @override
+  List<Book> sortedBooks(List<Book> shelf) {
+    int compare(Book a, Book b) => switch (sortMode) {
+      BookshelfSortMode.custom => a.order.compareTo(b.order),
+      BookshelfSortMode.recentRead => b.durChapterTime.compareTo(
+        a.durChapterTime,
+      ),
+      BookshelfSortMode.addedTime => _addedTimeOf(b).compareTo(_addedTimeOf(a)),
+      BookshelfSortMode.updateTime => _updateTimeOf(
+        b,
+      ).compareTo(_updateTimeOf(a)),
+      BookshelfSortMode.bookName => a.name.compareTo(b.name),
+      BookshelfSortMode.author => switch (a.author.compareTo(b.author)) {
+        0 => a.name.compareTo(b.name),
+        final author => author,
+      },
+    };
+    return List.of(shelf)..sort(compare);
   }
 
   int _addedTimeOf(Book book) {
@@ -291,13 +309,12 @@ class BookshelfProvider extends BookshelfProviderBase
   Future<void> deleteBook(String url) => deleteBooks({url});
 
   /// 刪除多本書（正文、目錄、封面、下載任務一起清掉），最後只重新載入一次
-  /// 書架；中途失敗時已刪掉的照樣反映在書架上，再把錯誤往外丟。
+  /// 書架；中途失敗時已刪掉的照樣反映在書架上，再把錯誤往外丟。[urls] 是
+  /// 確認時的網址，之後換了網址的照新的刪。
   Future<void> deleteBooks(Set<String> urls) async {
     try {
       for (final url in urls) {
-        final book = await bookDao.getByUrl(url);
-        if (book == null) continue;
-        await _bookStorageService.discardBook(book);
+        await _bookStorageService.removeFromShelf(() => _currentUrlOf(url));
       }
     } finally {
       await loadBooks();

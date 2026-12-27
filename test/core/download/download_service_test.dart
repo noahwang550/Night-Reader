@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -17,16 +18,62 @@ import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/waiting_book_source_dao.dart';
+
+/// 第一次寫進度就丟錯（儲存空間滿、資料庫寫入失敗）。
+class _FailsFirstProgressWrite extends DownloadDao {
+  _FailsFirstProgressWrite(super.db);
+
+  bool failNext = false;
+
+  @override
+  Future<void> updateProgress(
+    String bookUrl, {
+    int? status,
+    int? currentChapterIndex,
+    int? successCount,
+    int? errorCount,
+    int? totalCount,
+    DownloadTask? failureOf,
+  }) {
+    if (failNext) {
+      failNext = false;
+      throw StateError('disk full');
+    }
+    return super.updateProgress(
+      bookUrl,
+      status: status,
+      currentChapterIndex: currentChapterIndex,
+      successCount: successCount,
+      errorCount: errorCount,
+      totalCount: totalCount,
+      failureOf: failureOf,
+    );
+  }
+}
 
 /// 正文規則空白時不抓網頁（同 Legado `WebBook.getContentAwait`），測試的書源要有
 /// 規則才會發出請求。
 const _contentRule = {'content': 'tag.body@text'};
+
+Future<void> _addSource(String origin) =>
+    GetIt.instance<BookSourceDao>().upsert(
+      BookSource.fromJson({
+        'bookSourceName': '書源',
+        'bookSourceUrl': origin,
+        'ruleContent': _contentRule,
+      }),
+    );
 
 void main() {
   late AppDatabase db;
   late Directory root;
 
   setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
     // 下載排程會看書本資料夾裡有沒有還原留下的插圖記號（ADR 0050）。
     root = await Directory.systemTemp.createTemp('download_service_test');
     AppStoragePaths.useRoots((
@@ -49,6 +96,89 @@ void main() {
     await db.close();
     await root.delete(recursive: true);
     await GetIt.instance.reset();
+  });
+
+  test(
+    'a failed first progress write does not block removing the book',
+    () async {
+      final getIt = GetIt.instance;
+      final original = getIt<DownloadDao>();
+      final dao = _FailsFirstProgressWrite(db);
+      getIt
+        ..unregister<DownloadDao>()
+        ..registerSingleton<DownloadDao>(dao);
+      addTearDown(() {
+        getIt
+          ..unregister<DownloadDao>()
+          ..registerSingleton<DownloadDao>(original);
+      });
+      final service = DownloadService();
+      final task = DownloadTask(
+        bookUrl: 'https://book.example/disk-full',
+        bookName: '書',
+        totalCount: 3,
+      );
+      await dao.upsert(task);
+      service.tasks.add(task);
+      service.isDownloading = true;
+      addTearDown(() => service.isDownloading = false);
+
+      dao.failNext = true;
+      await service.processTask(task).timeout(const Duration(seconds: 5));
+
+      // 這一輪收尾了：記成失敗、不再算下載中，名額放掉。
+      expect(task.status, DownloadTask.statusFailed);
+      await service
+          .retireBook(task.bookUrl)
+          .timeout(const Duration(seconds: 5));
+      expect(service.tasks.where((t) => t.bookUrl == task.bookUrl), isEmpty);
+    },
+  );
+
+  test('書已移除的任務只能刪除：這一版記的與舊版留下的都不排回去', () async {
+    final service = DownloadService();
+    // 等它讀完存著的佇列（retireBook 先等這個），下面加的任務才不會被讀回來
+    // 的那份蓋掉。
+    await service.retireBook('https://book.example/none');
+    // 重試會叫排程開跑；這裡只看有沒有排回佇列。
+    service.isDownloading = true;
+    addTearDown(() => service.isDownloading = false);
+    final fresh = DownloadTask(
+      bookUrl: 'https://book.example/removed-now',
+      bookName: '剛移除的書',
+      totalCount: 3,
+    );
+    // 舊版存的就是這幾個字。
+    final legacy = DownloadTask(
+      bookUrl: 'https://book.example/removed-before',
+      bookName: '早就移除的書',
+      totalCount: 3,
+      status: DownloadTask.statusFailed,
+    )..setFailure(reason: '書已移除', message: '這本書已經從夜讀移除，刪除這個任務');
+    await db.downloadDao.upsert(fresh);
+    await db.downloadDao.upsert(legacy);
+    service.tasks.addAll([fresh, legacy]);
+    addTearDown(
+      () => service.tasks.removeWhere(
+        (t) => t.bookUrl == fresh.bookUrl || t.bookUrl == legacy.bookUrl,
+      ),
+    );
+
+    // 書不在資料庫裡：照真的下載流程記下失敗。
+    await service.processTask(fresh).timeout(const Duration(seconds: 5));
+    expect(fresh.status, DownloadTask.statusFailed);
+    final stored = {
+      for (final task in await db.downloadDao.getAll()) task.bookUrl: task,
+    };
+    service.tasks
+      ..remove(fresh)
+      ..add(stored[fresh.bookUrl]!);
+
+    for (final task in [stored[fresh.bookUrl]!, legacy]) {
+      service.retryTask(task.bookUrl);
+      final now = service.tasks.firstWhere((t) => t.bookUrl == task.bookUrl);
+      expect(now.status, DownloadTask.statusFailed, reason: task.bookName);
+    }
   });
 
   test('a task that is still downloading cannot be retried', () async {
@@ -259,13 +389,7 @@ void main() {
       name: '壞掉的書',
       isInBookshelf: true,
     );
-    await GetIt.instance<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '壞',
-        'bookSourceUrl': origin,
-        'ruleContent': _contentRule,
-      }),
-    );
+    await _addSource(origin);
     await GetIt.instance<BookDao>().upsert(book);
     // 測試裡沒有初始化網路服務：每章都立刻失敗，不會真的連網。
     await GetIt.instance<ChapterDao>().insertChapters([
@@ -344,8 +468,11 @@ void main() {
 
     test('without ends is the whole book, skipping volume headings and '
         'paid chapters', () {
-      final now = toc(['a', 'b', 'c', 'd']);
+      final now = toc(['a', 'b', 'c', 'd', 'https://s.example/intro']);
       now[1].isVolume = true;
+      now.last
+        ..title = '第二卷'
+        ..isVolume = true;
       now[2].isVip = true;
 
       final picked = chaptersInDownloadScope(now, range());
@@ -368,13 +495,7 @@ void main() {
         origin: origin,
         name: '插章後的整本',
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '數',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       final store = ReaderChapterContentStore(
         chapterDao: GetIt.instance<ChapterDao>(),
@@ -424,13 +545,7 @@ void main() {
         origin: origin,
         name: '刪了起點',
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '刪',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       await GetIt.instance<ChapterDao>().insertChapters([
         BookChapter(url: '$origin/c/2', index: 0, bookUrl: book.bookUrl),
@@ -472,13 +587,7 @@ void main() {
         name: '晚到的目錄',
         isInBookshelf: true,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '晚',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       // 任務排進來時還沒有目錄；開跑前目錄已被別處（例如閱讀器）抓好。
       await GetIt.instance<ChapterDao>().insertChapters([
@@ -518,13 +627,7 @@ void main() {
       name: '刪掉的任務',
       isInBookshelf: true,
     );
-    await GetIt.instance<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '刪',
-        'bookSourceUrl': origin,
-        'ruleContent': _contentRule,
-      }),
-    );
+    await _addSource(origin);
     await GetIt.instance<BookDao>().upsert(book);
     await GetIt.instance<ChapterDao>().insertChapters([
       for (var i = 0; i < 3; i++)
@@ -566,13 +669,7 @@ void main() {
         name: path,
         isInBookshelf: inShelf,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '架',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       await GetIt.instance<ChapterDao>().insertChapters([
         for (var i = 0; i < 3; i++)
@@ -592,6 +689,80 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
     }
+
+    for (final rejoin in [false, true]) {
+      test(rejoin ? '查缺章期間移出又加入，舊要求不替新書排隊' : '查缺章期間移出書架不再排隊', () async {
+        final book = await seed('book/remove-$rejoin', inShelf: true);
+        final service = DownloadService();
+        final sources = WaitingBookSourceDao.install(db);
+        service.isDownloading = true;
+        addTearDown(() async {
+          service.isDownloading = false;
+          await service.retireBook(book.bookUrl);
+        });
+        final pending = service.keepShelfBookDownloaded(book.bookUrl);
+        await sources.began.future;
+        await BookStorageService().discardBook(book);
+        expect(await db.bookDao.getByUrl(book.bookUrl), isNull);
+        if (rejoin) await db.bookDao.upsert(book);
+        sources.finish.complete();
+        await pending;
+        expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+        expect(
+          (await db.downloadDao.getAll()).where(
+            (t) => t.bookUrl == book.bookUrl,
+          ),
+          isEmpty,
+        );
+        if (rejoin) {
+          await service.keepShelfBookDownloaded(book.bookUrl);
+          expect(
+            service.tasks.where((t) => t.bookUrl == book.bookUrl),
+            hasLength(1),
+          );
+        }
+      });
+    }
+
+    test('查缺章期間從佇列刪掉任務，不會又排回去，復原照舊', () async {
+      final book = await seed('book/dequeued', inShelf: true);
+      final service = DownloadService();
+      service.isDownloading = true;
+      final failed = DownloadTask(
+        bookUrl: book.bookUrl,
+        bookName: book.name,
+        totalCount: 3,
+        errorCount: 1,
+        status: DownloadTask.statusFailed,
+      );
+      await db.downloadDao.upsert(failed);
+      service.tasks.add(failed);
+      final sources = WaitingBookSourceDao.install(db);
+      addTearDown(() async {
+        service.isDownloading = false;
+        await service.retireBook(book.bookUrl);
+      });
+
+      final pending = service.keepShelfBookDownloaded(
+        book.bookUrl,
+        hasNewChapters: true,
+      );
+      await sources.began.future;
+      final removal = service.removeTask(book.bookUrl)!;
+      sources.finish.complete();
+      await pending;
+
+      expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+      expect(
+        (await db.downloadDao.getAll()).where((t) => t.bookUrl == book.bookUrl),
+        isEmpty,
+      );
+      await service.restoreTask(removal);
+      expect(
+        service.tasks.singleWhere((t) => t.bookUrl == book.bookUrl).isFailed,
+        isTrue,
+      );
+    });
 
     test('queues the missing chapters of a shelf book', () async {
       final book = await seed('book/on-shelf', inShelf: true);
@@ -654,13 +825,7 @@ void main() {
         name: '沒有目錄',
         isInBookshelf: true,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '架',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       final service = DownloadService();
       addTearDown(() async {
@@ -743,6 +908,376 @@ void main() {
 
       final stored = await GetIt.instance<DownloadDao>().getAll();
       expect(stored.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+    });
+  });
+
+  group('刪掉任務的「復原」', () {
+    DownloadTask task(String name, int status, {int successCount = 0}) =>
+        DownloadTask(
+          bookUrl: 'https://undo.example/$name',
+          bookName: name,
+          totalCount: 10,
+          successCount: successCount,
+          status: status,
+        );
+
+    late DownloadService service;
+
+    setUp(() async {
+      service = DownloadService();
+      // 載入完成前不動佇列；排程不要真的開跑。
+      await service.resumeRestoredDownloads();
+      service.isDownloading = true;
+      service.tasks.clear();
+      // 同一個資料庫前面的測試留下的任務列。
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+      for (final t in [
+        task('甲', DownloadTask.statusPaused, successCount: 2),
+        task('乙', DownloadTask.statusDownloading, successCount: 4),
+        task('丙', DownloadTask.statusFailed, successCount: 5)
+          ..setFailure(reason: 'timeout', message: '逾時', chapterIndex: 5),
+      ]) {
+        await db.downloadDao.upsert(t);
+        service.tasks.add(t);
+      }
+    });
+
+    tearDown(() async {
+      service.isDownloading = false;
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+    });
+
+    test('放回原本的位置，進度與失敗原因照刪掉前', () async {
+      final removal = service.removeTask('https://undo.example/丙')!;
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+
+      await service.restoreTask(removal);
+
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+      final restored = service.tasks.last;
+      expect(restored.isFailed, isTrue);
+      expect(restored.successCount, 5);
+      expect(restored.lastErrorMessage, '逾時');
+      final stored = await db.downloadDao.getAll();
+      expect(stored.map((t) => t.bookName), ['甲', '乙', '丙']);
+      expect(stored.last.lastErrorMessage, '逾時');
+    });
+
+    test('自動下載正要把舊任務排回去時刪掉它，不會又出現；仍可復原', () async {
+      const url = 'https://undo.example/丙';
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://undo.example',
+          name: '丙',
+          isInBookshelf: true,
+        ),
+      );
+      addTearDown(() => db.bookDao.deleteByUrl(url));
+      final revision = await db.bookDao.revisionOf(url);
+
+      final adding = service.queueShelfDownload(
+        removals: service.removalsOf(url),
+        revision: revision,
+        bookName: '丙',
+        totalCount: 10,
+      );
+      final removal = service.removeTask(url)!;
+
+      expect(await adding, isFalse);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+      expect(
+        (await db.downloadDao.getAll()).map((t) => t.bookName),
+        isNot(contains('丙')),
+      );
+
+      await service.restoreTask(removal);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+    });
+
+    test('自動下載已寫進資料庫、還沒放上清單時刪掉，也不會又出現', () async {
+      const url = 'https://undo.example/丙';
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://undo.example',
+          name: '丙',
+          isInBookshelf: true,
+        ),
+      );
+      addTearDown(() => db.bookDao.deleteByUrl(url));
+      final revision = await db.bookDao.revisionOf(url);
+      final stored = db
+          .tableUpdates(TableUpdateQuery.onTable(db.downloadTasks))
+          .first
+          .then((_) => service.removeTask(url));
+
+      final added = await service.queueShelfDownload(
+        removals: service.removalsOf(url),
+        revision: revision,
+        bookName: '丙',
+        totalCount: 10,
+      );
+      await stored;
+
+      expect(added, isFalse);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+      expect(
+        (await db.downloadDao.getAll()).map((t) => t.bookName),
+        isNot(contains('丙')),
+      );
+    });
+
+    test('刪掉時正在下載的，放回來排隊重抓；暫停的照舊暫停', () async {
+      final downloading = service.removeTask('https://undo.example/乙')!;
+      final paused = service.removeTask('https://undo.example/甲')!;
+      // 刪掉時任務物件被標成暫停，復原不能拿那個狀態。
+      await service.restoreTask(paused);
+      await service.restoreTask(downloading);
+
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+      expect(service.tasks[0].isPaused, isTrue);
+      expect(service.tasks[1].isWaiting, isTrue);
+      expect(service.tasks[1].successCount, 4);
+    });
+
+    test('同一本書已經重新排進佇列時不重複放回', () async {
+      final removal = service.removeTask('https://undo.example/乙')!;
+      service.tasks.add(task('乙', DownloadTask.statusWaiting));
+
+      await service.restoreTask(removal);
+
+      expect(service.tasks.where((t) => t.bookName == '乙'), hasLength(1));
+      expect(
+        service.tasks.firstWhere((t) => t.bookName == '乙').isWaiting,
+        isTrue,
+      );
+    });
+
+    test('佇列裡沒有的任務刪不出紀錄', () {
+      expect(service.removeTask('https://undo.example/沒有'), isNull);
+    });
+  });
+
+  // 有聲書的「下載音訊」選範圍（ADR 0055）：這本書已經有任務時，這次要的
+  // 範圍不能被當成已經在下載丟掉，也不能多出第二個任務。
+  group('使用者要的範圍碰到這本書已經有任務', () {
+    const bookUrl = 'https://range.example/book';
+    late DownloadService service;
+    late List<BookChapter> chapters;
+
+    setUp(() async {
+      service = DownloadService();
+      await service.resumeRestoredDownloads();
+      service.isDownloading = true;
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+      await GetIt.instance<BookDao>().upsert(
+        Book(
+          bookUrl: bookUrl,
+          origin: 'https://range.example',
+          name: '範圍',
+          isInBookshelf: true,
+        ),
+      );
+      chapters = [
+        for (var i = 0; i < 10; i++)
+          BookChapter(
+            url: '$bookUrl/$i',
+            title: '第 ${i + 1} 集',
+            index: i,
+            bookUrl: bookUrl,
+          ),
+      ];
+      await GetIt.instance<ChapterDao>().replaceByBook(bookUrl, chapters);
+    });
+
+    tearDown(() async {
+      service.isDownloading = false;
+      service.activeTaskUrls.remove(bookUrl);
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+    });
+
+    Future<DownloadRequestOutcome> request(int from, int to) =>
+        service.addDownloadTask(
+          Book(bookUrl: bookUrl, origin: 'https://range.example', name: '範圍'),
+          chapters.sublist(from, to + 1),
+          from: chapters[from],
+          to: chapters[to],
+        );
+
+    DownloadTask only() {
+      return service.tasks.singleWhere((t) => t.bookUrl == bookUrl);
+    }
+
+    // 不和排隊中的範圍合併：第 3–4 集加第 7–9 集合起來會連沒要的第 5、6 集
+    // 一起下載。
+    test('排隊中的任務：範圍不動，等它這一輪結束再排這次要的', () async {
+      expect(await request(2, 3), DownloadRequestOutcome.queued);
+
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      final waiting = only();
+      expect(waiting.isWaiting, isTrue);
+      expect(waiting.startChapterUrl, '$bookUrl/2');
+      expect(waiting.endChapterUrl, '$bookUrl/3');
+
+      waiting.status = DownloadTask.statusCompleted;
+      service.onTaskFinished(waiting);
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final task = only();
+      expect(task.isWaiting, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/6');
+      expect(task.endChapterUrl, '$bookUrl/8');
+    });
+
+    /// 把手上這一輪標成下載完，等下一個範圍排進來（沒有就等到逾時）。
+    Future<void> finishRound() async {
+      final round = only()..status = DownloadTask.statusCompleted;
+      service.onTaskFinished(round);
+      for (var i = 0; i < 10 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    test('同一個範圍重複要求只記一次，下載完不再排第二次', () async {
+      await request(2, 3);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      await finishRound();
+      expect(only().isWaiting, isTrue);
+      expect(only().startChapterUrl, '$bookUrl/6');
+
+      await finishRound();
+      expect(only().isCompleted, isTrue);
+    });
+
+    test('只有起點或終點相同的範圍照要求的順序各排一次', () async {
+      await request(2, 3);
+      await request(6, 8);
+      await request(6, 7);
+      await request(5, 8);
+
+      for (final (from, to) in [(6, 8), (6, 7), (5, 8)]) {
+        await finishRound();
+        expect(only().isWaiting, isTrue);
+        expect(only().startChapterUrl, '$bookUrl/$from');
+        expect(only().endChapterUrl, '$bookUrl/$to');
+      }
+      await finishRound();
+      expect(only().isCompleted, isTrue);
+    });
+
+    test('這一輪被讀者暫停的，照樣停著，不排這次要的', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        startChapterUrl: '$bookUrl/0',
+        endChapterUrl: '$bookUrl/1',
+        totalCount: 2,
+        status: DownloadTask.statusDownloading,
+      );
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      running.status = DownloadTask.statusPaused;
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final task = only();
+      expect(task.isPaused, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/0');
+    });
+
+    test('正在跑的任務：這一輪結束後排這次要的範圍', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        startChapterUrl: '$bookUrl/0',
+        endChapterUrl: '$bookUrl/1',
+        totalCount: 2,
+        status: DownloadTask.statusDownloading,
+      );
+      await db.downloadDao.upsert(running);
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(only().startChapterUrl, '$bookUrl/0', reason: '這一輪的範圍不變');
+
+      running.status = DownloadTask.statusCompleted;
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final task = only();
+      expect(task.isWaiting, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/6');
+      expect(task.endChapterUrl, '$bookUrl/8');
+    });
+
+    test('這一輪結束前從佇列刪掉的，結束後不再排回去', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        totalCount: 10,
+        status: DownloadTask.statusDownloading,
+      );
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      service.removeTask(bookUrl);
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(service.tasks.where((t) => t.bookUrl == bookUrl), isEmpty);
+    });
+
+    test('移出又加回的書不沿用之前排著的下載範圍', () async {
+      await request(0, 1);
+      await request(6, 8);
+      await service.retireBook(bookUrl);
+      await request(2, 3);
+      final fresh = only()..status = DownloadTask.statusCompleted;
+      service.onTaskFinished(fresh);
+      await pumpEventQueue();
+      expect(only().startChapterUrl, '$bookUrl/2');
+      expect(only().isCompleted, isTrue);
+    });
+
+    test('書架自動下載碰到排隊中的任務不另排、不改範圍', () async {
+      await request(2, 3);
+
+      final queued = await service.queueShelfDownload(
+        removals: service.removalsOf(bookUrl),
+        revision: await db.bookDao.revisionOf(bookUrl),
+        bookName: '範圍',
+        totalCount: 10,
+      );
+
+      expect(queued, isFalse);
+      expect(only().startChapterUrl, '$bookUrl/2');
+      expect(only().endChapterUrl, '$bookUrl/3');
     });
   });
 }

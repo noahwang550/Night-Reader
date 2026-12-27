@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
@@ -17,6 +19,7 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_read_progress.dart';
 import 'package:night_reader/shared/navigation/transition_origin.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
@@ -26,6 +29,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 書卡上選取（勾號、圓圈、讓位、卡片底色）與角標的動畫時長：系統關閉動畫
 /// 時一律為 0，這組同步的動畫一起直接到位。
@@ -57,7 +61,7 @@ String _cleanIntro(String? intro) {
 /// 選取時填色與勾號一起淡入（同書源管理的勾選圈）：畫在獨立繪製層裡的
 /// 填色只換圖層透明度，一幀同時有好幾張書卡在動時每一幀不重建、不重畫圓
 /// （ADR 0037 策略二）。
-class BookshelfCheckMark extends StatefulWidget {
+class BookshelfCheckMark extends StatelessWidget {
   const BookshelfCheckMark({
     super.key,
     required this.selected,
@@ -72,47 +76,11 @@ class BookshelfCheckMark extends StatefulWidget {
   final bool onCover;
 
   @override
-  State<BookshelfCheckMark> createState() => _BookshelfCheckMarkState();
-}
-
-class _BookshelfCheckMarkState extends State<BookshelfCheckMark>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.menu,
-    value: widget.selected ? 1 : 0,
-  );
-  late final Animation<double> _fill = CurvedAnimation(
-    parent: _controller,
-    curve: AppMotion.menuCurve,
-  );
-
-  @override
-  void didUpdateWidget(BookshelfCheckMark oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selected == oldWidget.selected) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = widget.selected ? 1 : 0;
-    } else if (widget.selected) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    final onCover = widget.onCover;
     return SizedBox.square(
-      dimension: BookshelfCheckMark.size,
+      dimension: size,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -131,25 +99,23 @@ class _BookshelfCheckMarkState extends State<BookshelfCheckMark>
               ),
             ),
           ),
-          FadeTransition(
-            opacity: _fill,
-            child: RepaintBoundary(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: scheme.primary,
-                      border: Border.all(
-                        color: onCover ? AppPalette.paper50 : scheme.primary,
-                        width: 1.5,
-                      ),
+          SelectionFill(
+            selected: selected,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: scheme.primary,
+                    border: Border.all(
+                      color: onCover ? AppPalette.paper50 : scheme.primary,
+                      width: 1.5,
                     ),
                   ),
-                  Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
-                ],
-              ),
+                ),
+                Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
+              ],
             ),
           ),
         ],
@@ -290,7 +256,9 @@ class BookshelfProgressLine extends StatelessWidget {
     return Container(
       height: height,
       decoration: BoxDecoration(
-        color: chrome.separator.withValues(alpha: 0.5),
+        color:
+            StylePalette.of(context).progressTrack ??
+            chrome.separator.withValues(alpha: 0.5),
         borderRadius: AppRadius.pillShape,
       ),
       child: Align(
@@ -313,7 +281,8 @@ class BookshelfProgressLine extends StatelessWidget {
 class BookshelfStatusBadge extends StatelessWidget {
   const BookshelfStatusBadge({super.key, required this.status});
 
-  static const double height = 18;
+  static double heightFor(TextScaler textScaler) =>
+      math.max(18, textScaler.scale(10) + 2);
   static const Color _textColor = AppPalette.ink700;
 
   final ShelfStatus status;
@@ -324,11 +293,11 @@ class BookshelfStatusBadge extends StatelessWidget {
       ShelfStatus.ongoing => AppPalette.azuriteDark,
       ShelfStatus.completed => AppPalette.mossDark,
       ShelfStatus.hiatus => AppPalette.teaDark,
-      ShelfStatus.unknown => AppPalette.paper200,
+      ShelfStatus.unknown => AppPalette.paper400,
     };
     return ExcludeSemantics(
       child: Container(
-        height: height,
+        height: heightFor(MediaQuery.textScalerOf(context)),
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -415,6 +384,11 @@ class BookshelfListCard extends StatelessWidget {
   /// 列表卡固定幾何：標題、作者、狀態/字數/分類列、兩行簡介與進度線。
   /// 書卡與骨架共用，字級放大時高度跟著長，不會被裁掉。
   static const double metaHeight = 20;
+
+  static double metaHeightFor(TextScaler textScaler) => math.max(
+    metaHeight,
+    textScaler.scale(metaStyle.fontSize ?? 11) * (metaStyle.height ?? 1.25) + 1,
+  );
   static const double metaGap = AppSpacing.xs;
   static const double introGap = AppSpacing.sm;
   static const double _introFontSize = 12;
@@ -434,7 +408,7 @@ class BookshelfListCard extends StatelessWidget {
       2 +
       authorHeightFor(textScaler) +
       metaGap +
-      metaHeight +
+      metaHeightFor(textScaler) +
       metaGap +
       introHeightFor(textScaler) +
       introGap +
@@ -574,7 +548,7 @@ class BookshelfListCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
-                  // （docs/design/components.md「過長文字」）。
+                  //
                   SizedBox(
                     height: titleHeightFor(MediaQuery.textScalerOf(context)),
                     child: UiText(
@@ -601,7 +575,7 @@ class BookshelfListCard extends StatelessWidget {
                   ),
                   const SizedBox(height: metaGap),
                   SizedBox(
-                    height: metaHeight,
+                    height: metaHeightFor(MediaQuery.textScalerOf(context)),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
                         final metaText = [
@@ -666,7 +640,7 @@ class BookshelfListCard extends StatelessWidget {
       child: TransitionSource(
         radius: AppGrouped.radius,
         // 選取的淡主色底與勾選圓圈的填色同時、同速漸變。淡的是底色那一層的
-        // 透明度，卡片內容與 InkWell 的顏料留在另一層：一幀只換圖層透明度，
+        // 透明度，卡片內容與按壓高亮留在另一層：一幀只換圖層透明度，
         // 不重建、不重畫整張卡（ADR 0037 策略二）。換深淺或風格時底色直接
         // 換成新配色，不另外慢慢過渡。
         child: ClipRRect(
@@ -686,7 +660,7 @@ class BookshelfListCard extends StatelessWidget {
               ),
               Material(
                 type: MaterialType.transparency,
-                child: InkWell(
+                child: PressInk(
                   onTap: onTap,
                   onLongPress: onLongPress == null
                       ? null
@@ -1106,7 +1080,7 @@ class BookshelfGridTile extends StatelessWidget {
                   children: [
                     SizedBox(
                       height: titleHeightFor(MediaQuery.textScalerOf(context)),
-                      // 放不下時收在「…」（docs/design/components.md「過長文字」）。
+                      // 放不下時收在「…」。
                       child: UiText(
                         name,
                         translate: false,
@@ -1164,6 +1138,8 @@ class BookshelfEditToolbar extends StatelessWidget {
     super.key,
     required this.actions,
     this.progressLabel,
+    this.showEnd = false,
+    this.onEnd,
   });
 
   static double get height => TabBarLook.current.value.barHeight;
@@ -1172,6 +1148,10 @@ class BookshelfEditToolbar extends StatelessWidget {
 
   /// 不為 null 時表示批次作業進行中。
   final String? progressLabel;
+
+  /// 進度右邊有沒有「結束」；[onEnd] 是 null 時（正在結束）灰掉。
+  final bool showEnd;
+  final VoidCallback? onEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -1183,6 +1163,8 @@ class BookshelfEditToolbar extends StatelessWidget {
 
     final buttons = Row(
       key: const ValueKey('buttons'),
+      // 每一格和工具列一樣高，圖示與字以外的地方也點得到。
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final action in actions)
           Expanded(
@@ -1191,41 +1173,36 @@ class BookshelfEditToolbar extends StatelessWidget {
               enabled: action.onPressed != null,
               child: PressScale(
                 onTap: action.onPressed,
-                // 系統字級很大時圖示加字會比工具列高，整組等比縮小放進去
-                // （同分頁列）；寬度先固定成這一格，字照樣能拖著看完。
+                // 系統字級很大時圖示加字會整個縮進這一格裡（同分頁列），
+                // 不會只縮高度而讓字被裁掉。
                 child: LayoutBuilder(
-                  builder: (context, constraints) => FittedBox(
+                  builder: (context, _) => FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: SizedBox(
-                      width: constraints.maxWidth,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            action.icon,
-                            size: 22,
-                            color: context.actionColor(
-                              action.destructive ? danger : scheme.onSurface,
-                              enabled: action.onPressed != null,
-                            ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          action.icon,
+                          size: 22,
+                          color: context.actionColor(
+                            action.destructive ? danger : scheme.onSurface,
+                            enabled: action.onPressed != null,
                           ),
-                          const SizedBox(height: 2),
-                          DragOverflowText(
-                            child: UiText(
-                              action.label,
-                              maxLines: 1,
-                              style: AppTextStyles.uiXs.copyWith(
-                                color: context.actionColor(
-                                  action.destructive
-                                      ? danger
-                                      : scheme.onSurface,
-                                  enabled: action.onPressed != null,
-                                ),
+                        ),
+                        const SizedBox(height: 2),
+                        DragOverflowText(
+                          child: UiText(
+                            action.label,
+                            maxLines: 1,
+                            style: AppTextStyles.uiXs.copyWith(
+                              color: context.actionColor(
+                                action.destructive ? danger : scheme.onSurface,
+                                enabled: action.onPressed != null,
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1235,17 +1212,10 @@ class BookshelfEditToolbar extends StatelessWidget {
       ],
     );
 
-    final progress = Row(
-      key: const ValueKey('progress'),
+    final progressText = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        SizedBox.square(
-          dimension: 16,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: scheme.primary,
-          ),
-        ),
+        LoadingSpinner(size: 16, strokeWidth: 2, color: scheme.primary),
         const SizedBox(width: AppSpacing.md),
         Flexible(
           child: DragOverflowText(
@@ -1256,6 +1226,40 @@ class BookshelfEditToolbar extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+    // 「結束」的樣子同書源校驗狀態列。
+    final progress = Row(
+      key: const ValueKey('progress'),
+      children: [
+        Expanded(child: progressText),
+        if (showEnd) ...[
+          Container(
+            width: 0.5,
+            height: 16,
+            color: AppChrome.of(context).sectionText,
+          ),
+          Semantics(
+            button: true,
+            enabled: onEnd != null,
+            child: PressScale(
+              onTap: onEnd,
+              child: Container(
+                height: double.infinity,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: UiText(
+                  '結束',
+                  maxLines: 1,
+                  style: AppTextStyles.uiSm.copyWith(
+                    color: context.actionColor(danger, enabled: onEnd != null),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
 

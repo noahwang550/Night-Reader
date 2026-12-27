@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -17,6 +18,8 @@ import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
+import 'package:night_reader/features/search/search_run.dart'
+    show searchProgressText;
 
 class BookDetailChangeSourceProvider extends ChangeNotifier {
   BookDetailChangeSourceProvider(
@@ -24,6 +27,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     BookSourceService? service,
     BookSourceDao? sourceDao,
     SearchBookDao? searchBookDao,
+    this._bookDao,
     this._sourceSearchTimeout = const Duration(seconds: sourceWaitSeconds),
     bool autoStart = true,
   }) : service = service ?? BookSourceService(),
@@ -47,7 +51,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   final BookSourceService service;
   final BookSourceDao _sourceDao;
   final SearchBookDao searchBookDao;
+  final BookDao? _bookDao;
   final Duration _sourceSearchTimeout;
+
+  /// 書架上的書的網址，每輪搜尋重讀。
+  Set<String> _shelfUrls = const {};
 
   List<SearchBook> allResults = <SearchBook>[];
   List<SearchBook> filteredResults = <SearchBook>[];
@@ -78,7 +86,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
     final counts = <String, int>{};
     for (final source in sources) {
-      for (final group in _splitGroups(source.bookSourceGroup ?? '').toSet()) {
+      for (final group in splitSourceGroups(
+        source.bookSourceGroup ?? '',
+      ).toSet()) {
         counts[group] = (counts[group] ?? 0) + 1;
       }
     }
@@ -127,6 +137,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   Future<void> _search(int searchId) async {
     final enabledSources = await _loadEnabledSources();
     if (!_isSearchActive(searchId)) return;
+    final shelf = await _readShelf();
+    if (!_isSearchActive(searchId)) return;
+    _shelfUrls = shelf;
 
     // 搜尋把繁簡兩種寫法的同一本書併成一張卡，這本書可能是任一種寫法：
     // 兩種書名都要搜，比對時繁簡視為相同。字典還在背景載入時先等它，載入
@@ -171,7 +184,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _rebuildFilteredResults();
 
     isSearching = true;
-    status = enabledSources.isEmpty ? '目前範圍沒有可用書源' : '正在搜尋可用書源...';
+    status = enabledSources.isEmpty
+        ? '目前範圍沒有可用書源'
+        : _searchingText(0, enabledSources.length);
     _notifySafely();
 
     if (enabledSources.isEmpty) {
@@ -232,6 +247,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
           ]);
           if (!_isSearchActive(searchId)) return;
           searched.add(source.bookSourceUrl);
+          // 找到了這本書、詳情或目錄卻都抓不到，也是這個書源失敗，不是沒有。
+          if (matching.isNotEmpty && !loaded.contains(true)) failedSources++;
           _replaceSourceResults(source.bookSourceUrl, [
             for (final (i, result) in matching.indexed)
               if (loaded[i]) result,
@@ -257,6 +274,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       if (allResults.isEmpty) {
         status = failedSources == enabledSources.length
             ? '搜尋完成，但所有書源都失敗'
+            : failedSources > 0
+            ? '未找到備用書源 ($failedSources 個書源失敗)'
             : '未找到備用書源';
       } else if (failedSources > 0) {
         status = '搜尋完成 ($failedSources 個書源失敗)';
@@ -372,10 +391,29 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     enabledSources = enabledSources
         .where(
           (source) =>
-              _splitGroups(source.bookSourceGroup ?? '').contains(group),
+              splitSourceGroups(source.bookSourceGroup ?? '').contains(group),
         )
         .toList();
     return enabledSources;
+  }
+
+  /// [result] 這個書源的同一本書（照詳情抓完後的網址）已經在書架上：換源
+  /// 換不過去（兩本各有自己的進度，[SourceSwitchService.commitSwitch] 擋
+  /// 下），清單上標出來。書架照最近一輪還有效的搜尋讀的。
+  bool isOnShelf(SearchBook result) {
+    final url = _tocs[_resultKey(result)]?.bookUrl ?? result.bookUrl;
+    return url != book.bookUrl && _shelfUrls.contains(url);
+  }
+
+  /// 書架上的書的網址；讀不到是空的：只是不標，選了照樣由換源說明原因。
+  Future<Set<String>> _readShelf() async {
+    try {
+      final shelf = await (_bookDao ?? getIt<BookDao>()).getInBookshelf();
+      return {for (final book in shelf) book.bookUrl};
+    } catch (error) {
+      AppLog.w('換源清單讀書架失敗，不標已在書架上的書源: $error');
+      return const {};
+    }
   }
 
   /// 搜到的 [result] 能不能列：不是現在的書源、書名是同一本。
@@ -400,11 +438,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _rebuildFilteredResults();
   }
 
-  /// 抓到目錄的結果：章數，與留給換源用的詳情、目錄（[SourceToc]）。
+  /// 抓到目錄的結果：章數、詳情抓完後這本書的網址（詳情規則可能改寫，換源
+  /// 寫的是這個網址），與留給換源用的詳情、目錄（[SourceToc]）。
   /// 留著的目錄總共超過 [_maxKeptChapters] 章時只記章數（同 Legado
   /// 換源的上限），選它換源時再抓一次。換分組、切換校驗作者時沿用，按
   /// 「重新搜尋」時清掉（[refreshSearch]）。
-  final Map<String, ({int count, SourceToc? toc})> _tocs = {};
+  final Map<String, ({int count, String bookUrl, SourceToc? toc})> _tocs = {};
   int _keptChapters = 0;
   static const int _maxKeptChapters = 30000;
 
@@ -453,7 +492,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
           final count = toc.chapters.length;
           final keep = _keptChapters + count <= _maxKeptChapters;
           if (keep) _keptChapters += count;
-          _tocs[key] = (count: count, toc: keep ? toc : null);
+          _tocs[key] = (
+            count: count,
+            bookUrl: toc.book.bookUrl,
+            toc: keep ? toc : null,
+          );
           return true;
         } catch (_) {
           return false;
@@ -464,13 +507,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     );
   }
 
+  /// 進度寫法同搜尋頁（[searchProgressText]）；這裡不列還在等哪幾個。
+  static String _searchingText(int completed, int total) =>
+      searchProgressText(completed: completed, total: total, waiting: const []);
+
   void _updateSearchingStatus(int completedSources, int totalSources) {
-    if (allResults.isEmpty) {
-      status = '正在搜尋可用書源... ($completedSources/$totalSources)';
-    } else {
-      status =
-          '已找到 ${allResults.length} 個來源，仍在搜尋... ($completedSources/$totalSources)';
-    }
+    status = _searchingText(completedSources, totalSources);
     _notifySafely();
   }
 
@@ -539,8 +581,6 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     if (mine == null || theirs == null) return true;
     return theirs * 2 >= mine && theirs <= mine * 2;
   }
-
-  Set<String> _splitGroups(String value) => splitSourceGroups(value);
 
   void _notifySafely() {
     if (!_disposed) {

@@ -11,6 +11,19 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 
+/// 讀目錄時先呼叫 [onTitles]：用來在背景同步比對到一半時打開這本書。
+class _OpeningChapterDao extends ChapterDao {
+  _OpeningChapterDao(super.db, this.onTitles);
+
+  final void Function() onTitles;
+
+  @override
+  Future<List<String>> titlesByBook(String bookUrl) {
+    onTitles();
+    return super.titlesByBook(bookUrl);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -29,6 +42,80 @@ void main() {
   tearDown(() async {
     await db.close();
     await dir.delete(recursive: true);
+  });
+
+  test('本地漫畫只取這本的章節識別，章序相同時依網址排列', () async {
+    final comic = Book(bookUrl: 'a', origin: 'loc_comic', type: 2);
+    await chapterDao.insertChapters([
+      BookChapter(bookUrl: 'b', url: 'other'),
+      BookChapter(bookUrl: 'a', url: 'z', index: 1, title: '同名'),
+      BookChapter(bookUrl: 'a', url: 'a', index: 1, title: '同名'),
+      BookChapter(bookUrl: 'a', url: 'b', index: 0, title: '開始'),
+    ]);
+    expect(await chapterDao.titlesByBook('a'), ['開始', '同名', '同名']);
+    expect(await ProgressSync.chapterIdsOf(comic, chapterDao), ['b', 'a', 'z']);
+    expect(
+      await ProgressSync.chapterIdsOf(Book(bookUrl: 'a'), chapterDao),
+      isNull,
+    );
+  });
+
+  test('the chapter number counts only for a title that appears more than '
+      'once in the TOC', () async {
+    const toc = ['第一卷', '第一章', '第二卷', '第一章', '尾聲'];
+    await chapterDao.insertChapters([
+      for (final (i, title) in toc.indexed)
+        BookChapter(url: 'c$i', title: title, bookUrl: 'u', index: i),
+    ]);
+    Book at(int i) {
+      return Book(bookUrl: 'u', chapterIndex: i, durChapterTitle: toc[i]);
+    }
+
+    Future<String> on(int i) async {
+      final record = await ProgressSync.recordOn(at(i), chapterDao);
+      return ProgressSync.fingerprintOf(record);
+    }
+
+    expect(await on(1), isNot(await on(3)));
+    // 章名不重複的照舊：和沒讀目錄時（舊版）的指紋一樣。
+    expect(
+      await on(4),
+      ProgressSync.fingerprintOf(ProgressSync.recordOf(at(4))),
+    );
+  });
+
+  test('a book opened while the cloud progress is being compared is left '
+      'to the reader', () async {
+    final book = Book(
+      bookUrl: 'http://book.test',
+      origin: 'http://source.test',
+      name: '夜航',
+      author: '某人',
+      isInBookshelf: true,
+      chapterIndex: 1,
+      charOffset: 10,
+    );
+    await bookDao.upsert(book);
+    await chapterDao.insertChapters([
+      for (var i = 0; i < 4; i++)
+        BookChapter(url: 'c$i', title: '第$i章', bookUrl: book.bookUrl, index: i),
+    ]);
+    final key = ProgressSync.keyOf(book);
+    // 開始套用時還沒開，讀目錄比位置的途中讀者打開了這本書。
+    var open = false;
+    final progress = ProgressSync(
+      bookDao: bookDao,
+      chapterDao: _OpeningChapterDao(db, () => open = true),
+      isOpen: (opened) => open && opened == key,
+    );
+    final theirs = SyncRecord(
+      time: 9,
+      data: const {'chapterIndex': 3, 'charOffset': 50, 'chapterTitle': '第3章'},
+    );
+
+    expect(await progress.apply({key: theirs}), isEmpty);
+    final kept = (await bookDao.getByUrl(book.bookUrl))!;
+    expect((kept.chapterIndex, kept.charOffset), (1, 10), reason: '不在閱讀器底下改');
   });
 
   String body(String marker) => '　　$marker${'正文內容。' * 60}\n';

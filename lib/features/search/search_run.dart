@@ -54,7 +54,7 @@ abstract interface class SearchRecorder {
   );
 }
 
-/// 一次搜尋走到哪一段（`docs/state-machines.md`「搜尋」）。互斥；讀者看到的
+/// 一次搜尋走到哪一段。互斥；讀者看到的
 /// 只有搜尋中（[inProgress]）與否，各段的差別是之後的回報怎麼算。
 enum _Phase {
   /// 沒在搜：還沒搜過、搜完、按了結束，或暫停好了。
@@ -70,14 +70,15 @@ enum _Phase {
   /// 照條件搜（新的一次，或暫停前還沒選好書源的接著搜）：選好的書源記下來。
   searching,
 
-  /// 重試失敗的書源：「共 N 個」照整次搜尋的書源數，不縮成重試的數量。
+  /// 重試失敗的書源：書源總數（[SearchRun.searchedSourceCount]）照整次搜尋，
+  /// 不縮成重試的數量。
   retrying,
 
   /// 接著搜暫停的搜尋剩下的書源：進度接著前面搜完的數。
   continuing,
 
-  /// 結果捲到底，接著搜下一頁（[SearchRun.loadMore]）：失敗不列進「重試
-  /// 失敗」，「共 N 個」照整次搜尋的書源數。
+  /// 結果捲到底，接著搜下一頁（[SearchRun.loadMore]）：失敗不列進重試，
+  /// 書源總數照整次搜尋。
   loadingMore,
 
   /// 暫停放到背景的搜尋：不再送書源，等背景那件存好結果記成已暫停
@@ -96,7 +97,7 @@ enum _Phase {
 }
 
 /// 進度的訂閱與結果清單分開，書源每次送出或回來不必重建搜尋結果。
-class _ProgressUpdates extends ChangeNotifier {
+class SearchProgressUpdates extends ChangeNotifier {
   void publish() => notifyListeners();
 }
 
@@ -183,10 +184,11 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
   int failed = 0;
   final List<SearchFailure> failures = [];
 
-  /// 這次搜尋的書源總數；重試失敗書源時不會被縮成重試的數量。
+  /// 這次搜尋的書源總數，失敗數到這麼多就是全部失敗；重試失敗書源時不會被
+  /// 縮成重試的數量。
   int searchedSourceCount = 0;
 
-  final _ProgressUpdates _progress = _ProgressUpdates();
+  final SearchProgressUpdates _progress = SearchProgressUpdates();
   Listenable get progressUpdates => _progress;
 
   /// 接著搜暫停的搜尋時，前面已經搜完的書源數與失敗：進度接著數。
@@ -318,9 +320,9 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     );
   }
 
-  /// 「重試失敗」重試得了的書源：照網址讀現在的書源（同接著搜暫停的搜尋）。
+  /// 「重試」重試得了的書源：照網址讀現在的書源（同接著搜暫停的搜尋）。
   /// 失敗之後刪掉、停用的略過，它們的失敗從畫面與結果檔一起拿掉；全部略過
-  /// 時沒有失敗可列，「重試失敗」跟著不在。
+  /// 時沒有失敗可列，「重試」跟著不在。
   Future<List<BookSource>> retryableSources() async {
     final enabled = {
       for (final source in await getIt<BookSourceDao>().getEnabled())
@@ -622,8 +624,6 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     }
     _progress.publish();
   }
-
-  bool get isDisposed => _disposed;
 
   @override
   void dispose() {

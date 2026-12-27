@@ -48,9 +48,6 @@ class TxtParser {
 
   static int get maxFileBytes => debugMaxFileBytes ?? defaultMaxFileBytes;
 
-  /// 超過上限時給讀者看的原因。
-  static String get tooLargeMessage => tooLargeMessageFor(maxFileBytes);
-
   /// 超過 [limit] 時給讀者看的原因。
   static String tooLargeMessageFor(int limit) =>
       '檔案太大（超過 ${limit ~/ (1024 * 1024)} MiB），沒有匯入';
@@ -68,7 +65,7 @@ class TxtParser {
 
   /// 分章的版本：分章規則（[tocRules]）或 `_split` 的切法改了就加一，舊書
   /// 開書時會重新分章（`LocalBookService.ensureTxtChapters`）。
-  static const int tocVersion = 1;
+  static const int tocVersion = 2;
 
   /// 一章最多幾字，超過就再切開；EPUB 目錄太粗時也照這個切。
   static const int maxChapterChars = 50000;
@@ -93,9 +90,11 @@ class TxtParser {
   ///
   /// 比 Legado 多認繁體與全形（L7）：數字收 兩、萬、億、貳、參、陸 與全形
   /// ０–９，章節單位收「節」與「迴」；簡體與半形的寫法照樣認得。
+  /// Legado 有兩條要求章名前面有空白或換行，檔案第一行就是章名時認不到，那一
+  /// 章變成「前言」；這裡檔案開頭也算。
   static final List<RegExp> tocRules = [
     // 目录(去空白)
-    r'(?<=[　\s])(?:序章|楔子|正文(?!完|结)|终章|后记|尾声|番外|第\s{0,4}[\d０-９〇零一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]+?\s{0,4}(?:章|节(?!课)|節(?!課)|卷|集(?![合和]))).{0,30}$',
+    r'(?<=^|[　\s])(?:序章|楔子|正文(?!完|结)|终章|后记|尾声|番外|第\s{0,4}[\d０-９〇零一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]+?\s{0,4}(?:章|节(?!课)|節(?!課)|卷|集(?![合和]))).{0,30}$',
     // 目录
     r'^[ 　\t]{0,4}(?:序章|楔子|正文(?!完|结)|终章|后记|尾声|番外|第\s{0,4}[\d０-９〇零一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]+?\s{0,4}(?:章|节(?!课)|節(?!課)|卷|集(?![合和])|部(?![分赛游])|篇(?!张))).{0,30}$',
     // 目录(古典、轻小说备用)
@@ -109,7 +108,7 @@ class TxtParser {
     // Chapter/Section/Part/Episode 序号 标题
     r'^[ 　\t]{0,4}(?:[Cc]hapter|[Ss]ection|[Pp]art|ＰＡＲＴ|[Nn][oO][.、]|[Ee]pisode|(?:内容|文章)?简介|文案|前言|序章|楔子|正文(?!完|结)|终章|后记|尾声|番外)\s{0,4}[\d０-９]{1,4}.{0,30}$',
     // 特殊符号 序号 标题
-    r'(?<=[\s　])[【〔〖「『〈［\[](?:第|[Cc]hapter)[\d０-９零一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{1,10}[章节節].{0,20}$',
+    r'(?<=^|[\s　])[【〔〖「『〈［\[](?:第|[Cc]hapter)[\d０-９零一二两兩三四五六七八九十百千万萬亿億壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]{1,10}[章节節].{0,20}$',
     // 特殊符号 标题(单个)
     r'(?<=[\s　]{0,4})(?:[☆★✦✧].{1,30}|(?:内容|文章)?简介|文案|前言|序章|楔子|正文(?!完|结)|终章|后记|尾声|番外)[ 　]{0,4}$',
     // 章/卷 序号 标题
@@ -121,8 +120,6 @@ class TxtParser {
     // 字数分割 分节阅读
     r'(?<=[ 　\t]{0,4})(?:.{0,15}分[页節节章段]阅读[-_ ]|第\s{0,4}[\d０-９零一二两兩三四五六七八九十百千万萬亿億]{1,6}\s{0,4}[页節节]).{0,30}$',
   ].map((rule) => RegExp(rule, multiLine: true)).toList(growable: false);
-
-  Future<void> load() async {}
 
   /// 分章並傳回每章在檔案裡的位元組範圍。[charset] 給了就照它解碼（讀者在
   /// 「更多」手動指定的編碼）；沒給時照 [EncodingDetect.getEncode] 偵測檔案
@@ -480,6 +477,8 @@ class TxtParser {
         ? const <RegExpMatch>[]
         : rule.allMatches(content).toList();
     if (matches.isEmpty) {
+      // 只有空白：沒有可讀的內容，分不出章。
+      if (content.trim().isEmpty) return result;
       _appendChunks(
         result,
         content,
@@ -664,14 +663,9 @@ class TxtParser {
     for (var i = from; i < bound; i += 1) {
       if (text.codeUnitAt(i) == 0x0A) return i + 1 >= limit ? limit : i + 1;
     }
-    final previous = text.codeUnitAt(from - 1);
-    final next = text.codeUnitAt(from);
-    final splitsSurrogatePair =
-        previous >= 0xD800 &&
-        previous <= 0xDBFF &&
-        next >= 0xDC00 &&
-        next <= 0xDFFF;
-    return splitsSurrogatePair ? from + 1 : from;
+    return _splitsCharacter(text.codeUnitAt(from - 1), text.codeUnitAt(from))
+        ? from + 1
+        : from;
   }
 }
 
@@ -940,7 +934,9 @@ class _ChapterSplitter {
     _scan(last: true);
     final end = length;
     if (_title == null) {
-      _emit('正文', _cutter, end);
+      // 整份沒有章名又只有空白（空檔、只有 BOM 或換行）：沒有可讀的內容，
+      // 不切出一章空白的「正文」，呼叫端照分不出章處理。
+      if (!_blank) _emit('正文', _cutter, end);
     } else {
       _closeChapter(end);
     }
@@ -1163,13 +1159,15 @@ class _Cutter {
 
   /// 往後都沒有換行：切在 [from]，只避開把一個字（代理對）切成兩半。
   static int _splitPoint(_ChapterSplitter text, int from) {
-    final previous = text.codeUnitAt(from - 1);
-    final next = text.codeUnitAt(from);
-    final splitsSurrogatePair =
-        previous >= 0xD800 &&
-        previous <= 0xDBFF &&
-        next >= 0xDC00 &&
-        next <= 0xDFFF;
-    return splitsSurrogatePair ? from + 1 : from;
+    return _splitsCharacter(text.codeUnitAt(from - 1), text.codeUnitAt(from))
+        ? from + 1
+        : from;
   }
 }
+
+/// 在 [previous] 與 [next] 兩個碼元之間切開，會不會把一個字切成兩半。
+bool _splitsCharacter(int previous, int next) =>
+    previous >= 0xD800 &&
+    previous <= 0xDBFF &&
+    next >= 0xDC00 &&
+    next <= 0xDFFF;

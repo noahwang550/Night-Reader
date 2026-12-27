@@ -68,9 +68,7 @@ class _AiBookClassificationTileState extends State<AiBookClassificationTile> {
         context: context,
         title: '先設定 AI 服務',
         message: '書架 AI 分類會用你自己的 OpenAI 相容服務。請先在上面的「AI 服務」填好網址、金鑰與模型，再回來開啟。',
-        actions: const [
-          AppAlertAction(label: '知道了', value: false, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '知道了', value: false)],
       );
       return;
     }
@@ -84,7 +82,7 @@ class _AiBookClassificationTileState extends State<AiBookClassificationTile> {
           '你手動改過並鎖定的分類/狀態不會被覆蓋，可隨時在這裡關閉。',
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '同意並開啟', value: true, isDefault: true),
+        AppAlertAction(label: '同意並開啟', value: true),
       ],
     );
     final allow = agreed == true;

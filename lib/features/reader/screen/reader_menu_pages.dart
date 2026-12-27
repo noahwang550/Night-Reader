@@ -140,13 +140,13 @@ final class ReaderMenuPages {
           enabled: !isLocal,
           selected: _host.book.getReverseToc(),
         ),
-        // 只有本地 TXT 有編碼可改；EPUB 與網路書沒有這一項。
-        if (_isLocalTxt)
-          const AppSheetAction(
-            label: '設定編碼',
-            icon: Icons.text_fields_rounded,
-            value: _ReaderMoreAction.charset,
-          ),
+        // 只有本地 TXT 有編碼可改；EPUB 與網路書灰掉。
+        AppSheetAction(
+          label: '設定編碼',
+          icon: Icons.text_fields_rounded,
+          value: _ReaderMoreAction.charset,
+          enabled: _isLocalTxt,
+        ),
         AppSheetAction(
           label: '登入',
           icon: Icons.login_rounded,
@@ -219,6 +219,19 @@ final class ReaderMenuPages {
           MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
         );
         if (!_mounted() || pushed == null) return;
+        final restored = await _host.inUse?.replacement(
+          _host.dependencies.bookDao,
+        );
+        if (!_mounted()) return;
+        if (restored != null) {
+          await TransitionSettled.uncovered(_context());
+          if (!_mounted() || ModalRoute.of(_context())?.isCurrent != true) {
+            return;
+          }
+          _retire();
+          _reopen(restored, ReaderOpenTarget.resume(restored));
+          return;
+        }
         // 「閱讀偏好」頁以自己的 controller 寫入同一組偏好設定；
         // 回到閱讀器時重新載入，正文才會反映在那裡做的調整。等返回動畫
         // 播完才載入：設定變了會重排正文，不和返回動畫疊在一起（ADR 0018）。
@@ -262,7 +275,7 @@ final class ReaderMenuPages {
   Future<void> openReplaceRulePage() async {
     final replaceDao = _host.dependencies.replaceDao;
     if (replaceDao == null) {
-      _showNotice('替換規則資料庫不可用');
+      _showNotice(failureMessage('開啟替換規則', '替換規則資料庫不可用'));
       return;
     }
     Future<String?> snapshot() async {
@@ -300,8 +313,8 @@ final class ReaderMenuPages {
     try {
       await runtime.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('套用替換規則失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('套用替換規則', error));
+      final message = failureMessage('套用替換規則', error, stackTrace);
+      _showNotice(message);
     }
   }
 
@@ -316,7 +329,7 @@ final class ReaderMenuPages {
       await _host.dependencies.bookDao.saveReadConfig(book);
       await _host.runtime?.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('更新重新分段設定失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('更新重新分段設定', error, stackTrace);
       config.reSegment = !enabled;
       try {
         await _host.dependencies.bookDao.saveReadConfig(book);
@@ -327,14 +340,12 @@ final class ReaderMenuPages {
           stackTrace: rollbackStack,
         );
       }
-      if (_mounted()) _showNotice(failureMessage('更新重新分段設定', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
   }
 
-  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
-  /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   /// 「更多」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
   /// （[BookTocReverser]，同 Legado 的「反轉目錄」）。進度、書籤、標註跟著
   /// 同一章；照翻過來的目錄重開閱讀器，停在同一個位置（同「設定編碼」）。
@@ -355,9 +366,9 @@ final class ReaderMenuPages {
         highlightDao: _host.dependencies.highlightDao,
       ).setReversed(_host.book, reversed);
     } catch (error, stackTrace) {
-      AppLog.e('反轉目錄失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('反轉目錄', error, stackTrace);
       _resume();
-      if (_mounted()) _showNotice(failureMessage('反轉目錄', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (!_mounted()) return;
@@ -365,17 +376,26 @@ final class ReaderMenuPages {
       _resume();
       return;
     }
-    unawaited(
-      Navigator.of(_context()).pushReplacement(
-        BookOpenRoute(
-          book: result.book,
-          openTarget: ReaderOpenTarget.resume(result.book),
-          initialChapters: result.chapters,
-        ),
-      ),
+    _reopen(
+      result.book,
+      ReaderOpenTarget.resume(result.book),
+      chapters: result.chapters,
     );
   }
 
+  /// 關掉這個閱讀器，在原處重新打開 [book]。
+  void _reopen(
+    Book book,
+    ReaderOpenTarget target, {
+    List<BookChapter> chapters = const [],
+  }) => unawaited(
+    Navigator.of(_context()).pushReplacement(
+      BookOpenRoute(book: book, openTarget: target, initialChapters: chapters),
+    ),
+  );
+
+  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
+  /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   Future<void> _changeCharset() async {
     final picked = await showAppActionSheet<String>(
       context: _context(),
@@ -421,8 +441,7 @@ final class ReaderMenuPages {
         contentDao: _host.dependencies.readerChapterContentDao,
       );
     } catch (error, stackTrace) {
-      AppLog.e('設定編碼失敗', error: error, stackTrace: stackTrace);
-      failure = failureMessage('設定編碼', error);
+      failure = failureMessage('設定編碼', error, stackTrace);
     } finally {
       dialog.close();
       await dialog.closed;
@@ -430,17 +449,10 @@ final class ReaderMenuPages {
     if (!_mounted()) return;
     if (updated == null) {
       _resume();
-      _showNotice(failure ?? '設定編碼失敗');
+      _showNotice(failure ?? failureMessage('設定編碼', '沒有取得重新解碼後的書籍'));
       return;
     }
-    unawaited(
-      Navigator.of(_context()).pushReplacement(
-        BookOpenRoute(
-          book: updated,
-          openTarget: ReaderOpenTarget.resume(updated),
-        ),
-      ),
-    );
+    _reopen(updated, ReaderOpenTarget.resume(updated));
   }
 
   /// 選編碼的清單照 Legado（`AppConst.charsets`），只去掉夜讀解不了的
@@ -490,14 +502,9 @@ final class ReaderMenuPages {
     ReaderMenuDepartureTicket ticket,
     Route<T> route,
   ) async {
-    if (!await ticket.menusGone ||
-        !_mounted() ||
-        !ticket.canDepart ||
-        !(pageRouteOf(_context())?.isCurrent ?? false)) {
-      if (_mounted()) _host.releaseAutoPage();
-      return null;
-    }
-    return (await Navigator.of(_context()).push(route),);
+    final pushed = await ticket.push(_context(), route);
+    if (pushed == null && _mounted()) _host.releaseAutoPage();
+    return pushed;
   }
 
   /// 推上去的頁關掉後，等返回動畫播完再把選單滑回來，回到打開選單的
@@ -564,14 +571,10 @@ final class ReaderMenuPages {
       await _coordinator.jumpToChapter(target.index);
       return;
     }
-    unawaited(
-      Navigator.of(_context()).pushReplacement(
-        BookOpenRoute(
-          book: _book,
-          openTarget: ReaderOpenTarget.chapterStart(target.index),
-          initialChapters: latest,
-        ),
-      ),
+    _reopen(
+      _book,
+      ReaderOpenTarget.chapterStart(target.index),
+      chapters: latest,
     );
   }
 

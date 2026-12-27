@@ -168,7 +168,7 @@ final class RenderCachedBlock extends RenderBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final entry = _paragraph?.entry;
-    if (entry == null) return;
+    if (entry == null || size.isEmpty) return;
     final canvas = context.canvas;
     final illustration = entry.illustration;
     if (illustration != null) {
@@ -176,24 +176,16 @@ final class RenderCachedBlock extends RenderBox {
       return;
     }
 
-    // 同一個連續排版 group 的多個 block 共用一個 ui.Paragraph；本 block
-    // 只是那個 Paragraph 裡 [entry.localTop, entry.localTop + size.height)
-    // 這一段的視窗，往上平移 localTop 再貼齊 clip 邊界即可，group 內其他
-    // block 的內容自然落在 clip 之外不會被畫出。
+    // 相鄰區塊可共用同一段落，只畫出索引分配給本區塊的範圍。
     final paragraphOffset = offset - Offset(0, entry.localTop);
-
-    // Paragraph 的實際像素永遠限制在 DocumentIndex 配給這個 block 的
-    // extent 內。即使快取重建期間幾何短暫失配，也不能把文字畫進下一塊。
     canvas.save();
     canvas.clipRect(offset & size);
     if (entry.bakedColor == _textColor) {
-      // 熱路徑：色已烘進 Paragraph，直繪零離屏。
       canvas.drawParagraph(entry.paragraph, paragraphOffset);
       canvas.restore();
       return;
     }
-    // 換色過渡幀：pump 尚未以新色重建本 block，暫以 tint 維持視覺正確。
-    // saveLayer 極昂貴，僅允許出現在這條收斂中的路徑。
+    // 只在換色過渡時暫時替舊段落套色。
     canvas.saveLayer(
       offset & size,
       Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),

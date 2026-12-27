@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/core/content_quality/shelf_audit_report.dart';
 import 'package:night_reader/core/content_quality/shelf_audit_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -421,7 +422,7 @@ class _ShelfAuditSheetState extends State<_ShelfAuditSheet> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: LoadingSpinner(strokeWidth: 2),
                       )
                     : null,
               ),

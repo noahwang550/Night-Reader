@@ -19,7 +19,6 @@ void main() {
         home: Scaffold(
           body: ReaderUnavailableMessage(
             message: '閱讀內容暫時無法顯示，請稍後再試',
-            textColor: Colors.black,
             detail: '${diagnosis.reason}。${diagnosis.suggestion}',
           ),
         ),

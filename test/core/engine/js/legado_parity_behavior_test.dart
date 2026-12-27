@@ -88,13 +88,13 @@ void main() {
     );
     expect(
       eval(r'''
-        var u = java.toURL("https://a.com:8080/p/q?x=%E4%B8%AD&y=1");
+        var u = java.toURL("https://a.example:8080/p/q?x=%E4%B8%AD&y=1");
         [u.host, u.origin, u.pathname, u.searchParams.x, u.searchParams.y].join("|")
       '''),
-      'a.com|https://a.com:8080|/p/q|中|1',
+      'a.example|https://a.example:8080|/p/q|中|1',
     );
     expect(
-      eval('java.toURL("../c?k=v", "https://a.com/x/y/z").pathname'),
+      eval('java.toURL("../c?k=v", "https://a.example/x/y/z").pathname'),
       '/x/c',
     );
     // java.net.URL 的 IPv6 主機帶方括號。
@@ -157,7 +157,7 @@ void main() {
       );
     }, skip: skip);
 
-    test('BigInteger 照 Java 算（番茄的 64 位元雜湊、modPow）', () {
+    test('BigInteger 照 Java 算（書源簽章的 64 位元雜湊、modPow）', () {
       expect(
         eval(r'''
           var B = Packages.java.math.BigInteger;
@@ -302,7 +302,7 @@ void main() {
       );
     }, skip: skip);
 
-    // 半夏小说把搜尋的限流時間存在 System.getProperties()，跨次執行共用。
+    // 有書源把搜尋的限流時間存在 System.getProperties()，跨次執行共用。
     test('System.getProperties is one Hashtable that keeps its entries', () {
       eval(r'''
         Packages.java.lang.System.getProperties().computeIfAbsent(
@@ -326,7 +326,7 @@ void main() {
     }, skip: skip);
 
     // 夜讀每次解析開一個新的 JS 引擎；Legado 的系統屬性在 JVM 裡一直都在。
-    // 半夏小说的限流時間要在下一次搜尋還讀得到，AtomicLong 是同一個。
+    // 書源存的限流時間要在下一次搜尋還讀得到，AtomicLong 是同一個。
     test('System.getProperties outlives the engine and shares atomics', () {
       final other = getJavascriptRuntime();
       addTearDown(other.dispose);
@@ -484,7 +484,7 @@ void main() {
       expect(
         eval(r'''
           var json = '{"a":{"b":[1,2,3],"c":"x"}}';
-          var u = new Packages.java.net.URL("https://a.com:8080/p?q=1#r");
+          var u = new Packages.java.net.URL("https://a.example:8080/p?q=1#r");
           var when = new Packages.java.util.Date(new Date(2024, 0, 2, 3, 4, 5).getTime());
           [JSON.stringify(com.jayway.jsonpath.JsonPath.read(json, "$.a.b[0:2]")),
            com.jayway.jsonpath.JsonPath.read(json, "$.a.c"),
@@ -493,7 +493,7 @@ void main() {
            Packages.java.net.URLDecoder.decode("a+b%E4%B8%AD", "UTF-8"),
            new Packages.java.text.SimpleDateFormat("yyyyMMdd HH:mm:ss").format(when)].join("|")
         '''),
-        '[1,2]|x|a.com|8080|/p|q=1|r|a+b%E4%B8%AD|a b中|20240102 03:04:05',
+        '[1,2]|x|a.example|8080|/p|q=1|r|a+b%E4%B8%AD|a b中|20240102 03:04:05',
       );
     }, skip: skip);
 
@@ -506,11 +506,12 @@ void main() {
           var out = mac.doFinal(java.strToBytes("The quick brown fox jumps over the lazy dog", "UTF-8"));
           var hex = out.map(function(b) { return ((b & 0xFF) + 0x100).toString(16).substring(1); }).join("");
           var random = new Packages.java.security.SecureRandom();
-          var buf = [0, 0, 0];
+          var buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
           random.nextBytes(buf);
-          [hex, random.generateSeed(5).length, buf.length].join("|")
+          var filled = buf.some(function(b) { return b !== 0; });
+          [hex, random.generateSeed(5).length, buf.length, filled].join("|")
         '''),
-        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8|5|3',
+        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8|5|16|true',
       );
     }, skip: skip);
 
@@ -633,12 +634,12 @@ void main() {
     test('HttpUrl.topPrivateDomain follows the public suffix list', () {
       expect(
         eval(r'''
-          ['https://www.biquge.com.cn/a', 'https://m.foo.github.io/', 'https://com.cn/',
+          ['https://www.example.com.cn/a', 'https://m.foo.github.io/', 'https://github.io/',
            'http://192.168.1.10:8080/'].map(function(url) {
             return String(okhttp3.HttpUrl.parse(url).topPrivateDomain());
           }).join('|')
         '''),
-        'biquge.com.cn|foo.github.io|null|null',
+        'example.com.cn|foo.github.io|null|null',
       );
     }, skip: skip);
 

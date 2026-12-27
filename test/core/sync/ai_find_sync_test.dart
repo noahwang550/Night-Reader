@@ -15,33 +15,10 @@ import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
-import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _MemoryStore with SyncStoreBlobs implements SyncStore {
-  final Map<String, String> files = {};
-
-  @override
-  Future<void> check() async {}
-
-  @override
-  Future<SyncFile?> read(String name) async =>
-      files[name] == null ? null : SyncFile(files[name]!);
-
-  @override
-  Future<String?> version(String name) async => null;
-
-  @override
-  Future<void> write(
-    String name,
-    String content, {
-    String? ifVersion,
-    bool ifAbsent = false,
-  }) async => files[name] = content;
-}
-
 void main() {
-  late _MemoryStore store;
+  late MemorySyncStore store;
   late Directory temp;
 
   // 兩台手機各一個資料庫，是刻意的。
@@ -49,7 +26,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    store = _MemoryStore();
+    store = MemorySyncStore();
     temp = await Directory.systemTemp.createTemp('nr-sync-ai-finds');
     addTearDown(() => temp.delete(recursive: true));
   });
@@ -82,12 +59,12 @@ void main() {
       (
         book: SearchBook(
           bookUrl: 'https://a.test/b',
-          name: '獵魔人',
+          name: '獵影人',
           author: '作者',
           origin: 'https://a.test',
           originName: 'A 站',
         ),
-        reason: '穿越後獵魔',
+        reason: '穿越後獵影',
       ),
     ],
     passed: withPassed
@@ -95,7 +72,7 @@ void main() {
             (
               book: SearchBook(
                 bookUrl: 'https://a.test/c',
-                name: '斬妖',
+                name: '斬獸',
                 author: '作者',
                 origin: 'https://a.test',
                 originName: 'A 站',
@@ -120,10 +97,10 @@ void main() {
     expect(onB.id, 'find-1');
     expect(onB.description, '爽文、穿越');
     expect(onB.outcome, AiFindOutcome.found);
-    expect(onB.picks.single.book.name, '獵魔人');
+    expect(onB.picks.single.book.name, '獵影人');
     expect(onB.picks.single.book.origin, 'https://a.test');
-    expect(onB.picks.single.reason, '穿越後獵魔');
-    expect(onB.passed.single.book.name, '斬妖');
+    expect(onB.picks.single.reason, '穿越後獵影');
+    expect(onB.passed.single.book.name, '斬獸');
     expect(onB.passed.single.reason, '節奏太慢');
     expect((onB.rounds, onB.tokens), (9, 213000));
 
@@ -136,7 +113,7 @@ void main() {
   test('a record survives the backup JSON', () {
     final original = found();
     final back = AiFindRecord.fromJson(original.toJson());
-    expect(back.passed.single.book.name, '斬妖');
+    expect(back.passed.single.book.name, '斬獸');
     expect(back.passed.single.reason, '節奏太慢');
     expect(back.toJson(), original.toJson());
   });
@@ -176,7 +153,7 @@ void main() {
     final applied = await AiFindSync(dao: a.dao).apply({'find-1': without});
 
     final onPhone = (await a.dao.getById('find-1'))!;
-    expect(onPhone.passed.single.book.name, '斬妖');
+    expect(onPhone.passed.single.book.name, '斬獸');
     expect(onPhone.passed.single.reason, '節奏太慢');
     expect(applied['find-1']!.data['passed'], isNotEmpty);
   });

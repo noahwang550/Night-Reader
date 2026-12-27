@@ -6,7 +6,7 @@ import 'ui_text.dart';
 
 /// 文字放得下時照原本的行數與排版；放不下時前幾行照常換行，最後一行接著排
 /// 剩下的字，讀者可以左右拖動看完，不會自動跑馬燈，也不把卡片撐寬
-/// （docs/design/components.md「過長文字」）。
+///
 ///
 /// 以實際欄寬、字級與系統的粗體、字距覆寫量測 [Text]：沒有限制行數的文字
 /// 照常換行，不會被改成可拖。混合字樣的 [Text.rich] 放不下時整段排成一行拖。
@@ -15,24 +15,38 @@ import 'ui_text.dart';
 /// 外層分頁已經在該方向的邊界時，手勢留在字上，同一次手勢反向可以拉回。
 /// 骨架照同一套排法畫（[dragOverflowCut]、[dragOverflowTailSpan]）。
 class DragOverflowText extends StatelessWidget {
-  const DragOverflowText({super.key, required this.child});
+  const DragOverflowText({
+    super.key,
+    required this.child,
+    this.wholeGlyphEdge = false,
+  });
 
   final Text child;
+
+  /// 只有一行、放不下時，可拖的那一行收窄到最後一個放得下的完整字：停著時
+  /// 裁切邊不切在半個字上，外層跟著縮（膠囊）。一個完整的字都放不下時照欄寬。
+  final bool wholeGlyphEdge;
 
   @override
   Widget build(BuildContext context) {
     final child = this.child is UiText
         ? (this.child as UiText).displayText(context)
         : this.child;
+    // 介面文字（UiText）要把字墨置中：原樣回傳時 UiText 自己會做，轉成簡體的與拖曳版
+    // 在這裡包。一般 Text（閱讀器頁首頁尾的資訊列，骨架條對著畫出來的字）不動。
+    final centersInk = this.child is UiText;
+    final centersItself = identical(child, this.child);
+    Widget centered(Widget widget) =>
+        centersInk && !centersItself ? InkCentered(child: widget) : widget;
     return LayoutBuilder(
       builder: (context, constraints) {
         if (!constraints.hasBoundedWidth || constraints.maxWidth <= 0) {
-          return child;
+          return centered(child);
         }
 
         final defaults = DefaultTextStyle.of(context);
         final maxLines = child.maxLines ?? defaults.maxLines;
-        if (maxLines == null) return child;
+        if (maxLines == null) return centered(child);
         final textAlign =
             child.textAlign ?? defaults.textAlign ?? TextAlign.start;
         final painter = TextPainter(
@@ -58,34 +72,42 @@ class DragOverflowText extends StatelessWidget {
         final data = child.data;
         final cut = exceeds && data != null ? dragOverflowCut(painter) : 0;
         painter.dispose();
-        if (!exceeds) return child;
+        if (!exceeds) return centered(child);
 
-        Text text(InlineSpan span, {int? maxLines, bool softWrap = true}) =>
-            Text.rich(
-              span,
-              style: child.style,
-              strutStyle: child.strutStyle,
-              textAlign: child.textAlign,
-              textDirection: child.textDirection,
-              locale: child.locale,
-              softWrap: softWrap,
-              overflow: TextOverflow.clip,
-              textScaler: child.textScaler,
-              maxLines: maxLines,
-              textWidthBasis: child.textWidthBasis,
-              textHeightBehavior: child.textHeightBehavior,
-              selectionColor: child.selectionColor,
-            );
+        // 介面文字每一段各自置中字墨：可拖的那一行包在捲動裡，從外面量不到
+        // 它的基線（會拿整行高度當基線，字偏高約 0.2 個字高）。
+        Widget text(InlineSpan span, {int? maxLines, bool softWrap = true}) {
+          final text = Text.rich(
+            span,
+            style: child.style,
+            strutStyle: child.strutStyle,
+            textAlign: child.textAlign,
+            textDirection: child.textDirection,
+            locale: child.locale,
+            softWrap: softWrap,
+            overflow: TextOverflow.clip,
+            textScaler: child.textScaler,
+            maxLines: maxLines,
+            textWidthBasis: child.textWidthBasis,
+            textHeightBehavior: child.textHeightBehavior,
+            selectionColor: child.selectionColor,
+          );
+          return centersInk ? InkCentered(child: text) : text;
+        }
 
         final tail = dragOverflowTailSpan(
           data == null ? child.textSpan! : TextSpan(text: data.substring(cut)),
         );
+        final width = wholeGlyphEdge && maxLines == 1
+            ? _wholeGlyphWidth(context, tail, constraints.maxWidth)
+            : constraints.maxWidth;
         // 高度維持原本幾行的高，書卡、分組清單與漫畫換章分隔的上下內容
         // 不移位；行高取整差的零點幾像素裁掉。
-        return Semantics(
+        final dragText = Semantics(
           label: child.semanticsLabel ?? data ?? child.textSpan!.toPlainText(),
           excludeSemantics: true,
           child: SizedBox(
+            width: width == constraints.maxWidth ? null : width,
             height: height,
             child: ClipRect(
               child: OverflowBox(
@@ -103,7 +125,7 @@ class DragOverflowText extends StatelessWidget {
                     _DragLine(
                       // 清單重用卡片時，新的字不沿用上一段的橫向位置。
                       key: ValueKey(tail.toPlainText()),
-                      width: constraints.maxWidth,
+                      width: width,
                       child: text(tail, softWrap: false),
                     ),
                   ],
@@ -112,8 +134,110 @@ class DragOverflowText extends StatelessWidget {
             ),
           ),
         );
+        return dragText;
       },
     );
+  }
+
+  /// 排成一行的 [tail] 停著時露出的寬度：從捲動起點那一側（由左往右是左邊，
+  /// 由右往左是右邊）量到 [maxWidth] 內最後一個完整的字（字素）的外緣；一個
+  /// 完整的字都放不下時是 [maxWidth]。照畫面位置查裁切邊附近固定幾個字，
+  /// 查的次數不隨字數增加；左右混排的字也照畫出來的位置量。
+  double _wholeGlyphWidth(
+    BuildContext context,
+    InlineSpan tail,
+    double maxWidth,
+  ) {
+    final defaults = DefaultTextStyle.of(context);
+    // 和畫出來的那一行同樣的對齊與寬度基準：置中時尾端空白會移動每個字。
+    final painter = TextPainter(
+      text: skeletonTextSpan(context, child: tail, style: child.style),
+      textAlign: child.textAlign ?? defaults.textAlign ?? TextAlign.start,
+      textDirection: child.textDirection ?? Directionality.of(context),
+      textScaler: child.textScaler ?? MediaQuery.textScalerOf(context),
+      locale: child.locale ?? Localizations.maybeLocaleOf(context),
+      strutStyle: child.strutStyle,
+      textHeightBehavior:
+          child.textHeightBehavior ?? defaults.textHeightBehavior,
+      textWidthBasis: child.textWidthBasis ?? defaults.textWidthBasis,
+    )..layout();
+    try {
+      // 可拖那一行的捲動方向跟著外層的書寫方向：由右往左時停著露出右端，
+      // 裁切邊在左邊。
+      final fromLeft = Directionality.of(context) == TextDirection.ltr;
+      final clip = fromLeft ? maxWidth : painter.width - maxWidth;
+      final y = painter.height / 2;
+      final closest = painter.getClosestGlyphForOffset(Offset(clip, y));
+      if (closest == null) return maxWidth;
+
+      // 連字時最靠近的字不一定蓋到裁切邊，壓在邊上的可能是它前後的字，
+      // 或是裁切邊上那個插入點前後的字。
+      final range = closest.graphemeClusterCodeUnitRange;
+      final caret = painter.getPositionForOffset(Offset(clip, y)).offset;
+      final text = painter.plainText;
+      Rect? cut;
+      TextRange? cutRange;
+      for (final candidate in {
+        range,
+        _graphemeBefore(text, range.start),
+        _graphemeAfter(text, range.end),
+        _graphemeBefore(text, caret),
+        _graphemeAfter(text, caret),
+      }) {
+        if (candidate.isCollapsed) continue;
+        final bounds = _bounds(painter, candidate);
+        if (bounds != null &&
+            bounds.left < clip - _edgeTolerance &&
+            bounds.right > clip + _edgeTolerance) {
+          cut = bounds;
+          cutRange = candidate;
+          break;
+        }
+      }
+      // 沒有字壓在裁切邊上：整個欄寬都只露出完整的字。
+      if (cut == null) return maxWidth;
+
+      // 壓在邊上的字整個收到看不到的那一側；它就是起點那一側的第一個字時，
+      // 一個完整的字都放不下。
+      final first = painter.getClosestGlyphForOffset(
+        Offset(fromLeft ? 0 : painter.width, y),
+      );
+      if (first?.graphemeClusterCodeUnitRange == cutRange) return maxWidth;
+      final edge = fromLeft ? cut.left : painter.width - cut.right;
+      return edge > 0 && edge < maxWidth ? edge : maxWidth;
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  /// 字框超出裁切邊不到這麼多（遠小於一個實體像素）時當作沒被切到：排版的
+  /// 浮點誤差會讓剛好貼齊的字超出一點點。
+  static const _edgeTolerance = 0.01;
+
+  /// [text] 在 [offset] 前面那一個字（字素）；在開頭時是空的。
+  static TextRange _graphemeBefore(String text, int offset) {
+    final range = CharacterRange.at(text, offset)..moveBack();
+    return TextRange(
+      start: range.stringBeforeLength,
+      end: range.stringBeforeLength + range.current.length,
+    );
+  }
+
+  /// [text] 從 [offset] 起的那一個字（字素）；在結尾時是空的。
+  static TextRange _graphemeAfter(String text, int offset) {
+    final range = CharacterRange.at(text, offset)..moveNext();
+    return TextRange(start: offset, end: offset + range.current.length);
+  }
+
+  /// [range] 那幾個字畫出來的範圍；量不到時是 null。
+  static Rect? _bounds(TextPainter painter, TextRange range) {
+    final boxes = painter.getBoxesForSelection(
+      TextSelection(baseOffset: range.start, extentOffset: range.end),
+    );
+    if (boxes.isEmpty) return null;
+    return boxes
+        .map((box) => box.toRect())
+        .reduce((a, b) => a.expandToInclude(b));
   }
 }
 

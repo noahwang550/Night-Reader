@@ -3,11 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/features/reader/screen/reader_battery_glyph.dart';
@@ -22,6 +27,23 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
+
+/// 跑 [action] 期間每種元件重建了幾次。
+Future<Map<Type, int>> countRebuilds(Future<void> Function() action) async {
+  final rebuilds = <Type, int>{};
+  final previous = debugOnRebuildDirtyWidget;
+  debugOnRebuildDirtyWidget = (element, builtOnce) {
+    previous?.call(element, builtOnce);
+    final type = element.widget.runtimeType;
+    rebuilds[type] = (rebuilds[type] ?? 0) + 1;
+  };
+  try {
+    await action();
+  } finally {
+    debugOnRebuildDirtyWidget = previous;
+  }
+  return rebuilds;
+}
 
 void main() {
   late int showControls;
@@ -38,6 +60,8 @@ void main() {
     WidgetTester tester, {
     bool controlsVisible = false,
     ValueListenable<bool>? controls,
+    ValueListenable<ReaderLifecycle?>? lifecycle,
+    ValueListenable<bool> menusReady = const AlwaysStoppedAnimation(true),
     ValueListenable<ReaderInfoState>? infoStates,
     ValueListenable<int>? chapters,
     ReaderInfoSlots headerInfo = const ReaderInfoSlots(
@@ -48,6 +72,8 @@ void main() {
     SleepTimer? sleepTimer,
     double paddingHorizontal = 12,
     double menuInset = AppGrouped.margin,
+    double? topCutoutExtent = 40,
+    bool hideStatusBar = true,
     VoidCallback? onDrawerClosed,
     VoidCallback? onMenuHidden,
     ReaderInfoTarget? loadingTarget,
@@ -55,6 +81,7 @@ void main() {
     ReaderTtsPhase ttsPhase = ReaderTtsPhase.idle,
     List<String> titles = const ['第一章', '第二章', '第三章'],
     Listenable? titleChanges,
+    ReaderClockFormat clockFormat = ReaderClockFormat.hour24,
   }) async {
     showControls = 0;
     timedTtsTaps = 0;
@@ -80,7 +107,7 @@ void main() {
       state: infoStates?.value ?? ReaderInfoState.ready,
       target: loadingTarget,
       fontFamily: fontFamily,
-      use24HourClock: true,
+      clockFormat: clockFormat,
       progressFractionDigits: 1,
     );
     final info = ValueNotifier<ReaderInfoSnapshot>(snapshot());
@@ -124,7 +151,9 @@ void main() {
           infoColor: Colors.black,
           textColor: Colors.black,
           controlsVisible: visibility,
-          showReadTitleAddition: true,
+          lifecycle: lifecycle ?? ValueNotifier(ReaderLifecycle.ready),
+          failure: (_) => const ReaderUnavailableMessage(message: '取不到正文'),
+          menusReady: menusReady,
           info: info,
           originName: '本地',
           navigation: ReaderChapterNavigationState(
@@ -135,8 +164,8 @@ void main() {
             titles: titleChanges,
           ),
           menuStatus: status,
-          hideStatusBar: true,
-          topCutoutExtent: 40,
+          hideStatusBar: hideStatusBar,
+          topCutoutExtent: topCutoutExtent,
           headerInfo: headerInfo,
           footerInfo: const ReaderInfoSlots(
             left: ReaderInfoItem.bookName,
@@ -176,6 +205,51 @@ void main() {
     );
     return scroll;
   }
+
+  testWidgets('開書失敗：左上角的返回直接離開；選單開著時由選單的返回接手', (tester) async {
+    final controls = ValueNotifier(false);
+    addTearDown(controls.dispose);
+    final lifecycle = ValueNotifier(ReaderLifecycle.cold);
+    addTearDown(lifecycle.dispose);
+    await pumpShell(tester, controls: controls, lifecycle: lifecycle);
+    expect(find.byTooltip('返回').hitTestable(), findsNothing);
+
+    lifecycle.value = ReaderLifecycle.unavailable;
+    await tester.pumpAndSettle();
+    expect(find.text('取不到正文'), findsOneWidget);
+    final at = tester.getRect(find.byTooltip('返回').hitTestable());
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    expect(exitIntents, 1);
+    expect(systemBacks, 0);
+
+    // 空白處點一下照樣叫出選單。
+    await tester.tapAt(const Offset(400, 500));
+    expect(showControls, 1);
+    controls.value = true;
+    await tester.pumpAndSettle();
+    final back = find.byTooltip('返回').hitTestable();
+    expect(back, findsOneWidget);
+    expect(tester.getRect(back), at, reason: '兩顆在同一個位置，換手時不跳');
+    expect(
+      find.ancestor(of: back, matching: find.byType(ReaderTopMenu)),
+      findsOneWidget,
+    );
+    // 原因與動作也讓位：矮的畫面上才不會被選單壓住一半。
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find.ancestor(
+              of: find.text('取不到正文'),
+              matching: find.descendant(
+                of: find.byType(ReaderFailureLayer),
+                matching: find.byType(AnimatedOpacity),
+              ),
+            ),
+          )
+          .opacity,
+      0,
+    );
+  });
 
   testWidgets('同一章重載後換了章名，選單上的章名跟著換', (tester) async {
     // 改標題規則或繁簡轉換時同一章重載，章號沒變、顯示章名變了。
@@ -292,14 +366,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final rebuilds = <Type, int>{};
-    final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
-      previous?.call(element, builtOnce);
-      final type = element.widget.runtimeType;
-      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
-    };
-    try {
+    final rebuilds = await countRebuilds(() async {
       for (final shown in [true, false]) {
         controls.value = shown;
         await tester.pump();
@@ -307,9 +374,7 @@ void main() {
         expectNoGlassUnderFade(tester);
         await tester.pumpAndSettle();
       }
-    } finally {
-      debugOnRebuildDirtyWidget = previous;
-    }
+    });
 
     expect(rebuilds[GlassSlide] ?? 0, greaterThan(0), reason: '選單要真的滑動');
     for (final type in [
@@ -340,6 +405,75 @@ void main() {
     // 頁首左欄只有電池，右欄的「電量」照舊是數字。
     expect(find.byType(ReaderBatteryGlyph), findsOneWidget);
     expect(find.textContaining('%'), findsOneWidget);
+  });
+
+  group('時間的寫法', () {
+    final hour24 = find.textContaining(RegExp(r'^\d\d:\d\d$'));
+
+    Future<String> shownTime(
+      WidgetTester tester, {
+      required ReaderClockFormat format,
+      required bool phone24Hour,
+    }) async {
+      tester.platformDispatcher.alwaysUse24HourFormatTestValue = phone24Hour;
+      addTearDown(tester.platformDispatcher.clearAlwaysUse24HourTestValue);
+      await pumpShell(
+        tester,
+        clockFormat: format,
+        headerInfo: const ReaderInfoSlots(
+          left: ReaderInfoItem.time,
+          right: ReaderInfoItem.none,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester
+          .widget<Text>(find.textContaining(RegExp(r'^\d{1,2}:\d\d$')))
+          .data!;
+    }
+
+    bool matches(String shown, String pattern) {
+      final now = DateTime.now();
+      // 分鐘剛好跳過時，畫面上可能還是前一分鐘。
+      return [
+        now,
+        now.subtract(const Duration(minutes: 1)),
+      ].any((time) => DateFormat(pattern).format(time) == shown);
+    }
+
+    testWidgets('跟隨手機；固定 24 或 12 小時制時不看手機', (tester) async {
+      for (final (format, phone24Hour, pattern) in [
+        (ReaderClockFormat.phone, true, 'HH:mm'),
+        (ReaderClockFormat.phone, false, 'h:mm'),
+        (ReaderClockFormat.hour24, false, 'HH:mm'),
+        (ReaderClockFormat.hour12, true, 'h:mm'),
+      ]) {
+        final shown = await shownTime(
+          tester,
+          format: format,
+          phone24Hour: phone24Hour,
+        );
+        expect(matches(shown, pattern), isTrue, reason: '$format $shown');
+      }
+    });
+
+    testWidgets('手機改了寫法，回到 App 就跟著變', (tester) async {
+      await shownTime(
+        tester,
+        format: ReaderClockFormat.phone,
+        phone24Hour: true,
+      );
+      expect(hour24, findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.platformDispatcher.alwaysUse24HourFormatTestValue = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      final shown = tester
+          .widget<Text>(find.textContaining(RegExp(r'^\d{1,2}:\d\d$')))
+          .data!;
+      expect(matches(shown, 'h:mm'), isTrue, reason: shown);
+    });
   });
 
   testWidgets('the screen reader hears the latest battery level without the '
@@ -409,19 +543,10 @@ void main() {
     expect(find.text('第一章'), findsNWidgets(2));
     expect(button('上一章').onPressed, isNull);
 
-    final rebuilds = <Type, int>{};
-    final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
-      previous?.call(element, builtOnce);
-      final type = element.widget.runtimeType;
-      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
-    };
-    try {
+    final rebuilds = await countRebuilds(() async {
       chapter.value = 1;
       await tester.pump();
-    } finally {
-      debugOnRebuildDirtyWidget = previous;
-    }
+    });
 
     expect(find.text('第一章'), findsNothing);
     expect(find.text('第二章'), findsNWidgets(2));
@@ -478,6 +603,27 @@ void main() {
     expect(hidden, 1);
   });
 
+  testWidgets('選單還沒建時叫出又在同一幀收起：照樣通知選單已不在畫面上', (tester) async {
+    final controls = ValueNotifier(false);
+    addTearDown(controls.dispose);
+    var hidden = 0;
+    await pumpShell(
+      tester,
+      controls: controls,
+      menusReady: const AlwaysStoppedAnimation(false),
+      onMenuHidden: () => hidden += 1,
+    );
+    expect(find.byType(ReaderBottomMenu), findsNothing);
+
+    // 當下建的選單等下一幀才打開；打開前又收起，選單沒滑進來，也就沒有
+    // 收起動畫播完的那一下。
+    controls.value = true;
+    controls.value = false;
+    await tester.pump();
+    expect(find.byType(ReaderBottomMenu), findsOneWidget);
+    expect(hidden, 1);
+  });
+
   testWidgets('header and footer open the menu only on a finished tap', (
     tester,
   ) async {
@@ -519,6 +665,65 @@ void main() {
 
     expect(dismissControls, 1);
     expect(showControls, 0);
+  });
+
+  const timeAndBattery = ReaderInfoSlots(
+    left: ReaderInfoItem.time,
+    right: ReaderInfoItem.battery,
+  );
+  for (final (size, ratio, systemTop, cutout) in const [
+    (Size(1260, 2800), 3.85, 154.0, 104.0),
+    (Size(1170, 2532), 3.0, 150.0, 135.0),
+    (Size(1080, 2340), 2.625, 63.0, 0.0),
+    (Size(828, 1792), 2.0, 88.0, null),
+  ]) {
+    testWidgets('隱藏狀態列時選單與頁首重疊一個實體像素（密度 $ratio、挖孔高 $cutout）', (tester) async {
+      tester.view.devicePixelRatio = ratio;
+      tester.view.physicalSize = size;
+      tester.view.padding = FakeViewPadding(top: systemTop);
+      addTearDown(tester.view.reset);
+
+      await pumpShell(
+        tester,
+        controlsVisible: true,
+        topCutoutExtent: cutout == null ? null : cutout / ratio,
+        headerInfo: timeAndBattery,
+      );
+      await tester.pumpAndSettle();
+
+      // 正文上邊距為零，正文頂就是實際頁首底。
+      final headerBottom = tester.getTopLeft(find.byKey(contentKey)).dy;
+      final title = find.ancestor(
+        of: find.text('殼層測試書'),
+        matching: find.byType(GlassSurface),
+      );
+      for (final item in [find.byTooltip('返回'), title, find.byTooltip('更多')]) {
+        final top = tester.getTopLeft(item).dy;
+        expect((headerBottom - top) * ratio, closeTo(1, 0.001));
+      }
+    });
+  }
+
+  testWidgets('顯示系統狀態列或關閉頁首資訊時，選單保留系統頂端間距', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.padding = const FakeViewPadding(top: 80);
+    addTearDown(tester.view.reset);
+    for (final hideStatusBar in [false, true]) {
+      await pumpShell(
+        tester,
+        controlsVisible: true,
+        hideStatusBar: hideStatusBar,
+        topCutoutExtent: 28,
+        headerInfo: hideStatusBar
+            ? const ReaderInfoSlots(
+                left: ReaderInfoItem.none,
+                right: ReaderInfoItem.none,
+              )
+            : timeAndBattery,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byTooltip('返回')).dy, 40 + AppSpacing.xs);
+    }
   });
 
   testWidgets('the brightness bar fills the gap between the menus, centred', (
@@ -598,6 +803,34 @@ void main() {
     expect(exitIntents, 0);
   });
 
+  testWidgets('目錄開著時跳出的提示在暗幕上面，點「復原」不會把目錄關掉', (tester) async {
+    await pumpShell(tester, controlsVisible: false);
+    panel.open();
+    await tester.pump();
+    await tester.pump(AppMotion.stillGap);
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isTrue);
+
+    // 左滑刪書籤的提示和閱讀器其他提示一樣，跳在閱讀頁的 Scaffold 上。
+    var undone = 0;
+    ScaffoldMessenger.of(tester.element(find.byType(Drawer))).showSnackBar(
+      SnackBar(
+        content: const Text('已刪除書籤'),
+        action: SnackBarAction(label: '復原', onPressed: () => undone++),
+        persist: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    expect(undone, 1);
+    expect(panel.isOpen, isTrue, reason: '點的是提示，不是暗幕');
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+  });
+
   testWidgets('system back while the finger is pulling the list out from the '
       'edge closes the list, not the reader', (tester) async {
     await pumpShell(tester, controlsVisible: false);
@@ -656,13 +889,49 @@ void main() {
       expect(find.text('14分'), findsNothing);
     });
 
-    testWidgets('a long press ends the reading aloud, only while it reads or '
-        'is paused', (tester) async {
+    testWidgets('a tap ends the reading aloud while it reads or is paused', (
+      tester,
+    ) async {
+      for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+        await pumpShell(
+          tester,
+          controlsVisible: true,
+          sleepTimer: timer,
+          ttsPhase: phase,
+        );
+        expect(find.byTooltip('定時朗讀'), findsNothing, reason: '$phase');
+        await tester.tap(find.byTooltip('結束朗讀'));
+        expect(stopTtsCalls, 1, reason: '$phase 點一下結束朗讀');
+        expect(timedTtsTaps, 0, reason: '$phase 點一下不算開始或暫停');
+      }
+    });
+
+    testWidgets('a long press pauses or resumes, and does nothing while idle', (
+      tester,
+    ) async {
       await pumpShell(tester, controlsVisible: true, sleepTimer: timer);
       await tester.longPress(find.byTooltip('定時朗讀'));
-      expect(stopTtsCalls, 0, reason: '沒在朗讀時長按不做事');
+      expect(timedTtsTaps, 0, reason: '沒在朗讀時長按不做事');
+      expect(stopTtsCalls, 0);
 
-      for (final (phase, tooltip) in const [
+      for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+        await pumpShell(
+          tester,
+          controlsVisible: true,
+          sleepTimer: timer,
+          ttsPhase: phase,
+        );
+        await tester.longPress(find.byTooltip('結束朗讀'));
+        expect(timedTtsTaps, 1, reason: '$phase 長按切換暫停與繼續');
+        expect(stopTtsCalls, 0, reason: '$phase 長按不結束朗讀');
+      }
+    });
+
+    testWidgets('a screen reader lists the long press as a custom action', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      for (final (phase, action) in const [
         (ReaderTtsPhase.reading, '暫停朗讀'),
         (ReaderTtsPhase.paused, '繼續朗讀'),
       ]) {
@@ -672,10 +941,23 @@ void main() {
           sleepTimer: timer,
           ttsPhase: phase,
         );
-        await tester.longPress(find.byTooltip(tooltip));
-        expect(stopTtsCalls, 1, reason: '$phase 長按結束朗讀');
-        expect(timedTtsTaps, 0, reason: '長按不算一次點按');
+        final data = tester
+            .getSemantics(find.bySemanticsLabel('結束朗讀'))
+            .getSemanticsData();
+        final labels = [
+          for (final id in data.customSemanticsActionIds ?? <int>[])
+            CustomSemanticsAction.getAction(id)!.label,
+        ];
+        expect(labels, [action], reason: '$phase');
+        expect(data.label, '結束朗讀');
       }
+
+      await pumpShell(tester, controlsVisible: true, sleepTimer: timer);
+      final idle = tester
+          .getSemantics(find.bySemanticsLabel('定時朗讀'))
+          .getSemanticsData();
+      expect(idle.customSemanticsActionIds ?? const <int>[], isEmpty);
+      semantics.dispose();
     });
   });
 
@@ -775,7 +1057,7 @@ void main() {
           right: ReaderInfoItem.time,
         ),
       );
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       // 頁首的兩條：左邊電池、右邊時間（頁尾的書名在畫面底）。
       final header =
           [
@@ -862,13 +1144,13 @@ void main() {
       states.value = ReaderInfoState.loading;
       await tester.pump();
       // 變成骨架照骨架換場的時長。
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       // 讓開中的資訊與換進來的骨架同時在畫面上，骨架就在資訊的位置。
       expect(infoText('第一章'), findsOneWidget);
       expect(infoSkeleton('第一章'), findsOneWidget);
       expect(find.byType(SkeletonBox), findsNWidgets(3));
 
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       // 資訊淡出完就移出畫面，只剩骨架。
       expect(infoText('第一章'), findsNothing);
       expect(tester.getRect(infoSkeleton('第一章')), infoTitle);
@@ -890,7 +1172,7 @@ void main() {
       // 變成骨架照骨架換場的時長。
       states.value = ReaderInfoState.loading;
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       final breathing = [
         for (final element in find.byType(Skeleton).evaluate())
           (element as StatefulElement).state,
@@ -898,7 +1180,7 @@ void main() {
       expect(breathing, hasLength(2));
 
       // 資訊淡完移出畫面：骨架留在原本的元素上，呼吸不從頭開始。
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       expect(infoText('第一章'), findsNothing);
       expect(infoSkeleton('第一章'), findsOneWidget);
       expect([
@@ -944,7 +1226,7 @@ void main() {
       tester,
     ) async {
       final states = await pumpLoading(tester);
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
 
       states.value = ReaderInfoState.hidden;
       await tester.pump();
@@ -984,7 +1266,7 @@ void main() {
           title: '第三章　很長很長的章名',
         ),
       );
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       final loading = tester.getRect(infoSkeleton('第三章　很長很長的章名'));
 
       // 取不到正文：淡掉的仍是要開的那一章的長條，寬度不跳。

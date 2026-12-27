@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:pool/pool.dart';
 
 import 'comic_chapter_files.dart';
 import 'local_comic_library.dart';
@@ -45,6 +46,9 @@ class LocalComicService {
   /// 同步本地書下載時：[related] 是雲端那本的每一話（有其中一話的書就是
   /// 同一本），[titles] 照章指紋給章名（下載的檔是照順序編號的），
   /// [fingerprint] 是新書的原檔指紋。
+  ///
+  /// 併進書架上那本時，存檔的途中同步套用的進度照最新的算；書被移出書架時
+  /// 不加回來，清掉存好的檔，丟出 [LocalBookRemovedException]。
   Future<Book?> importPath(
     String path, {
     String? name,
@@ -58,13 +62,79 @@ class LocalComicService {
     final prints = await _fingerprintsOn(run, [
       for (final source in sources) source.path,
     ]);
-    final existing = await _bookWithAnyOf({...prints, ...related});
-    final title = name ?? _nameOf(path);
-    final book = existing ?? await _newBook(title);
+    return _shelfTurn.withResource(() async {
+      try {
+        final known = {...prints, ...related};
+        // 正在移出的那本等它移完再看，不往馬上要被刪掉的資料夾裡存。
+        var existing = await _bookWithAnyOf(known);
+        while (existing != null) {
+          final place = LocalBookService.filePathOf(existing);
+          if (!LocalBookService.isDiscarding(place)) break;
+          await LocalBookService.discardingDone(place);
+          existing = await _bookWithAnyOf(known);
+        }
+        final book = existing ?? await _newBook(name ?? _nameOf(path));
+        try {
+          return await _storeInto(
+            book,
+            existing: existing,
+            sources: sources,
+            prints: prints,
+            titles: titles,
+            fingerprint: fingerprint,
+            onProgress: onProgress,
+          );
+        } catch (_) {
+          await _discardUnfinished(book.bookUrl, prints);
+          rethrow;
+        }
+      } finally {
+        LocalBookService.releasePlaces(_shelfTurn);
+      }
+    });
+  }
+
+  /// 一次只匯入一本：書架上有沒有同一本、資料夾名有沒有人用，都是先看再
+  /// 寫，同時匯入同一個資料夾會變成兩本。
+  static final _shelfTurn = Pool(1);
+
+  /// 匯入中途失敗：新書存好的話整個資料夾刪掉，不佔著書名；併進書架上那本
+  /// 的，只刪目錄裡沒有的那幾話。
+  Future<void> _discardUnfinished(String bookUrl, List<String> prints) async {
+    final bookDir = bookUrl.replaceFirst('local://', '');
+    if (await bookDao.getByUrl(bookUrl) == null) {
+      await LocalBookService.deleteUnusedOriginal(bookDir, bookDao);
+      return;
+    }
+    final kept = {
+      for (final chapter in await chapterDao.getByBook(bookUrl)) chapter.url,
+    };
+    await _deleteOn(run, [
+      for (final print in prints)
+        if (!kept.contains(print))
+          for (final suffix in const ['', '.part'])
+            p.join(
+              bookDir,
+              '$print${LocalComicLibrary.chapterExtension}$suffix',
+            ),
+    ]);
+  }
+
+  /// 把 [sources] 每一話存進 [book] 的資料夾、寫好目錄；[existing] 是書架上
+  /// 本來就有的那本，新書是 null。
+  Future<Book?> _storeInto(
+    Book book, {
+    required Book? existing,
+    required List<LocalComicSource> sources,
+    required List<String> prints,
+    required Map<String, String> titles,
+    required String? fingerprint,
+    required void Function(int done, int total)? onProgress,
+  }) async {
     final bookDir = LocalBookService.filePathOf(book);
     final known = existing == null
         ? <BookChapter>[]
-        : await chapterDao.getByBook(book.bookUrl);
+        : await chapterDao.getByBook(existing.bookUrl);
     final knownPrints = {for (final chapter in known) chapter.url};
     // 重新匯入時同一話（同一個檔或資料夾）認的是章名：舊版漏了頁的那一話
     // 章指紋變了，才不會被當成新的一話、和舊的並存。下載回來的章（[titles]
@@ -139,28 +209,36 @@ class LocalComicService {
           index: index,
         ),
     ];
-    // 補進更前面的話時序號會往後移：照讀到的那一話的章指紋找回它的新序號，
-    // 第幾張不變。那一話這次換掉了就照換掉的章指紋找。
-    if (known.isNotEmpty) {
-      final reading = known[book.chapterIndex.clamp(0, known.length - 1)].url;
-      final moved = ordered.indexOf(reading);
-      if (moved >= 0) {
-        book.chapterIndex = moved;
-      } else if (replacedBy[reading] case final print?) {
-        final index = ordered.indexOf(print);
-        if (index >= 0) book.chapterIndex = index;
+    final written = await bookDao.transaction(() async {
+      if (existing != null) {
+        // 存檔要一段時間，進度與書還在不在都照現在的資料庫。
+        final stored = await bookDao.getByUrl(existing.bookUrl);
+        if (stored == null || !stored.isInBookshelf) return false;
+        book = stored;
       }
-    }
-    book
-      ..fileFingerprint ??= fingerprint ?? chapters.first.url
-      ..totalChapterNum = chapters.length
-      ..latestChapterTitle = chapters.last.title;
-    book.fillChapterTitle(chapters);
-    await bookDao.transaction(() async {
+      // 補進更前面的話時序號會往後移：照讀到的那一話的章指紋找回它的新序號，
+      // 第幾張不變。那一話這次換掉了就照換掉的章指紋找。
+      if (known.isNotEmpty) {
+        final reading = known[book.chapterIndex.clamp(0, known.length - 1)].url;
+        final moved = ordered.indexOf(reading);
+        if (moved >= 0) {
+          book.chapterIndex = moved;
+        } else if (replacedBy[reading] case final print?) {
+          final index = ordered.indexOf(print);
+          if (index >= 0) book.chapterIndex = index;
+        }
+      }
+      book
+        ..fileFingerprint ??= fingerprint ?? chapters.first.url
+        ..totalChapterNum = chapters.length
+        ..latestChapterTitle = chapters.last.title;
+      book.fillChapterTitle(chapters);
       await bookDao.upsert(book);
       await chapterDao.deleteByBook(book.bookUrl);
       await chapterDao.insertChapters(chapters);
+      return true;
     });
+    if (!written) throw LocalBookRemovedException();
     // 換掉的舊章節檔在目錄寫好之後才刪：中途失敗時書裡的章節與檔案都還在。
     final obsolete = [
       for (final print in stale)
@@ -218,6 +296,7 @@ class LocalComicService {
     final base = safe.isEmpty ? '本地漫畫' : safe;
     for (var copy = 1; ; copy++) {
       final path = p.join(root.path, copy == 1 ? base : '$base ($copy)');
+      await LocalBookService.claimPlace(path, _shelfTurn);
       if (await FileSystemEntity.type(path) != FileSystemEntityType.notFound) {
         continue;
       }
@@ -240,7 +319,7 @@ class LocalComicService {
   }
 }
 
-// 送進背景 isolate 的工作在頂層函式裡建立，只捕捉路徑（CODING_STANDARDS.md）。
+// 送進背景 isolate 的工作在頂層函式裡建立，只捕捉路徑。
 
 Future<List<LocalComicSource>> _discoverOn(
   LocalBookWorkRunner run,

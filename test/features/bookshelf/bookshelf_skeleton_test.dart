@@ -9,15 +9,18 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
+import '../../support/layout_position.dart';
 import '../../support/skeleton_match.dart';
 
 void main() {
   Future<void> pump(
     WidgetTester tester, {
     required bool grid,
-    int? bookCount,
+    // 預設是書多到超出畫面的書架。
+    int? bookCount = 500,
     List<ShelfSkeletonTitle> titles = const [],
     EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 16),
   }) async {
@@ -41,18 +44,29 @@ void main() {
     );
   }
 
+  final gridCovers = find.byWidgetPredicate(
+    (widget) =>
+        widget is AspectRatio &&
+        widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
+  );
+
+  testWidgets('without a record of the shelf the skeleton draws no books', (
+    tester,
+  ) async {
+    for (final grid in [true, false]) {
+      await pump(tester, grid: grid, bookCount: null);
+      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(SkeletonText), findsNothing);
+    }
+  });
+
   testWidgets('grid skeleton fills the screen with cover-shaped boxes', (
     tester,
   ) async {
     await pump(tester, grid: true);
-    final covers = find.byWidgetPredicate(
-      (widget) =>
-          widget is AspectRatio &&
-          widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-    );
     // 360 寬的三欄網格，一個畫面至少三列。
-    expect(covers.evaluate().length, greaterThanOrEqualTo(9));
-    expect(covers.evaluate().length % 3, 0);
+    expect(gridCovers.evaluate().length, greaterThanOrEqualTo(9));
+    expect(gridCovers.evaluate().length % 3, 0);
     expect(tester.takeException(), isNull);
   });
 
@@ -82,11 +96,7 @@ void main() {
       final screen = tester.getSize(find.byType(BookshelfSkeleton));
       // 每一列封面的頂端：再多一列就會落在畫面外，才算鋪到畫面底。
       final covers = grid
-          ? find.byWidgetPredicate(
-              (widget) =>
-                  widget is AspectRatio &&
-                  widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-            )
+          ? gridCovers
           : find.byWidgetPredicate(
               (widget) =>
                   widget is SkeletonBox &&
@@ -104,13 +114,7 @@ void main() {
   testWidgets('skeleton draws as many books as the shelf had last time', (
     tester,
   ) async {
-    Iterable<Widget> covers() => tester.widgetList(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is AspectRatio &&
-            widget.aspectRatio == BookshelfGridTile.coverAspectRatio,
-      ),
-    );
+    Iterable<Widget> covers() => tester.widgetList(gridCovers);
     await pump(tester, grid: true, bookCount: 4);
     expect(covers().length, 4);
     await pump(tester, grid: false, bookCount: 2);
@@ -300,7 +304,10 @@ List<Rect> textLines(WidgetTester tester, String text) {
   }).evaluate()) {
     final paragraph = element.renderObject! as RenderParagraph;
     final shown = paragraph.text.toPlainText();
-    final origin = paragraph.localToGlobal(Offset.zero);
+    final origin = MatrixUtils.transformPoint(
+      layoutTransformTo(paragraph),
+      Offset.zero,
+    );
     final lines = <double, Rect>{};
     for (final box in paragraph.getBoxesForSelection(
       TextSelection(baseOffset: 0, extentOffset: shown.length),

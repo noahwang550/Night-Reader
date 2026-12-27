@@ -1,13 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
 
-import 'package:night_reader/core/sync/sync_base_storage.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
-import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
@@ -51,32 +51,22 @@ class _Store with SyncStoreBlobs implements SyncStore {
   }) async {}
 }
 
-class _SourceKind extends SyncKind {
-  @override
-  String get name => 'sources';
+class _MemoryBases extends MemorySyncBases {
+  /// 寫不進去（例如手機空間滿了）。
+  Object? writeError;
 
   @override
-  Future<Map<String, SyncRecord>> local() async => {};
-
-  @override
-  Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
-    return {};
+  Future<void> writeJson(String name, Map<String, Object?> json) async {
+    if (writeError case final error?) throw error;
+    return super.writeJson(name, json);
   }
 }
 
-class _MemoryBases extends SyncBaseStorage {
-  final Map<String, Map<String, Object?>> files = {};
-
-  @override
-  Future<Map<String, Object?>> readJson(String name) async =>
-      Map.of(files[name] ?? const {});
-
-  @override
-  Future<void> writeJson(String name, Map<String, Object?> json) async =>
-      files[name] = Map.of(json);
-
-  @override
-  Future<void> clear() async => files.clear();
+/// 填網址，按「連線並開始全面同步」。
+Future<void> connect(WidgetTester tester, String url) async {
+  await tester.enterText(find.byType(TextField).at(0), url);
+  await tester.pump();
+  await tester.tap(find.text('連線並開始全面同步'));
 }
 
 void main() {
@@ -87,11 +77,12 @@ void main() {
     _Store store, {
     List<SyncKind> Function(SyncService)? kinds,
     bool inSpace = false,
+    _MemoryBases? bases,
   }) async {
     final sync = SyncService(
       runner: runSyncWorkInline,
       storeFactory: (space, _, _) => space == SyncSpace.none ? null : store,
-      bases: _MemoryBases(),
+      bases: bases ?? _MemoryBases(),
       kinds: kinds,
     );
     await tester.pumpWidget(
@@ -129,21 +120,32 @@ void main() {
 
   testWidgets('a wrong password is shown and nothing is saved', (tester) async {
     await pump(tester, _Store(fail: '帳號或密碼不對'));
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://dav.example');
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
-    expect(find.text('帳號或密碼不對'), findsOneWidget);
+    expect(find.text('連線 WebDAV 失敗：帳號或密碼不對'), findsOneWidget);
     expect(await SyncSettings().space(), SyncSpace.none);
+  });
+
+  testWidgets('連得上、但紀錄寫不進手機：說明原因，還能再按', (tester) async {
+    final bases = _MemoryBases()
+      ..writeError = const FileSystemException('disk');
+    await pump(tester, _Store(), bases: bases);
+    await connect(tester, 'https://dav.example');
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('連線 WebDAV 失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(find.text('連線中…'), findsNothing);
   });
 
   testWidgets('連線中在密碼欄按鍵盤的完成，不會再送出一次', (tester) async {
     final gate = Completer<void>();
     final store = _Store(fail: '連不上', beforeCheck: gate.future);
     await pump(tester, store);
-    await tester.enterText(find.byType(TextField).at(0), 'https://a.example');
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://a.example');
     await tester.pump();
     expect(find.text('連線中…'), findsOneWidget);
 
@@ -165,14 +167,13 @@ void main() {
     final sync = await pump(
       tester,
       _Store(beforeRead: gate.future),
-      kinds: (_) => [_SourceKind()],
+      kinds: (_) => [EmptySourceKind()],
       inSpace: true,
     );
 
     await tester.tap(find.text('WebDAV'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
-    await tester.tap(find.text('連線並開始全面同步'));
+    await connect(tester, 'https://dav.example');
     await waitForStatus(
       tester,
       sync,
@@ -203,17 +204,13 @@ void main() {
       final sync = await pump(
         tester,
         _Store(beforeRead: gate.future, readError: 'WebDAV 讀取失敗'),
-        kinds: (_) => [_SourceKind()],
+        kinds: (_) => [EmptySourceKind()],
         inSpace: true,
       );
 
       await tester.tap(find.text('WebDAV'));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byType(TextField).at(0),
-        'https://dav.example',
-      );
-      await tester.tap(find.text('連線並開始全面同步'));
+      await connect(tester, 'https://dav.example');
       await waitForStatus(
         tester,
         sync,
@@ -232,10 +229,23 @@ void main() {
     },
   );
 
-  testWidgets('an empty address asks for one first', (tester) async {
+  testWidgets('the connect row stays grey until there is an address', (
+    tester,
+  ) async {
     await pump(tester, _Store());
-    await tester.tap(find.text('連線並開始全面同步'));
-    await tester.pumpAndSettle();
-    expect(find.text('先填 WebDAV 的網址'), findsOneWidget);
+    GroupedRow row() =>
+        tester.widget<GroupedRow>(find.widgetWithText(GroupedRow, '連線並開始全面同步'));
+    expect(row().enabled, isFalse);
+
+    await tester.enterText(find.byType(TextField).first, '   ');
+    await tester.pump();
+    expect(row().enabled, isFalse);
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://dav.example.com',
+    );
+    await tester.pump();
+    expect(row().enabled, isTrue);
   });
 }

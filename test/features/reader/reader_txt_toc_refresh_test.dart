@@ -38,10 +38,7 @@ class _Sync extends Fake implements SyncService {
   void uploadsOnHide(Object owner, bool on) {}
 
   @override
-  void openBook(Book book) {}
-
-  @override
-  void closeBook(Book book) {}
+  OpenBookHold openBook(Book book) => OpenBookHold(book.bookUrl);
 
   @override
   void requestSyncProgressFirst() {}
@@ -188,7 +185,7 @@ void main() {
       final progressSync = ReaderProgressSync(
         book: book,
         runtime: () => runtime,
-        onProgressSuggestion: (_) => fail('開書前就抓到了，不用問'),
+        onProgressSuggestion: (_, _) => fail('開書前就抓到了，不用問'),
         bookDao: bookDao,
         sync: sync,
       )..start();

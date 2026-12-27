@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -124,18 +125,6 @@ class SourceCheckReport {
   int get affectedCount => total - healthyCount;
   int get cleanupCandidateCount =>
       entries.where((entry) => entry.cleanupCandidate).length;
-  int get quarantinedCount =>
-      entries.where((entry) => entry.health.quarantined).length;
-
-  List<SourceCheckEntry> get affectedEntries =>
-      entries.where((entry) => !entry.isHealthy).toList();
-
-  List<SourceCheckEntry> get cleanupCandidates =>
-      entries.where((entry) => entry.cleanupCandidate).toList();
-
-  List<String> get cleanupCandidateUrls =>
-      cleanupCandidates.map((entry) => entry.sourceUrl).toList();
-
   bool get hasEntries => entries.isNotEmpty;
 
   /// 有這次校驗的結果可看：校驗了至少一個，或一個都還沒校驗完就停止（摘要
@@ -349,19 +338,17 @@ class _SourceCheckExecutionPool {
   final Future<SourceCheckEntry?> Function(String sourceUrl) checkSource;
   final Future<SourceCheckEntry?> Function(String sourceUrl, Object error)
   recordFailure;
-  final void Function() onTaskDone;
   final bool Function() shouldContinue;
 
-  /// 一個書源校驗完、而且當時還沒被停下（停下時被打斷的不算，接著做時重校）。
-  final SourceCheckFinished? onFinished;
+  /// 一個書源校驗完（停下時被打斷的不算，接著做時重校）。
+  final SourceCheckFinished onFinished;
 
   _SourceCheckExecutionPool({
     required this.workerCount,
     required this.checkSource,
     required this.recordFailure,
-    required this.onTaskDone,
     required this.shouldContinue,
-    this.onFinished,
+    required this.onFinished,
   });
 
   Future<List<SourceCheckEntry?>> run(List<String> sourceUrls) async {
@@ -386,10 +373,10 @@ class _SourceCheckExecutionPool {
           );
           results[task.index] = await recordFailure(task.sourceUrl, error);
         } finally {
-          if (shouldContinue()) {
-            onFinished?.call(task.sourceUrl, results[task.index]);
+          // 停下的那一刻剛好有結果的也算校驗完；沒有結果的是被打斷了。
+          if (shouldContinue() || results[task.index] != null) {
+            onFinished(task.sourceUrl, results[task.index]);
           }
-          onTaskDone();
         }
       }
     }
@@ -406,6 +393,9 @@ enum _CheckPhase {
 
   /// 校驗中：照常派發書源。
   checking,
+
+  /// 全部校驗完，剩下的結果正在寫進資料庫。
+  writing,
 
   /// 按了停止（或服務放掉了）：不再派發，等跑著的書源停下、結果寫進資料庫。
   stopping,
@@ -442,6 +432,15 @@ class CheckSourceService extends ChangeNotifier {
   /// （[withCheckMarks]）。
   final Map<String, ({BookSource checked, bool typeChanged})>
   _pendingStatusWrites = {};
+
+  /// 結果還沒寫進資料庫的書源：排著的（[_pendingStatusWrites]）加上正在寫的。
+  final Set<String> _unwrittenUrls = {};
+
+  /// 校驗完、還沒回報 [SourceCheckFinished] 的書源：等它的結果寫進資料庫。
+  /// 先回報的話，進度存了「校驗完」、結果還沒寫就被系統收掉，接著做時不會
+  /// 重校，那次的結果就不見了。
+  final Map<String, SourceCheckEntry?> _unreported = {};
+  SourceCheckFinished? _onFinished;
   Timer? _notifyTimer;
   bool _isDisposed = false;
 
@@ -459,6 +458,14 @@ class CheckSourceService extends ChangeNotifier {
   final SourceCheckDiagnostics diagnostics;
 
   bool get isChecking => _phase == _CheckPhase.checking;
+
+  /// 這一輪走到哪：結果寫完之前都算做著，按了停止是正在結束；沒有在校驗是
+  /// null。暫停只有背景工作知道（`SourceCheckJob`）。
+  WorkPhase? get workPhase => switch (_phase) {
+    _CheckPhase.idle => null,
+    _CheckPhase.checking || _CheckPhase.writing => WorkPhase.running,
+    _CheckPhase.stopping => WorkPhase.ending,
+  };
 
   /// 已結束（含取消）的校驗次數；結果全部寫進資料庫後才加一，
   /// 書源清單看到它變了就重新讀取。
@@ -531,8 +538,8 @@ class CheckSourceService extends ChangeNotifier {
   /// 逾時是 null：整批修復交給 AI 那段沿用，不再校驗一次。
   ///
   /// 暫停後接著做（ADR 0058）：[earlier] 是暫停前校驗完的結果，進度從它的
-  /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完的書源，背景工作
-  /// 照它存進度。
+  /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完、而且結果已經
+  /// 寫進資料庫的書源，背景工作照它存進度。
   Future<SourceCheckReport> check(
     List<String> urls, {
     SourceCheckResultListener? onResult,
@@ -577,6 +584,9 @@ class CheckSourceService extends ChangeNotifier {
     _timedOutSourceUrls.clear();
     _activeTasks.clear();
     _pendingStatusWrites.clear();
+    _unwrittenUrls.clear();
+    _unreported.clear();
+    _onFinished = onFinished;
     // 清除上次校驗殘留的 JS 靜態快取，避免大量 jsLib / TTF 字型佔用記憶體。
     JsEngine.clearCaches();
     JsExtensionsBase.clearCaches();
@@ -592,12 +602,13 @@ class CheckSourceService extends ChangeNotifier {
         checkSource: (url) =>
             _checkSingleSourceWithBudget(url, config, onResult),
         recordFailure: _recordUnexpectedSourceFailure,
-        onTaskDone: () {
+        shouldContinue: () => isChecking,
+        onFinished: (url, entry) {
           _currentCount++;
           _notifyIfAlive();
+          _unreported[url] = entry;
+          _reportFinished();
         },
-        shouldContinue: () => isChecking,
-        onFinished: onFinished,
       ).run(normalizedUrls);
     } catch (_) {
       // 夜讀自己的校驗流程出錯（記錄錯誤時又讀不到書源）：這一輪沒有結果，
@@ -624,7 +635,7 @@ class CheckSourceService extends ChangeNotifier {
       _appendLog('校驗停下了，校驗了 $_currentCount / $_totalCount 個，結果照留');
     }
 
-    _phase = _CheckPhase.stopping;
+    _phase = stopped ? _CheckPhase.stopping : _CheckPhase.writing;
     _activeTasks.clear();
     try {
       await _flushPendingStatusWrites();
@@ -674,7 +685,13 @@ class CheckSourceService extends ChangeNotifier {
 
     _activeTasks[url] = handle;
     try {
-      final result = await handle.result;
+      final SourceCheckIsolateResult? result;
+      try {
+        result = await handle.result;
+      } catch (e) {
+        // 錯誤在發生的地方記過了（[spawnSourceCheck]）。
+        return await _recordUnexpectedSourceFailure(url, e);
+      }
       final entry = result == null
           ? await _recordSourceTimeout(url, config)
           : await _applyIsolateResult(url, result, started: source);
@@ -840,6 +857,7 @@ class CheckSourceService extends ChangeNotifier {
           ..addErrorComment(saved!.errorComment ?? 'AI：網站不穩定，無法修復');
       }
     }
+    _unwrittenUrls.add(source.bookSourceUrl);
     _pendingStatusWrites[source.bookSourceUrl] = (
       checked: source,
       typeChanged: typeChanged,
@@ -849,16 +867,27 @@ class CheckSourceService extends ChangeNotifier {
     }
   }
 
+  /// 回報校驗完、結果也寫進去了的書源。
+  void _reportFinished() {
+    final written = [
+      for (final url in _unreported.keys)
+        if (!_unwrittenUrls.contains(url)) url,
+    ];
+    for (final url in written) {
+      _onFinished?.call(url, _unreported.remove(url));
+    }
+  }
+
   Future<void> _flushPendingStatusWrites() async {
     if (_pendingStatusWrites.isEmpty) return;
-    final writes = _pendingStatusWrites.values.toList(growable: false);
+    final writes = Map.of(_pendingStatusWrites);
     _pendingStatusWrites.clear();
     // 校驗帶回來的是開始時那一份書源：這段時間別處（發現頁、書籍詳情的書源
     // 編輯器、同步）改了或刪了它，照現在的那一份只寫校驗管的欄位，刪掉的
     // 不寫回來。讀與寫在同一個交易裡。
     await _sourceDao.transaction(() async {
       final merged = <BookSource>[];
-      for (final write in writes) {
+      for (final write in writes.values) {
         final current = await _sourceDao.getByUrl(write.checked.bookSourceUrl);
         if (current == null) continue;
         merged.add(
@@ -871,6 +900,8 @@ class CheckSourceService extends ChangeNotifier {
       }
       if (merged.isNotEmpty) await _sourceDao.upsertAll(merged);
     });
+    _unwrittenUrls.removeAll(writes.keys);
+    _reportFinished();
   }
 
   /// [current] 換上 [checked] 的校驗結果：狀態標記、錯誤註解與校驗時間；
@@ -908,7 +939,13 @@ class CheckSourceService extends ChangeNotifier {
     _notifyIfAlive();
   }
 
+  /// 停下這一輪；都校驗完、正在寫結果時按的，寫完就結束，結果照樣算完整。
   void cancel() {
+    if (_phase == _CheckPhase.writing) {
+      _phase = _CheckPhase.stopping;
+      _notifyIfAlive(immediate: true);
+      return;
+    }
     if (!isChecking) return;
     CrashTrail.action('停止校驗書源（做完 $_currentCount／$_totalCount 個）');
     _phase = _CheckPhase.stopping;

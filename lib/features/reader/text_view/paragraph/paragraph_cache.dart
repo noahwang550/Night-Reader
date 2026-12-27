@@ -77,7 +77,12 @@ final class ParagraphLease {
 /// entries, including an as-yet-unbuilt entry, and observe replacements for
 /// their entire lifetime rather than racing a one-shot paint waiter.
 final class ParagraphCache {
-  ParagraphCache({this.capacity = 512}) : assert(capacity > 0);
+  ParagraphCache({this.capacity = defaultCapacity}) : assert(capacity > 0);
+
+  /// 限制可供回捲重用的段落。視窗、預讀與選字各自保留仍在使用的段落，
+  /// 即使超過這個數量也能繼續繪製，直到最後一份持有者釋放。
+  static const int defaultCapacity = 512;
+
   final int capacity;
   final LinkedHashMap<_ParagraphCacheKey, ParagraphEntry> _entries =
       LinkedHashMap<_ParagraphCacheKey, ParagraphEntry>();
@@ -108,9 +113,6 @@ final class ParagraphCache {
     if (consumers?.isEmpty ?? false) _consumers.remove(lease._key);
   }
 
-  ui.Paragraph? acquire(BlockKey key, LayoutEpoch epoch) =>
-      acquireEntry(key, epoch)?.paragraph;
-
   /// Borrow for a synchronous geometry query. Asynchronous consumers and
   /// render objects must hold a lease instead.
   ParagraphEntry? acquireEntry(BlockKey key, LayoutEpoch epoch) {
@@ -122,13 +124,6 @@ final class ParagraphCache {
     }
     return _consumers[cacheKey]?.firstOrNull?.entry;
   }
-
-  void put(
-    BlockKey key,
-    LayoutEpoch epoch,
-    ui.Paragraph paragraph, {
-    ui.Color bakedColor = const ui.Color(0xFF000000),
-  }) => putGroup([key], const [0.0], epoch, paragraph, bakedColor: bakedColor);
 
   void putGroup(
     List<BlockKey> keys,

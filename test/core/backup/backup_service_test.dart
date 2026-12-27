@@ -45,6 +45,17 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 做一份備份，[entry] 讀出裡面的一個 JSON 檔。
+Future<({File zip, dynamic Function(String name) entry})> _backUp() async {
+  final zip = (await BackupService().createBackupZip())!;
+  final archive = ZipDecoder().decodeBytes(await zip.readAsBytes());
+  return (
+    zip: zip,
+    entry: (name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>)),
+  );
+}
+
 void main() {
   late AppDatabase db;
 
@@ -139,6 +150,8 @@ void main() {
     );
     final config = jsonDecode(entry('config.json')) as Map<String, dynamic>;
     expect(config['reader.fontSize'], 20);
+    // 沒有值是「跟隨手機」，要明寫出來，還原到固定了的手機才會改回來。
+    expect(config, containsPair(PreferKey.readerUse24HourClock, null));
     expect(config.keys, isNot(contains(PreferKey.appLockMode)));
     expect(config.keys, isNot(contains(PreferKey.appCoverOnLeave)));
     for (final key in SyncSettings.spaceKeys) {
@@ -233,10 +246,7 @@ void main() {
       updatedAt: 1,
     );
 
-    final zip = await BackupService().createBackupZip();
-    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
-    List<dynamic> entry(String name) =>
-        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final (:zip, :entry) = await _backUp();
 
     expect(entry('bookshelf.json').map((book) => book['bookUrl']), ['shelf']);
     expect(entry('downloadTask.json').map((task) => task['bookUrl']), [
@@ -307,10 +317,7 @@ void main() {
     await ReplaceRuleDao(db)
         .upsert(ReplaceRule(id: 7, name: '規則', pattern: 'a', scopeTitle: true));
 
-    final zip = await BackupService().createBackupZip();
-    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
-    List<dynamic> entry(String name) =>
-        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final (:zip, :entry) = await _backUp();
 
     final book = entry('bookshelf.json')
         .firstWhere((b) => b['bookUrl'] == 'legado-shelf');
@@ -356,10 +363,7 @@ void main() {
     await BookSourceDao(db).upsert(source);
     await ReplaceRuleDao(db).upsert(rule);
 
-    final zip = await BackupService().createBackupZip();
-    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
-    List<dynamic> entry(String name) =>
-        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final (:zip, :entry) = await _backUp();
 
     final storedSource = (await BookSourceDao(db)
         .getByUrl(source.bookSourceUrl))!;
@@ -405,10 +409,7 @@ void main() {
       ),
     ]);
 
-    final zip = await BackupService().createBackupZip();
-    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
-    dynamic entry(String name) =>
-        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final (:zip, :entry) = await _backUp();
 
     expect(entry('manifest.json')['readTimeInMillis'], isTrue);
     final record = (entry('readRecord.json') as List).firstWhere(
@@ -487,10 +488,7 @@ void main() {
     );
     await dao.upsert(BookGroup(groupId: BookGroup.idLocal, groupName: '本地'));
 
-    final zip = await BackupService().createBackupZip();
-    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
-    List<dynamic> entry(String name) =>
-        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final (:zip, :entry) = await _backUp();
     final exported = entry('bookGroup.json');
     expect(
       {for (final group in exported) group['groupId']: group['syncId']},

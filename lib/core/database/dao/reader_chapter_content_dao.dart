@@ -14,6 +14,11 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     with _$ReaderChapterContentDaoMixin {
   ReaderChapterContentDao(super.db);
 
+  /// `String.trim` 會拿掉的字；SQLite 的 `trim` 預設只拿掉半形空格。
+  static const String _trimmedByDart =
+      '\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005'
+      '\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF';
+
   static String contentKey({
     required String origin,
     required String bookUrl,
@@ -35,19 +40,21 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     final query = select(readerChapterContents)
       ..where((t) => t.contentKey.equals(contentKey));
     final row = await query.getSingleOrNull();
-    if (row == null) return null;
-    return ReaderChapterContentEntry(
-      contentKey: row.contentKey,
-      origin: row.origin,
-      bookUrl: row.bookUrl,
-      chapterUrl: row.chapterUrl,
-      chapterIndex: row.chapterIndex,
-      status: ReaderChapterContentStatus.fromCode(row.status),
-      content: row.content,
-      failureMessage: row.failureMessage,
-      updatedAt: row.updatedAt,
-    );
+    return row == null ? null : _entryOf(row);
   }
+
+  static ReaderChapterContentEntry _entryOf(ReaderChapterContent row) =>
+      ReaderChapterContentEntry(
+        contentKey: row.contentKey,
+        origin: row.origin,
+        bookUrl: row.bookUrl,
+        chapterUrl: row.chapterUrl,
+        chapterIndex: row.chapterIndex,
+        status: ReaderChapterContentStatus.fromCode(row.status),
+        content: row.content,
+        failureMessage: row.failureMessage,
+        updatedAt: row.updatedAt,
+      );
 
   Future<List<ReaderChapterContentEntry>> getEntriesByBookUrls(
     Iterable<String> bookUrls,
@@ -57,21 +64,7 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     final rows = await (select(
       readerChapterContents,
     )..where((t) => t.bookUrl.isIn(urls))).get();
-    return rows
-        .map(
-          (row) => ReaderChapterContentEntry(
-            contentKey: row.contentKey,
-            origin: row.origin,
-            bookUrl: row.bookUrl,
-            chapterUrl: row.chapterUrl,
-            chapterIndex: row.chapterIndex,
-            status: ReaderChapterContentStatus.fromCode(row.status),
-            content: row.content,
-            failureMessage: row.failureMessage,
-            updatedAt: row.updatedAt,
-          ),
-        )
-        .toList();
+    return rows.map(_entryOf).toList();
   }
 
   /// 一本書已存好的正文（跨書源指紋、附近章節字數與整本檢查用）。
@@ -157,10 +150,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<bool> hasContent({required String contentKey}) async {
-    return hasReadyContent(contentKey: contentKey);
-  }
-
   Future<bool> hasReadyContent({required String contentKey}) async {
     final row = await customSelect(
       '''
@@ -238,9 +227,14 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
   /// 已下載好正文的章節網址與正文的位元組數，全書進度照它算每章多長。
   /// `octet_length` 從資料列的標頭就讀得到長度，不用把正文讀出來：3000 章
   /// 約 10–25ms，`length` 要逐字數、約 200ms（2026-11-02 在電腦上量）。
+  ///
+  /// [displayableOnly] 只留有字可顯示的，同
+  /// [ReaderChapterContentEntry.hasDisplayContent]：空的、只有空白的不算。
+  /// 要讀出正文才知道，但只在資料庫的 isolate 裡讀，不傳回來。
   Future<Map<String, int>> getStoredContentBytes({
     required String origin,
     required String bookUrl,
+    bool displayableOnly = false,
   }) async {
     final rows = await customSelect(
       '''
@@ -250,11 +244,13 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
             AND bookUrl = ?
             AND status = ?
             AND content IS NOT NULL
+            ${displayableOnly ? "AND trim(content, ?) != ''" : ''}
           ''',
       variables: [
         Variable.withString(origin),
         Variable.withString(bookUrl),
         Variable.withInt(ReaderChapterContentStatus.ready.code),
+        if (displayableOnly) Variable.withString(_trimmedByDart),
       ],
       readsFrom: {readerChapterContents},
     ).get();
@@ -337,15 +333,10 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> deleteContent({required String contentKey}) {
-    return (delete(
-      readerChapterContents,
-    )..where((t) => t.contentKey.equals(contentKey))).go();
-  }
-
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
-  /// 的這筆為準。
+  /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
+  /// （不是失敗紀錄）：好的正文留著，搬過去的失敗紀錄丟掉。
   Future<void> moveOrigin(String from, String to) async {
     final rows =
         await (selectOnly(readerChapterContents)
@@ -353,24 +344,32 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
                 readerChapterContents.contentKey,
                 readerChapterContents.bookUrl,
                 readerChapterContents.chapterUrl,
+                readerChapterContents.status,
               ])
               ..where(readerChapterContents.origin.equals(from)))
             .get();
     if (rows.isEmpty) return;
     await batch((b) {
       for (final row in rows) {
+        final oldKey = row.read(readerChapterContents.contentKey)!;
+        final newKey = contentKey(
+          origin: to,
+          bookUrl: row.read(readerChapterContents.bookUrl)!,
+          chapterUrl: row.read(readerChapterContents.chapterUrl)!,
+        );
+        if (row.read(readerChapterContents.status) ==
+            ReaderChapterContentStatus.failed.code) {
+          b.customStatement(
+            'DELETE FROM reader_chapter_contents WHERE contentKey = ? '
+            'AND EXISTS (SELECT 1 FROM reader_chapter_contents '
+            'WHERE contentKey = ? AND status <> ?)',
+            [oldKey, newKey, ReaderChapterContentStatus.failed.code],
+          );
+        }
         b.customStatement(
           'UPDATE OR REPLACE reader_chapter_contents '
           'SET contentKey = ?, origin = ? WHERE contentKey = ?',
-          [
-            contentKey(
-              origin: to,
-              bookUrl: row.read(readerChapterContents.bookUrl)!,
-              chapterUrl: row.read(readerChapterContents.chapterUrl)!,
-            ),
-            to,
-            row.read(readerChapterContents.contentKey)!,
-          ],
+          [newKey, to, oldKey],
         );
       }
     });
@@ -400,18 +399,5 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return (delete(
       readerChapterContents,
     )..where((t) => notExistsQuery(owner) & t.bookUrl.isNotIn(except))).go();
-  }
-
-  Future<void> clearAllContent() {
-    return delete(readerChapterContents).go();
-  }
-
-  Future<int> getTotalContentSize() async {
-    final rows = await customSelect(
-      'SELECT COALESCE(SUM(LENGTH(content)), 0) AS total FROM reader_chapter_contents WHERE status = 1 AND content IS NOT NULL AND content != ""',
-      readsFrom: {readerChapterContents},
-    ).get();
-    if (rows.isEmpty) return 0;
-    return rows.first.read<int>('total');
   }
 }

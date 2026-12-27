@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
 import 'package:night_reader/core/content_quality/reader_error_diagnoser.dart';
+import 'package:night_reader/features/reader/screen/sync_hint.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/content_quality/chapter_repair_sheet.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
@@ -57,6 +59,7 @@ import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
@@ -90,7 +93,7 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage>
-    with WidgetsBindingObserver, TickerProviderStateMixin
+    with TickerProviderStateMixin, SyncHint<ReaderPage, ReaderLocation>
     implements ReaderExitFlowDelegate {
   static const ReaderSessionFacade _sessionFacade = ReaderSessionFacade();
 
@@ -154,7 +157,6 @@ class _ReaderPageState extends State<ReaderPage>
     showNotice: _showNotice,
     jumpToChapter: _jumpToChapterFromDrawer,
     jumpToChapterAndWait: (index) => _coordinator.jumpToChapter(index),
-    exit: _handleExitIntent,
     restoreMenuWhenUncovered: () => _menuPages.restoreMenuWhenUncovered(),
   );
 
@@ -206,19 +208,14 @@ class _ReaderPageState extends State<ReaderPage>
   /// 內容設定，不必為此整頁重建。
   ReaderStylePreferences? _layoutStyle;
   Size? _lastViewportSize;
-  String? _visibleNoticeMessage;
-
-  /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
+  NoticeHandle? _visibleNotice;
+  final _undo = <ReaderUndoKind, UndoNotice>{};
   bool _rebuildQueued = false;
 
   /// 正在拆閱讀頁：runtime 拆掉時還會通知一次，那時不要再更新畫面或排重建。
   bool _disposing = false;
   StreamSubscription<String>? _settingsSaveFailures;
   StreamSubscription<String>? _hostNotices;
-
-  /// 鏡頭挖孔與曲面邊緣佔掉的上緣高度；隱藏狀態列時頁首只依它決定。
-  double? _topCutoutExtent;
 
   /// 開書的換頁動畫與骨架淡入都播完時完成；載入等它（ADR 0018）。
   final Completer<void> _entrance = Completer<void>();
@@ -253,23 +250,31 @@ class _ReaderPageState extends State<ReaderPage>
     _inUse = BooksInUse.hold(widget.book.bookUrl);
     _host = ReaderControllerHost(
       book: widget.book,
+      inUse: _inUse,
       initialChapters: widget.initialChapters,
       openTarget: widget.openTarget,
       entrance: _entrance.future,
+      chapterPanelShown: _chapterPanel.shown,
       onChanged: _handleControllerChanged,
       isMounted: () => mounted,
       openLocation: (runtime) => _progressSync.openLocation(runtime),
     );
     _info = ValueNotifier<ReaderInfoSnapshot>(_infoSnapshot());
-    _coordinator = ReaderPageCoordinator(host: _host, showNotice: _showNotice)
-      ..openChapters = _openChapters
-      ..toggleDayNight = _toggleDayNight;
+    _coordinator =
+        ReaderPageCoordinator(
+            host: _host,
+            showNotice: _showNotice,
+            showUndo: _showUndo,
+          )
+          ..openChapters = _openChapters
+          ..toggleDayNight = _toggleDayNight;
     _settingsSaveFailures = _host.settings.saveFailures.listen(_showNotice);
     _hostNotices = _host.notices.listen(_showNotice);
     _progressSync = ReaderProgressSync(
       book: widget.book,
       runtime: () => _host.runtime,
       onProgressSuggestion: _showSyncHint,
+      onJumped: () async => _host.tts?.followManualJump(),
       bookDao: _host.dependencies.bookDao,
       openTarget: widget.openTarget,
     )..start();
@@ -277,8 +282,6 @@ class _ReaderPageState extends State<ReaderPage>
     _host.menu.controlsVisible.addListener(_dismissSyncHintOnMenu);
     _progress.addListener(_dismissSyncHintIfMoved);
     _progress.addListener(_maybePromptFinishedAtLastChapter);
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_refreshTopCutoutExtent());
   }
 
   @override
@@ -293,6 +296,10 @@ class _ReaderPageState extends State<ReaderPage>
 
   /// 開書的換頁動畫與骨架淡入都播完才放行載入：載入在主執行緒上的工作
   /// 不和這兩段動畫搶同一幀。系統關閉動畫時骨架直接到位，只等換頁。
+  ///
+  /// 上下選單與亮度條不是進場要畫的：換頁的第一幀只建頁首頁尾、紙與骨架，
+  /// 選單在正文掀開、畫面停下後才建（[_buildMenusWhenStill]，ADR 0037 策略
+  /// 一）。這之前叫出選單時當下就建（[ReaderPageShell.menusReady]）。
   Future<void> _awaitEntrance() async {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (!reduceMotion) unawaited(_skeletonFadeIn.forward());
@@ -301,28 +308,65 @@ class _ReaderPageState extends State<ReaderPage>
       if (!reduceMotion)
         TransitionSettled.until(_skeletonFadeIn, (s) => s.isCompleted),
     ]);
-    if (mounted && !_entrance.isCompleted) _entrance.complete();
+    if (!mounted || _disposing) return;
+    if (!_entrance.isCompleted) _entrance.complete();
+    _buildMenusWhenStill();
   }
 
-  @override
-  void didChangeMetrics() {
-    // 旋轉或折疊會改變挖孔位置；狀態列顯示與否不影響查到的值。
-    unawaited(_refreshTopCutoutExtent());
+  /// 選單等正文掀開、畫面完全停下才建：每一幀畫完時看，正文還在排或紙還
+  /// 蓋著、有動畫要跑（換頁、掀紙），或已經排了下一幀，就等下一幀畫完再看；
+  /// 都沒有才在下一幀建，那一幀只建選單、畫面不動。開始載入與排版的那幾幀
+  /// 閱讀頁與選單的配色都還會變，選單建在之後不必跟著重建。等的期間不另外
+  /// 排幀。
+  ///
+  /// 正文排好了沒（[_info]）在一幀畫完後才更新（[_scheduleSignalSync]），
+  /// 更新完要再看一次：這一幀先看過時它還是舊的，頁首頁尾都不顯示時又沒有
+  /// 東西跟著重畫，等不到下一幀。
+  void _buildMenusWhenStill() {
+    _awaitingMenus = true;
+    _queueMenusCheck();
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _refreshTopCutoutExtent() async {
-    final extent = await ReaderDeviceChannel.topCutoutExtent();
-    // 取不到時保留上一次的值，避免頁首在暫態中跳回系統內距。
-    if (!mounted || extent == null || extent == _topCutoutExtent) return;
-    setState(() => _topCutoutExtent = extent);
+  bool _awaitingMenus = false;
+  bool _menusCheckQueued = false;
+
+  void _queueMenusCheck() {
+    if (_menusCheckQueued) return;
+    _menusCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _menusCheckQueued = false;
+      _buildMenusIfStill();
+    });
   }
+
+  void _buildMenusIfStill() {
+    if (!mounted || _disposing || !_awaitingMenus) return;
+    final binding = WidgetsBinding.instance;
+    final busy =
+        _info.value.state == ReaderInfoState.loading ||
+        (_host.viewportController.isTextCovered?.call() ?? false) ||
+        binding.transientCallbackCount > 0 ||
+        binding.hasScheduledFrame;
+    if (busy) {
+      _queueMenusCheck();
+    } else {
+      _awaitingMenus = false;
+      _menusReady.value = true;
+    }
+  }
+
+  /// 上下選單與亮度條建好了沒（[_awaitEntrance]）。
+  final ValueNotifier<bool> _menusReady = ValueNotifier(false);
 
   @override
   void dispose() {
+    dismissSyncHint();
+    _visibleNotice?.close();
+    _remedy.dispose();
     _disposing = true;
-    WidgetsBinding.instance.removeObserver(this);
     _drawerOpen.dispose();
-    _chapterPanel.dispose();
+    _menusReady.dispose();
     _skeletonBreath.dispose();
     unawaited(_settingsSaveFailures?.cancel());
     unawaited(_hostNotices?.cancel());
@@ -339,45 +383,30 @@ class _ReaderPageState extends State<ReaderPage>
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
     _host.dispose();
+    _chapterPanel.dispose();
     _skeletonFadeIn.dispose();
     _inUse.release();
     super.dispose();
   }
 
-  /// 問要不要跳到另一台的進度時，畫面停在的位置；一翻頁、捲動就收起提示。
-  ReaderLocation? _syncHintAt;
-
-  static const String _syncHintMessage = '另一台讀到較新的地方';
-
-  void _showSyncHint(Future<void> Function() jump) {
+  void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final runtime = _host.runtime;
     if (!mounted || runtime == null) return;
-    _syncHintAt = runtime.state.visibleLocation;
-    _showNotice(
-      _syncHintMessage,
-      action: (label: '跳過去', onPressed: () => unawaited(jump())),
-      duration: const Duration(seconds: 6),
-    );
-  }
-
-  void _dismissSyncHint() {
-    _syncHintAt = null;
-    if (_visibleNoticeMessage != _syncHintMessage) return;
-    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    offerSyncJump(runtime.state.visibleLocation, jump, chapterTitle);
   }
 
   void _dismissSyncHintOnMenu() {
-    if (_syncHintAt != null && _host.menu.controlsVisible.value) {
-      _dismissSyncHint();
+    if (syncHintAt != null && _host.menu.controlsVisible.value) {
+      dismissSyncHint();
     }
   }
 
   /// 同一章裡捲動、翻頁不通知整頁，只發布頁尾的進度（[_progress]）；發布
   /// 之前正文已經把讀到的位置交給 runtime，這時比得出動了沒有。
   void _dismissSyncHintIfMoved() {
-    final hintAt = _syncHintAt;
+    final hintAt = syncHintAt;
     if (hintAt != null && _host.runtime?.state.visibleLocation != hintAt) {
-      _dismissSyncHint();
+      dismissSyncHint();
     }
   }
 
@@ -416,7 +445,9 @@ class _ReaderPageState extends State<ReaderPage>
   void _handleControllerChanged() {
     if (_disposing) return;
     _dismissSyncHintIfMoved();
-    _remedy.drainNotice();
+    _remedy
+      ..drainNotice()
+      ..syncUnavailable();
     _coordinator.maybeFollowTtsHighlight();
     _syncPageStructure();
     _syncMenuStatus();
@@ -439,6 +470,7 @@ class _ReaderPageState extends State<ReaderPage>
       _syncInfo();
       _syncTitle();
       _syncRuntimeLayout();
+      _buildMenusIfStill();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -486,7 +518,7 @@ class _ReaderPageState extends State<ReaderPage>
           : _chapterInfo.infoTargetOf(runtime),
       autoPaging: _host.autoPage?.isRunning ?? false,
       fontFamily: settings.readerFontFamily,
-      use24HourClock: settings.use24HourClock,
+      clockFormat: settings.clockFormat,
       progressFractionDigits: settings.progressFractionDigits,
     );
   }
@@ -582,7 +614,7 @@ class _ReaderPageState extends State<ReaderPage>
         mediaPadding,
         viewportWidth: width,
         topInfoReservedExternally: true,
-        bottomInfoReservedExternally: settings.showReadTitleAddition,
+        bottomInfoReservedExternally: true,
       ),
       builder: (context, style, _) => _Select<_ContentSignals>(
         listenable: Listenable.merge([settings, _host.tts, _host.autoPage]),
@@ -611,30 +643,22 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: runtime,
       onChapterTap: _jumpToChapterFromDrawer,
       bookmarks: _host.bookmarks.available ? _host.bookmarks : null,
-      bookmarkChapter: (bookmark) => ReaderBookmarks.chapterIndexIn(
-        bookmark,
+      bookmarkChapters: (bookmarks) => ReaderBookmarks.chapterIndexesIn(
+        bookmarks,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onBookmarkTap: _jumpToBookmarkFromDrawer,
       onBookmarkDelete: _deleteBookmark,
       highlights: _host.highlights.available ? _host.highlights : null,
-      highlightChapter: (highlight) => ReaderHighlights.chapterIndexIn(
-        highlight,
+      highlightChapters: (highlights) => ReaderHighlights.chapterIndexesIn(
+        highlights,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onHighlightTap: _jumpToHighlightFromDrawer,
       onHighlightDelete: _coordinator.deleteHighlight,
-      onExport: (items) => unawaited(
-        shareBookmarksAndHighlights([
-          (
-            bookName: widget.book.name,
-            bookAuthor: widget.book.author,
-            items: items,
-          ),
-        ]),
-      ),
+      onExport: (items) => unawaited(_exportMarks(items)),
     );
 
     // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
@@ -661,7 +685,7 @@ class _ReaderPageState extends State<ReaderPage>
         infoColor: palette.readerInfo,
         textColor: palette.readerText,
         controlsVisible: menu.controlsVisible,
-        showReadTitleAddition: settings.showReadTitleAddition,
+        menusReady: _menusReady,
         info: _info,
         originName: widget.book.originName,
         onOpenOrigin: widget.book.isLocal ? null : _openChapterWeb,
@@ -679,11 +703,16 @@ class _ReaderPageState extends State<ReaderPage>
         footerOffset: input.footerOffset,
         infoFontSize: input.infoFontSize,
         edgeFade: input.edgeFade,
-        topCutoutExtent: _topCutoutExtent,
+        topCutoutExtent: StatusBarStableInset.topCutoutExtentOf(context),
         dayNightIcon: isDarkBackground
             ? Icons.light_mode_rounded
             : Icons.dark_mode_rounded,
         dayNightTooltip: isDarkBackground ? '切換淺色模式' : '切換深色模式',
+        lifecycle: _lifecycle,
+        failure: (_) => switch (_host.runtime) {
+          final runtime? => _remedy.failure(runtime),
+          null => const SizedBox.shrink(),
+        },
         onExitIntent: _handleExitIntent,
         onSystemBack: _handleSystemBack,
         onMore: () => unawaited(_menuPages.showMore()),
@@ -723,7 +752,10 @@ class _ReaderPageState extends State<ReaderPage>
             ? _ReaderBrightnessBar(settings: settings)
             : null,
         onMenuHidden: _menuPages.menusHidden,
-        onChapterPanelChanged: (open) => _drawerOpen.value = open,
+        onChapterPanelChanged: (open) {
+          _drawerOpen.value = open;
+          if (open) menu.dismissControls();
+        },
         onChapterPanelClosed: _handleDrawerClosed,
       ),
     );
@@ -876,26 +908,6 @@ class _ReaderPageState extends State<ReaderPage>
               pageTurnDuration: signals.pageTurnDuration,
               pageTurnEffect: signals.pageTurnEffect,
             ),
-            // 取不到正文的按鈕列只淡入、不移動（docs/design/motion.md）；
-            // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
-            ValueListenableBuilder<ReaderLifecycle?>(
-              valueListenable: _lifecycle,
-              builder: (context, lifecycle, _) => AnimatedSwitcher(
-                duration: AppMotion.fade,
-                switchInCurve: AppMotion.fadeCurve,
-                switchOutCurve: AppMotion.fadeCurve,
-                child: lifecycle == ReaderLifecycle.unavailable
-                    ? Align(
-                        key: const ValueKey('reader-remedy'),
-                        alignment: Alignment.bottomCenter,
-                        child: SafeArea(
-                          minimum: const EdgeInsets.all(24),
-                          child: _remedy.errorActions(runtime),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ),
           ],
         );
       },
@@ -992,13 +1004,27 @@ class _ReaderPageState extends State<ReaderPage>
   void _deleteBookmark(Bookmark bookmark) {
     final bookmarks = _host.bookmarks;
     unawaited(bookmarks.remove(bookmark));
-    _showNotice(
+    _showUndo(
+      ReaderUndoKind.deleteBookmark,
       '已刪除書籤',
-      action: (
-        label: '復原',
-        onPressed: () => unawaited(bookmarks.restore(bookmark)),
-      ),
+      (count) => '已刪除 $count 個書籤',
+      () => bookmarks.restore(bookmark),
     );
+  }
+
+  /// 匯出這本書的書籤與標註；失敗時說原因，不是沒有反應。
+  Future<void> _exportMarks(List<BookmarkHighlightExportItem> items) async {
+    try {
+      await shareBookmarksAndHighlights([
+        (
+          bookName: widget.book.name,
+          bookAuthor: widget.book.author,
+          items: items,
+        ),
+      ]);
+    } catch (error) {
+      _showNotice(failureMessage('匯出', error));
+    }
   }
 
   void _handleDrawerClosed() {
@@ -1006,40 +1032,41 @@ class _ReaderPageState extends State<ReaderPage>
     _drawerClosed = null;
   }
 
-  void _showNotice(
-    String message, {
-    ReaderNoticeAction? action,
-    Duration duration = const Duration(milliseconds: 4000),
-  }) {
+  void _showUndo(
+    ReaderUndoKind kind,
+    String message,
+    String Function(int) plural,
+    Future<void> Function() undo,
+  ) {
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    // 同樣的字還在畫面上就不再跳（同一個錯一直重複時）；帶按鈕的提示（例如
-    // 「復原」）每一則綁著不同的資料，照樣換上這一則。
-    if (action == null && _visibleNoticeMessage == message) return;
-    _visibleNoticeMessage = message;
-    messenger.hideCurrentSnackBar();
-    final controller = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        action: action == null
-            ? null
-            : SnackBarAction(
-                label: context.ui(action.label),
-                onPressed: action.onPressed,
-              ),
-        // 帶按鈕的提示預設不會自己收起，會一直蓋在正文上。
-        persist: false,
-        duration: duration,
-      ),
-    );
-    _visibleNotice = controller;
-    unawaited(
-      controller.closed.then<void>((_) {
-        if (!identical(_visibleNotice, controller)) return;
-        _visibleNotice = null;
-        _visibleNoticeMessage = null;
-      }),
+    _undo
+        .putIfAbsent(kind, UndoNotice.new)
+        .show(
+          context,
+          message: (count) => count == 1 ? message : plural(count),
+          undo: undo,
+        );
+  }
+
+  void _showNotice(String message, {NoticeAction? action}) {
+    if (!mounted) return;
+    final current = _visibleNotice;
+    if (action == null &&
+        current != null &&
+        current.visible &&
+        current.message == message) {
+      return;
+    }
+    _visibleNotice = AppNotice.maybeOf(context)?.show(
+      message,
+      action: action == null
+          ? null
+          : (
+              label: context.ui(action.label),
+              onPressed: () {
+                if (mounted) action.onPressed();
+              },
+            ),
     );
   }
 
@@ -1081,8 +1108,12 @@ class _ReaderPageState extends State<ReaderPage>
     return !widget.book.isInBookshelf && _host.settings.showAddToShelfAlert;
   }
 
+  /// 離開前（返回動畫還沒開始、畫面靜止）存好進度，也記下畫面上這一頁給
+  /// 下次開書的骨架；拆閱讀頁落在返回動畫的最後一幀，那時只剩拆元件。
   @override
   Future<void> persistExitProgress() async {
+    _host.autoPage?.stop();
+    _host.viewportController.prepareForExit?.call();
     await _host.flushProgress();
   }
 
@@ -1098,6 +1129,7 @@ class _ReaderPageState extends State<ReaderPage>
         );
     final chapters = runtime?.chapters ?? widget.initialChapters;
     await _sessionFacade.addCurrentBookToBookshelf(
+      inUse: _inUse,
       book: widget.book,
       chapters: chapters,
       location: location,
@@ -1218,13 +1250,11 @@ class _ReaderPageState extends State<ReaderPage>
     final index = _chapterInfo.currentChapterIndex(runtime);
     if (runtime.repository.integrityService == null) return;
     try {
-      final outcome = await runtime.repository.fetchAlternativeForChapter(
-        index,
-      );
+      await runtime.repository.fetchAlternativeForChapter(index);
       await _reloadAfterContentRepair();
-      _showNotice('已從「${outcome.summary.displayedSourceName ?? '替代書源'}」取得本章');
+      _showNotice('已從其他書源取得本章');
     } catch (error) {
-      _showNotice('換源取得本章失敗：$error');
+      _showNotice('換源取得本章失敗');
     }
   }
 
@@ -1302,7 +1332,7 @@ class _ReaderPageState extends State<ReaderPage>
     }
     if (!summary.hasRawSnapshot) {
       _showNotice(
-        '檢查完成：本章正文異常（${summary.primaryReason}），缺少原始頁面快照，可重新取得或換源',
+        '正文異常，缺少原始頁面快照',
         action: (
           label: '處理',
           onPressed: () => unawaited(_showRepairPanelForCurrent()),

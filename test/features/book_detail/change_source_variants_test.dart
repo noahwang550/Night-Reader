@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/source_wait.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -13,10 +14,10 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 
 import 'change_source_sites.dart';
+import '../../support/chinese_dictionary.dart';
 
 /// 繁體站與簡體站各只認得自己那種寫法，都只回這本書。
 class _SingleScriptSites extends BookSourceService with ChapterListSites {
@@ -34,8 +35,8 @@ class _SingleScriptSites extends BookSourceService with ChapterListSites {
     searchedKeys.add(key);
     final origin = source.bookSourceUrl;
     final (name, author) = origin == _twSite
-        ? ('劍來', '烽火戲諸侯')
-        : ('剑来', '烽火戏诸侯');
+        ? ('長歌', '青燈說書人')
+        : ('长歌', '青灯说书人');
     if (key != name || filter != null && !filter(name, author)) return [];
     return [
       SearchBook(
@@ -47,6 +48,16 @@ class _SingleScriptSites extends BookSourceService with ChapterListSites {
       ),
     ];
   }
+}
+
+/// 繁簡兩站都搜得到這本書，[broken] 的目錄抓不到。
+class _BrokenTocSites extends _SingleScriptSites {
+  _BrokenTocSites(this.broken);
+
+  final Set<String> broken;
+
+  @override
+  int chapterCountFor(String origin) => broken.contains(origin) ? 0 : 10;
 }
 
 /// 同一個書源搜到兩本同名、作者不同的書。
@@ -61,18 +72,18 @@ class _TwoAuthors extends BookSourceService with ChapterListSites {
     CancelToken? cancelToken,
   }) async {
     final origin = source.bookSourceUrl;
-    if (origin != _twSite || key != '劍來') return [];
+    if (origin != _twSite || key != '長歌') return [];
     final results = [
       SearchBook(
         bookUrl: '$origin/book',
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
         origin: origin,
         originName: origin,
       ),
       SearchBook(
         bookUrl: '$origin/other',
-        name: '劍來',
+        name: '長歌',
         author: '別人',
         origin: origin,
         originName: origin,
@@ -96,7 +107,7 @@ class _HangsOnTraditionalName extends _SingleScriptSites {
     bool Function(int size)? shouldBreak,
     CancelToken? cancelToken,
   }) {
-    if (key == '劍來') return Completer<List<SearchBook>>().future;
+    if (key == '長歌') return Completer<List<SearchBook>>().future;
     return super.searchBooks(
       source,
       key,
@@ -105,6 +116,23 @@ class _HangsOnTraditionalName extends _SingleScriptSites {
       cancelToken: cancelToken,
     );
   }
+}
+
+/// 每個書源的搜尋都停著，等測試放行（回沒有結果）。
+class _GatedSites extends BookSourceService with ChapterListSites {
+  final gates = <String, Completer<List<SearchBook>>>{};
+
+  @override
+  Future<List<SearchBook>> searchBooks(
+    BookSource source,
+    String key, {
+    int page = 1,
+    bool Function(String name, String author)? filter,
+    bool Function(int size)? shouldBreak,
+    CancelToken? cancelToken,
+  }) => gates
+      .putIfAbsent(source.bookSourceUrl, Completer<List<SearchBook>>.new)
+      .future;
 }
 
 /// 搜尋快取讀不出來（資料庫出錯）。
@@ -124,12 +152,7 @@ void main() {
   late BookSourceDao sourceDao;
   late SearchBookDao searchBookDao;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
@@ -144,18 +167,33 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<BookDetailChangeSourceProvider> searchFor(
+  /// [book] 的換源面板；[cache] 是搜尋結果的存檔，[timeout] 是一個書源最多
+  /// 等多久。
+  BookDetailChangeSourceProvider changeSourceOf(
     Book book,
-    BookSourceService service,
-  ) async {
+    BookSourceService service, {
+    SearchBookDao? cache,
+    Duration? timeout,
+  }) {
     final provider = BookDetailChangeSourceProvider(
       book,
       service: service,
       sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
+      searchBookDao: cache ?? searchBookDao,
+      bookDao: BookDao(db),
+      sourceSearchTimeout:
+          timeout ?? const Duration(seconds: sourceWaitSeconds),
       autoStart: false,
     );
     addTearDown(provider.dispose);
+    return provider;
+  }
+
+  Future<BookDetailChangeSourceProvider> searchFor(
+    Book book,
+    BookSourceService service,
+  ) async {
+    final provider = changeSourceOf(book, service);
     await provider.startSearch();
     return provider;
   }
@@ -167,14 +205,31 @@ void main() {
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       service,
     );
 
     expect(provider.allResults.map((r) => r.origin), [_cnSite]);
-    expect(service.searchedKeys, containsAll(['劍來', '剑来']));
+    expect(service.searchedKeys, containsAll(['長歌', '长歌']));
+  });
+
+  test('找到書、目錄卻抓不到的書源算失敗，不說成沒有這本書', () async {
+    final book = Book(
+      bookUrl: 'https://mine.example/book',
+      origin: 'https://mine.example',
+      name: '長歌',
+      author: '青燈說書人',
+    );
+
+    final all = await searchFor(book, _BrokenTocSites({_twSite, _cnSite}));
+    expect(all.allResults, isEmpty);
+    expect(all.status, '搜尋完成，但所有書源都失敗');
+
+    final one = await searchFor(book, _BrokenTocSites({_twSite}));
+    expect(one.allResults.map((r) => r.origin), [_cnSite]);
+    expect(one.status, '搜尋完成 (1 個書源失敗)');
   });
 
   test('校驗作者預設關，打開才只列作者相同的', () async {
@@ -182,8 +237,8 @@ void main() {
       Book(
         bookUrl: 'https://mine.example/book',
         origin: 'https://mine.example',
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       _TwoAuthors(),
     );
@@ -191,12 +246,12 @@ void main() {
     expect(provider.checkAuthor, isFalse);
     expect(
       provider.allResults.map((r) => r.author),
-      containsAll(['烽火戲諸侯', '別人']),
+      containsAll(['青燈說書人', '別人']),
     );
 
     provider.checkAuthor = true;
     await provider.startSearch();
-    expect(provider.allResults.map((r) => r.author), ['烽火戲諸侯']);
+    expect(provider.allResults.map((r) => r.author), ['青燈說書人']);
   });
 
   test('a book opened from a simplified site finds the traditional-site '
@@ -205,8 +260,8 @@ void main() {
       Book(
         bookUrl: '$_cnSite/book',
         origin: _cnSite,
-        name: '剑来',
-        author: '烽火戏诸侯',
+        name: '长歌',
+        author: '青灯说书人',
       ),
       _SingleScriptSites(),
     );
@@ -217,19 +272,16 @@ void main() {
   test(
     'a search that cannot read the cache stops searching and says why',
     () async {
-      final provider = BookDetailChangeSourceProvider(
+      final provider = changeSourceOf(
         Book(
           bookUrl: '$_twSite/book',
           origin: _twSite,
-          name: '劍來',
-          author: '烽火戲諸侯',
+          name: '長歌',
+          author: '青燈說書人',
         ),
-        service: _SingleScriptSites(),
-        sourceDao: sourceDao,
-        searchBookDao: _BrokenSearchBookDao(db),
-        autoStart: false,
+        _SingleScriptSites(),
+        cache: _BrokenSearchBookDao(db),
       );
-      addTearDown(provider.dispose);
       // 面板右上角的「重新搜尋」。
       await provider.refreshSearch();
       expect(provider.isSearching, isFalse);
@@ -237,21 +289,48 @@ void main() {
     },
   );
 
+  test('the panel counts sources the way the search page does', () async {
+    final service = _GatedSites();
+    final provider = changeSourceOf(
+      Book(
+        bookUrl: 'https://mine.example/book',
+        origin: 'https://mine.example',
+        name: '長歌',
+        author: '青燈說書人',
+      ),
+      service,
+    );
+
+    Future<void> until(bool Function() condition) async {
+      for (var i = 0; i < 200 && !condition(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(condition(), isTrue);
+    }
+
+    final searching = provider.startSearch();
+    await until(() => provider.isSearching && service.gates.length == 2);
+    expect(provider.status, '正在搜尋 0/2');
+
+    service.gates[_twSite]!.complete(const []);
+    await until(() => provider.status == '正在搜尋 1/2');
+
+    service.gates[_cnSite]!.complete(const []);
+    await searching;
+    expect(provider.isSearching, isFalse);
+  });
+
   test('one name timing out keeps what the other name found', () async {
-    final provider = BookDetailChangeSourceProvider(
+    final provider = changeSourceOf(
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
-      service: _HangsOnTraditionalName(),
-      sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
-      sourceSearchTimeout: const Duration(milliseconds: 30),
-      autoStart: false,
+      _HangsOnTraditionalName(),
+      timeout: const Duration(milliseconds: 30),
     );
-    addTearDown(provider.dispose);
 
     await provider.startSearch();
 
@@ -279,32 +358,28 @@ void main() {
     await searchBookDao.insertList([
       SearchBook(
         bookUrl: '$_cnSite/book',
-        name: '剑来',
-        author: '烽火戏诸侯',
+        name: '长歌',
+        author: '青灯说书人',
         origin: _cnSite,
         originName: _cnSite,
       ),
       SearchBook(
         bookUrl: '$_cnSite/other',
-        name: '剑来',
+        name: '长歌',
         author: '别人',
         origin: _cnSite,
         originName: _cnSite,
       ),
     ]);
-    final provider = BookDetailChangeSourceProvider(
+    final provider = changeSourceOf(
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
-      service: _SingleScriptSites(),
-      sourceDao: sourceDao,
-      searchBookDao: searchBookDao,
-      autoStart: false,
+      _SingleScriptSites(),
     );
-    addTearDown(provider.dispose);
 
     final search = provider.startSearch();
     await pumpEventQueue();

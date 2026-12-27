@@ -1,8 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/native.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
@@ -13,13 +20,6 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 
 import '../../support/fake_ai.dart';
-
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
 
 BookSource _source(String url, {String content = 'id.old@text'}) => BookSource(
   bookSourceUrl: url,
@@ -98,6 +98,20 @@ final _giveUp = jsonEncode({
   'reason': '網站關了',
 });
 
+AiRepairSession _session(
+  BookSource source,
+  AiRepairBackups backups,
+  AgentAsk ask,
+) => AiRepairSession(
+  source: source,
+  service: testAiService,
+  check: (source, _) async => _checked(source),
+  probe: (source, _, {start}) async => _probe(source),
+  ask: ask,
+  secrets: (_) async => const {},
+  backups: backups,
+);
+
 void main() {
   late List<BookSource> saved;
   late List<String> gone;
@@ -132,12 +146,14 @@ void main() {
     DateTime Function()? now,
     int aiConcurrency = SourceRepairBatch.defaultAiConcurrency,
     Future<void> Function()? beforeAsk,
+    void Function()? onSaved,
+    Object? shareConflict,
     Map<String, RepairDone> done = const {},
     Set<String> reusedAlready = const {},
   }) {
     return SourceRepairBatch(
       sources: sources,
-      service: _service,
+      service: testAiService,
       now: now,
       aiConcurrency: aiConcurrency,
       done: done,
@@ -156,16 +172,22 @@ void main() {
           sites[siteKey(source)] ??
           const SiteCheck(SiteVerdict.alive, '網站正常回應'),
       check: (source, _) async => _checked(source),
-      save: (repaired, original) async => saved.add(repaired),
+      save: (repaired, original) async {
+        if (shareConflict != null) throw shareConflict;
+        saved.add(repaired);
+      },
       markGone: (source, site) async => gone.add(source.bookSourceUrl),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
-      delete: (urls) async => deleted.add(urls),
+      delete: (urls, _) async {
+        deleted.add(urls.toList());
+        return urls;
+      },
       session: (source, item) {
         final answers = replies?.call(source.bookSourceUrl) ?? [_fix];
         var next = 0;
         return AiRepairSession(
           source: source,
-          service: _service,
+          service: testAiService,
           priorCheck: item.priorCheck,
           check: (s, _) async {
             if (identical(s, source)) checkedOriginals.add(s.bookSourceUrl);
@@ -180,6 +202,7 @@ void main() {
           apply: (repaired, original) async {
             originals.add(original);
             saved.add(repaired);
+            onSaved?.call();
           },
           secrets: (_) async => const {},
           backups: backups,
@@ -334,8 +357,10 @@ void main() {
         'https://site.example#a',
         'https://site.example#b',
       ]);
-      await b.deleteUnstable();
-      await b.deleteUnstable();
+      final confirmed = {'https://site.example#a', 'https://site.example#b'};
+      expect(await b.deleteUnstable({'https://other.example'}), 0);
+      expect(await b.deleteUnstable(confirmed), 2);
+      expect(await b.deleteUnstable(confirmed), 0);
       expect(deleted, [
         ['https://site.example#a', 'https://site.example#b'],
       ]);
@@ -464,7 +489,7 @@ void main() {
         _source('https://bad.example'),
         _source('https://gone.example'),
       ],
-      service: _service,
+      service: testAiService,
       recheck: (urls, _, _) async => [
         for (final url in urls) _entry(url, _broken),
       ],
@@ -475,21 +500,44 @@ void main() {
       save: (_, _) async {},
       markGone: (source, _) async => gone.add(source.bookSourceUrl),
       markUnfixable: (_, _) async {},
-      session: (source, _) => AiRepairSession(
-        source: source,
-        service: _service,
-        check: (s, _) async => _checked(s),
-        probe: (s, _, {start}) async => _probe(s),
-        ask: (_, _) async => fakeAiReply(_giveUp),
-        secrets: (_) async => const {},
-        backups: backups,
-      ),
+      session: (source, _) =>
+          _session(source, backups, (_, _) async => fakeAiReply(_giveUp)),
     );
 
     await b.start();
 
     expect(gone, ['https://gone.example']);
     expect(b.isFinished, isTrue);
+  });
+
+  test('a moved site whose check broke down in the app still goes to '
+      'AI', () async {
+    var asked = 0;
+    final b = SourceRepairBatch(
+      sources: [_source('https://old.example')],
+      service: testAiService,
+      recheck: (urls, _, _) async => [
+        for (final url in urls) _entry(url, _broken),
+      ],
+      checkSite: (_) async => const SiteCheck(
+        SiteVerdict.moved,
+        '搬家了',
+        movedTo: 'https://new.example',
+      ),
+      check: (_, _) async => throw SourceCheckBroken(StateError('開不起來')),
+      save: (_, _) async {},
+      markGone: (_, _) async {},
+      markUnfixable: (_, _) async {},
+      session: (source, _) => _session(source, backups, (_, _) async {
+        asked++;
+        return fakeAiReply(_giveUp);
+      }),
+    );
+
+    await b.start();
+
+    expect(asked, greaterThan(0));
+    expect(b.items.single.outcome, RepairOutcome.notFixed);
   });
 
   test('recheck updates progress before all sources finish', () async {
@@ -499,7 +547,7 @@ void main() {
     late void Function(int) onProgress;
     final b = SourceRepairBatch(
       sources: [source1, source2],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) {
         expect(urls, [source1.bookSourceUrl, source2.bookSourceUrl]);
         onProgress = progress;
@@ -534,7 +582,7 @@ void main() {
     final gate = Completer<SiteCheck>();
     final b = SourceRepairBatch(
       sources: [source],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [_entry(source.bookSourceUrl, _broken)];
@@ -559,7 +607,7 @@ void main() {
   test('failed recheck is shown and does not continue to the AI', () async {
     final b = SourceRepairBatch(
       sources: [_source('https://broken-check.example')],
-      service: _service,
+      service: testAiService,
       recheck: (_, _, _) async => throw StateError('校驗服務無法啟動'),
       checkSite: (_) async => fail('must not proceed after recheck failure'),
       markUnfixable: (_, _) async => fail('must not change sources'),
@@ -585,7 +633,7 @@ void main() {
   test('missing recheck results are not passed to AI', () async {
     final b = SourceRepairBatch(
       sources: [_source('https://missing.example')],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [];
@@ -607,21 +655,17 @@ void main() {
         _source('https://unstable.example#a'),
         _source('https://unstable.example#b'),
       ],
-      service: _service,
+      service: testAiService,
       recheck: (urls, progress, _) async {
         progress(urls.length);
         return [for (final url in urls) _entry(url, _broken)];
       },
       checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常'),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
-      session: (source, item) => AiRepairSession(
-        source: source,
-        service: _service,
-        check: (source, _) async => _checked(source),
-        probe: (source, _, {start}) async => _probe(source),
-        ask: (_, _) async => throw StateError('AI 服務無法回應'),
-        secrets: (_) async => const {},
-        backups: backups,
+      session: (source, item) => _session(
+        source,
+        backups,
+        (_, _) async => throw StateError('AI 服務無法回應'),
       ),
     );
 
@@ -636,28 +680,29 @@ void main() {
   test('a moved source has the old domain replaced inside its rules too', () {
     final moved = movedSource(
       BookSource(
-        bookSourceUrl: 'http://www.old.cc/#x',
-        bookSourceName: '舊站 old.cc',
-        searchUrl: 'https://m.old.cc/s?q={{key}}',
+        bookSourceUrl: 'http://www.legacy-demo.test/#x',
+        bookSourceName: '舊站 legacy-demo.test',
+        searchUrl: 'https://m.legacy-demo.test/s?q={{key}}',
       ),
-      'https://www.new.net',
+      'https://www.fresh-demo.test',
     );
 
-    expect(moved.bookSourceUrl, 'https://www.new.net/#x');
-    expect(moved.searchUrl, 'https://m.new.net/s?q={{key}}');
-    expect(moved.bookSourceName, '舊站 old.cc', reason: '名稱照舊');
+    expect(moved.bookSourceUrl, 'https://www.fresh-demo.test/#x');
+    expect(moved.searchUrl, 'https://m.fresh-demo.test/s?q={{key}}');
+    expect(moved.bookSourceName, '舊站 legacy-demo.test', reason: '名稱照舊');
 
     final careful = movedSource(
       BookSource(
-        bookSourceUrl: 'https://old.cc',
+        bookSourceUrl: 'https://legacy-demo.test',
         bookSourceName: 'x',
-        searchUrl: 'https://cdn.bold.cc/s?from=old.cc.cn&q={{key}}',
+        searchUrl:
+            'https://cdn.bold-demo.test/s?from=legacy-demo.test.cn&q={{key}}',
       ),
-      'https://new.net',
+      'https://fresh-demo.test',
     );
     expect(
       careful.searchUrl,
-      'https://cdn.bold.cc/s?from=old.cc.cn&q={{key}}',
+      'https://cdn.bold-demo.test/s?from=legacy-demo.test.cn&q={{key}}',
       reason: '只換完整的網域',
     );
   });
@@ -696,6 +741,50 @@ void main() {
     expect([for (final o in originals) o.bookSourceType], [2]);
   });
 
+  for (final unstable in [false, true]) {
+    test('只刪除仍標為${unstable ? '網站不穩定' : '網站失效'}的書源，保留同網址已修好者', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final dao = BookSourceDao(db);
+      final di = GetIt.instance..pushNewScope();
+      addTearDown(() async {
+        await di.popScope();
+        await db.close();
+      });
+      di.registerSingleton<SharedPreferences>(
+        await SharedPreferences.getInstance(),
+      );
+      di.registerSingleton<BookSourceDao>(dao);
+      final sources = [
+        for (final name in ['broken', 'fixed', 'absent'])
+          _source('https://$name.example')..addGroup(
+            unstable ? unstableSourceGroupTag : siteBrokenSourceGroupTag,
+          ),
+      ];
+      await dao.upsertAll(sources);
+      final b = SourceRepairBatch(sources: sources, service: testAiService);
+      for (final item in b.items) {
+        item.outcome = unstable
+            ? RepairOutcome.notFixed
+            : RepairOutcome.siteGone;
+      }
+      final confirmed = {for (final source in sources) source.bookSourceUrl};
+      await dao.upsert(_source(sources[1].bookSourceUrl));
+      await dao.deleteByUrl(sources[2].bookSourceUrl);
+      expect(
+        await (unstable
+            ? b.deleteUnstable(confirmed)
+            : b.deleteGone(confirmed)),
+        1,
+      );
+      expect(
+        (await dao.getAll()).single.bookSourceUrl,
+        sources[1].bookSourceUrl,
+      );
+      expect(b.items.map((item) => item.deleted), [true, false, false]);
+    });
+  }
+
   test('the sources whose site is gone are deleted in one go', () async {
     final b = batch(
       [_source('https://gone.example#a'), _source('https://gone.example#b')],
@@ -703,8 +792,9 @@ void main() {
     );
     await b.start();
 
-    await b.deleteGone();
-    await b.deleteGone();
+    final confirmed = {'https://gone.example#a', 'https://gone.example#b'};
+    expect(await b.deleteGone(confirmed), 2);
+    expect(await b.deleteGone(confirmed), 0);
 
     expect(deleted, [
       ['https://gone.example#a', 'https://gone.example#b'],
@@ -720,12 +810,13 @@ void main() {
       sites: {'gone.example': const SiteCheck(SiteVerdict.gone, '網域查不到')},
     );
     await b.start();
-    await b.deleteGone();
+    await b.deleteGone({'https://gone.example'});
     // 修到一半就刪了；之後才判定網站不在了的那一個。
     b.items[1].outcome = RepairOutcome.siteGone;
 
     expect(b.goneLeft, [b.items[1]]);
-    await b.deleteGone();
+    expect(await b.deleteGone({'https://gone.example'}), 0);
+    await b.deleteGone({'https://later.example'});
 
     expect(deleted, [
       ['https://gone.example'],
@@ -777,6 +868,17 @@ void main() {
         reason: '正在修與還沒輪到的不定案，繼續時重修',
       );
       expect(saved, isEmpty, reason: '暫停時書源不改');
+    });
+
+    test('pausing while the last source is finishing leaves nothing to '
+        'continue, so the batch is done', () async {
+      late SourceRepairBatch b;
+      b = batch([_source('https://bad1.example')], onSaved: () => b.pause());
+      await b.start();
+
+      expect(b.items.single.outcome, RepairOutcome.aiFixed);
+      expect(b.isPaused, isFalse);
+      expect(b.isFinished, isTrue);
     });
 
     test('continuing with those results repairs only the rest', () async {
@@ -888,6 +990,19 @@ void main() {
     await b.start();
     expect(b.items.single.outcome, RepairOutcome.aiFixed);
     expect(seen.first, ['https://new.example'], reason: '定案那一刻存的進度');
+  });
+
+  test('a borrowed fix that passed but could not be saved says why, not that '
+      'it failed the check', () async {
+    final b = batch([
+      _source('https://site.example#a'),
+      _source('https://site.example#b'),
+    ], shareConflict: const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。'));
+    await b.start();
+
+    expect(b.items.first.outcome, RepairOutcome.aiFixed);
+    expect(b.items.last.outcome, RepairOutcome.notFixed);
+    expect(b.items.last.detail, '修的這段時間書源被改過了（例如同步），沒有存。');
   });
 
   test('a finished repair is handed to the next batch, and a source reused '

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox, RenderSliver;
@@ -139,10 +140,7 @@ typedef _TopBarState = ({
 typedef _PanelState = ({
   SearchStage stage,
   bool unfinished,
-  bool precision,
-  String scope,
   int failedSources,
-  int searchedSources,
   int failures,
   bool hasUnfilteredResults,
   bool hasActiveFilters,
@@ -236,10 +234,7 @@ class _SearchViewState extends State<SearchView> {
   static _PanelState _panelStateOf(SearchProvider provider) => (
     stage: provider.stage,
     unfinished: provider.isUnfinished,
-    precision: provider.precisionSearch,
-    scope: provider.searchScope.toString(),
     failedSources: provider.failedSources,
-    searchedSources: provider.searchedSourceCount,
     failures: provider.sourceFailures.length,
     hasUnfilteredResults: provider.hasUnfilteredResults,
     hasActiveFilters: provider.hasActiveResultFilters,
@@ -254,21 +249,15 @@ class _SearchViewState extends State<SearchView> {
       (cover: provider.coverOf(book), inShelf: provider.isInBookshelf(book)),
   ];
 
-  static bool _sameBooks(List<SearchBook> before, List<SearchBook> after) =>
-      listEquals(before, after);
-
-  static bool _sameRowMeta(List<_RowMeta> before, List<_RowMeta> after) =>
-      listEquals(before, after);
-
   /// 每次 provider 通知先比對畫面上真的會跟著變的東西；結果批次與列資料
   /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
   void _onProviderChanged() {
     final books = _provider.results;
-    final resultsChanged = !_sameBooks(books, _shownResults);
+    final resultsChanged = !listEquals(books, _shownResults);
     final metaChanged =
         !resultsChanged &&
         _shownResults.isNotEmpty &&
-        !_sameRowMeta(_rowMeta, _rowMetaOf(_provider, _shownResults));
+        !listEquals(_rowMeta, _rowMetaOf(_provider, _shownResults));
 
     if (!resultsChanged) {
       // 最新的結果就是畫面上的（例如篩選回原樣）：排隊中的批次已經過時。
@@ -419,8 +408,9 @@ class _SearchViewState extends State<SearchView> {
     super.dispose();
   }
 
+  /// 沒有字（或只有空白）不搜：「搜尋」鈕這時是灰的，鍵盤的搜尋鍵也不送出。
   void _onSearch(String value) {
-    if (value.isNotEmpty) {
+    if (value.trim().isNotEmpty) {
       FocusScope.of(context, createDependency: false).unfocus();
       context.read<SearchProvider>().search(value);
     }
@@ -524,16 +514,25 @@ class _SearchViewState extends State<SearchView> {
   }
 
   /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
-  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）。
-  late final _SearchAppBarSlot _appBarSlot = _SearchAppBarSlot(
-    controller: _controller,
-    focusNode: _inputFocus,
-    onSearch: _onSearch,
-    onScopePressed: _openScopeSheet,
-    onBack: _onBack,
-    onAiFind: _onAiFind,
-    onImageFind: _onImageFind,
-  );
+  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）；字級
+  /// 改了、膠囊變高時才換一份。
+  _SearchAppBarSlot? _cachedAppBarSlot;
+
+  _SearchAppBarSlot _appBarSlotOf(BuildContext context) {
+    final capsuleHeight = GlassCapsule.heightOf(context);
+    final cached = _cachedAppBarSlot;
+    if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
+    return _cachedAppBarSlot = _SearchAppBarSlot(
+      controller: _controller,
+      focusNode: _inputFocus,
+      onSearch: _onSearch,
+      onScopePressed: _openScopeSheet,
+      onBack: _onBack,
+      onAiFind: _onAiFind,
+      onImageFind: _onImageFind,
+      capsuleHeight: capsuleHeight,
+    );
+  }
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -554,7 +553,7 @@ class _SearchViewState extends State<SearchView> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlot,
+      appBar: _appBarSlotOf(context),
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -633,8 +632,6 @@ class _SearchViewState extends State<SearchView> {
   /// 清單頂端的狀態列；跟著結果或歷史一起捲動。
   List<Widget> _buildPanels(SearchProvider provider) {
     return [
-      if (provider.precisionSearch || !provider.searchScope.isAll)
-        _buildFilterStatusPanel(provider),
       if (provider.stage.unfinished || provider.hasUnfilteredResults)
         _buildStatusSlot(context, provider)
       else if (provider.failedSources > 0)
@@ -673,14 +670,22 @@ class _SearchViewState extends State<SearchView> {
       return AppStateView(
         icon: Icons.filter_alt_off,
         title: '沒有符合篩選的結果',
-        primaryAction: AppStateAction(
-          label: '清除篩選',
-          icon: Icons.clear,
-          onPressed: provider.clearResultFilters,
-        ),
+        actions: [
+          AppStateAction(
+            label: '清除篩選',
+            icon: Icons.clear_rounded,
+            onPressed: provider.clearResultFilters,
+          ),
+        ],
       );
     }
 
+    final searchAll = AppStateAction(
+      label: '切換至全部書源',
+      icon: Icons.public_rounded,
+      onPressed: () =>
+          provider.updateSearchScope(provider.searchScope..updateAll()),
+    );
     if (provider.lastSearchKey.isNotEmpty && provider.totalSources == 0) {
       final scoped = !provider.searchScope.isAll;
       // 照類別搜時（頁首有類別膠囊）寫出是哪一類的書源。
@@ -690,53 +695,39 @@ class _SearchViewState extends State<SearchView> {
       return AppStateView(
         icon: Icons.source_outlined,
         title: scoped ? '目前範圍沒有可搜尋的$sources' : '尚未加入可搜尋的書源',
-        description: scoped ? '切換搜尋範圍或類別，或到書源管理調整書源。' : '先加入書源，再回來搜尋書籍。',
-        primaryAction: scoped
-            ? AppStateAction(
-                label: '切換至全部書源',
-                icon: Icons.public,
-                onPressed: () => provider.updateSearchScope(
-                  provider.searchScope..updateAll(),
-                ),
-              )
-            : AppStateAction(
-                label: '管理書源',
-                icon: Icons.source_outlined,
-                onPressed: () => _openSourceManager(),
-              ),
-        secondaryAction: scoped
-            ? AppStateAction(
-                label: '管理書源',
-                icon: Icons.settings_outlined,
-                onPressed: () => _openSourceManager(),
-              )
-            : null,
+        actions: [
+          if (scoped) searchAll,
+          AppStateAction(
+            label: '管理書源',
+            icon: Icons.source_outlined,
+            onPressed: _openSourceManager,
+          ),
+        ],
       );
     }
 
     if (provider.lastSearchKey.isNotEmpty && provider.results.isEmpty) {
-      final broadenScopeAction = AppStateAction(
-        label: '切換至全部書源',
-        icon: Icons.public,
-        onPressed: () =>
-            provider.updateSearchScope(provider.searchScope..updateAll()),
-      );
+      // 這次搜的書源全部失敗：沒有結果是因為沒搜成，不是搜不到，只留上方的
+      // 失敗提示條（查看、重試），不叫讀者去放寬條件。
+      final searched = provider.searchedSourceCount;
+      if (searched > 0 && provider.failedSources >= searched) {
+        return const SizedBox.shrink();
+      }
+      final actions = [
+        if (provider.precisionSearch)
+          AppStateAction(
+            label: '關閉精準搜尋並重試',
+            icon: Icons.tune_rounded,
+            onPressed: provider.togglePrecisionSearch,
+          ),
+        if (!provider.searchScope.isAll) searchAll,
+      ];
       return AppStateView(
         icon: Icons.search_off,
         title: '找不到相關書籍',
-        description: '放寬搜尋條件或搜尋範圍後再試一次。',
-        primaryAction: provider.precisionSearch
-            ? AppStateAction(
-                label: '關閉精準搜尋並重試',
-                icon: Icons.tune,
-                onPressed: provider.togglePrecisionSearch,
-              )
-            : provider.searchScope.isAll
-            ? null
-            : broadenScopeAction,
-        secondaryAction: provider.precisionSearch && !provider.searchScope.isAll
-            ? broadenScopeAction
-            : null,
+        // 有按鈕就是按鈕說下一步；沒有按鈕時才寫（ADR 0009）。
+        description: actions.isEmpty ? '放寬搜尋條件或搜尋範圍後再試一次。' : null,
+        actions: actions,
       );
     }
     return null;
@@ -749,73 +740,92 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  /// 清單頂端的提示條：圓角淡色底、圖示、說明與右側文字動作。
-  Widget _noticeBar({
-    required Color color,
-    required IconData icon,
-    required String text,
-    List<Widget> actions = const [],
-  }) {
+  /// 沒有結果時清單頂端的失敗提示條：卡片底色與圓角，左邊危險色圖示、
+  /// 正文色的一行說明，右邊 15 號強調色的文字動作，兩顆之間一條 1 × 18 的
+  /// 短豎線（同底部提示）。上下留白同進度那一格，從留白點到也算點在條上。
+  Widget _buildFailedSourcesPanel(BuildContext context, SearchProvider p) {
+    final actions = [
+      (label: '查看', onPressed: () => _showFailureSheet(context)),
+      if (p.sourceFailures.isNotEmpty)
+        (label: '重試', onPressed: p.retryFailedSources),
+    ];
+    final chrome = AppChrome.of(context);
+    final separator = Color.alphaBlend(
+      Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.32),
+      chrome.groupedSurface,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
         AppSpacing.sm,
         AppGrouped.margin,
-        0,
+        AppSpacing.xs,
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: AppGrouped.cardRadius,
+      child: HitSlop(
+        inflate: const EdgeInsets.only(
+          top: AppSpacing.sm,
+          bottom: AppSpacing.xs,
         ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppGrouped.rowPadding,
-            vertical: AppSpacing.xs,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: chrome.groupedSurface,
+            borderRadius: AppGrouped.cardRadius,
           ),
-          child: Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: UiText(
-                  text,
-                  style: AppTextStyles.labelSm.copyWith(
-                    height: 1.3,
-                    color: color,
-                  ),
-                ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppGlass.buttonSize),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: AppGrouped.rowPadding,
+                end: AppSpacing.sm,
               ),
-              for (final action in actions) ...[
-                const SizedBox(width: AppSpacing.md),
-                action,
-              ],
-            ],
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: context.danger,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.md,
+                      ),
+                      // 只排一行；放不下時那一行可以拖。
+                      child: DragOverflowText(
+                        child: UiText(
+                          '${p.failedSources} 個書源搜尋失敗',
+                          style: AppTextStyles.bodyBase,
+                          maxLines: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                  for (final (i, action) in actions.indexed) ...[
+                    if (i > 0)
+                      ColoredBox(
+                        color: separator,
+                        child: const SizedBox(width: 1, height: 18),
+                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: AppGlass.buttonSize,
+                      ),
+                      child: PlainTextAction(
+                        label: action.label,
+                        emphasized: true,
+                        onPressed: action.onPressed,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
   }
-
-  Widget _buildFailedSourcesPanel(BuildContext context, SearchProvider p) =>
-      _noticeBar(
-        color: Theme.of(context).colorScheme.error,
-        icon: Icons.warning_amber_rounded,
-        text: '${p.failedSources} 個書源搜尋失敗（共 ${p.searchedSourceCount} 個）',
-        actions: [
-          PlainTextAction(
-            label: '查看',
-            small: true,
-            onPressed: () => _showFailureSheet(context),
-          ),
-          if (p.sourceFailures.isNotEmpty)
-            PlainTextAction(
-              label: '重試失敗',
-              small: true,
-              onPressed: p.retryFailedSources,
-            ),
-        ],
-      );
 
   /// 搜尋中的進度與結束後的結果工具列輪流佔同一格、高度相同，搜尋結束時
   /// 下面的結果不會被推動。
@@ -826,10 +836,9 @@ class _SearchViewState extends State<SearchView> {
       AppGrouped.margin,
       AppSpacing.xs,
     ),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: GlassCapsule.height),
-      // 搜尋結束時進度字樣與工具列在同一格交叉淡換；工具列的膠囊都是
-      // blur: false，可以跟著淡。
+    // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
+    child: HitSlop(
+      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -887,51 +896,35 @@ class _SearchViewState extends State<SearchView> {
     };
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
-      child: Row(
-        children: [
-          Expanded(
-            child: DragOverflowText(
-              child: UiText(
-                text,
-                style: AppTextStyles.labelXs.copyWith(
-                  height: 1.3,
-                  color: AppChrome.of(context).sectionText,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: GlassCapsule.heightOf(context)),
+        child: Row(
+          children: [
+            Expanded(
+              child: DragOverflowText(
+                child: UiText(
+                  text,
+                  style: AppTextStyles.labelXs.copyWith(
+                    height: 1.3,
+                    color: AppChrome.of(context).sectionText,
+                  ),
+                  maxLines: 1,
                 ),
-                maxLines: 1,
               ),
             ),
-          ),
-          if (action != null) ...[
-            const SizedBox(width: AppSpacing.md),
-            Padding(
-              padding: const EdgeInsets.only(right: AppGrouped.rowPadding),
-              child: action,
-            ),
+            if (action != null) ...[
+              const SizedBox(width: AppSpacing.md),
+              HitSlop.toMinSize(
+                const Size.square(AppGlass.buttonSize),
+                child: action,
+              ),
+              const SizedBox(width: AppGrouped.rowPadding),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
-
-  Widget _buildFilterStatusPanel(SearchProvider p) => _noticeBar(
-    color: context.warning,
-    icon: Icons.filter_alt,
-    text:
-        '已開啟：${[if (p.precisionSearch) '精準搜尋', if (!p.searchScope.isAll) '範圍（${p.searchScope.display}）'].join('、')}',
-    actions: [
-      PlainTextAction(
-        label: '全部重設',
-        small: true,
-        emphasized: true,
-        onPressed: () {
-          if (p.precisionSearch) p.togglePrecisionSearch();
-          if (!p.searchScope.isAll) {
-            unawaited(p.updateSearchScope(SearchScope()));
-          }
-        },
-      ),
-    ],
-  );
 
   Widget _buildResultToolbar(BuildContext context, SearchProvider p) {
     return Align(
@@ -1035,12 +1028,13 @@ class _SearchViewState extends State<SearchView> {
                 children: [
                   SheetHeader(
                     title: '失敗書源',
-                    trailing: failures.isNotEmpty
-                        ? PlainTextAction(
-                            label: '重試失敗',
-                            onPressed: provider.retryFailedSources,
-                          )
-                        : null,
+                    // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
+                    trailing: PlainTextAction(
+                      label: '重試',
+                      onPressed: failures.isEmpty || provider.isSearching
+                          ? null
+                          : provider.retryFailedSources,
+                    ),
                   ),
                   if (failures.isEmpty)
                     Padding(
@@ -1100,7 +1094,7 @@ class _SearchViewState extends State<SearchView> {
       isScrollControlled: true,
       showDragHandle: true,
       // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
-      builder: (sheetContext) => TextControllersScope(
+      builder: (_) => TextControllersScope(
         initialTexts: [provider.authorFilter, provider.blockedWords],
         // 面板在另一條路由上，拿不到頁面的 provider；用會跟著通知重建的
         // ChangeNotifierProvider.value 接過來，不是 Provider.value。
@@ -1112,109 +1106,100 @@ class _SearchViewState extends State<SearchView> {
               final sources = p.availableSourceFilters;
               final primary = Theme.of(context).colorScheme.primary;
               return SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
                   ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SheetHeader(
-                          title: '篩選搜尋結果',
-                          trailing: PlainTextAction(
-                            label: '清除',
-                            onPressed: () {
-                              authorController.clear();
-                              p.clearResultFilters();
-                            },
-                          ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SheetHeader(
+                        title: '篩選搜尋結果',
+                        trailing: PlainTextAction(
+                          label: '清除',
+                          onPressed: () {
+                            authorController.clear();
+                            p.clearResultFilters();
+                          },
                         ),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.xl,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // 「只看有封面」「分類包含」拿掉了：封面
-                                // 是書源給不給的事，分類字樣各書源寫法不
-                                // 一（ADR 0030）。
+                      ),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 「只看有封面」「分類包含」拿掉了：封面
+                              // 是書源給不給的事，分類字樣各書源寫法不
+                              // 一（ADR 0030）。
+                              GroupedSection(
+                                topGap: AppSpacing.sm,
+                                children: [
+                                  GroupedSwitchRow(
+                                    title: '只看已加入書架',
+                                    value: p.onlyInBookshelf,
+                                    onChanged: p.setOnlyInBookshelf,
+                                  ),
+                                  GroupedTextFieldRow(
+                                    label: '作者包含',
+                                    controller: authorController,
+                                    hintText: '不限',
+                                    onChanged: p.setAuthorFilter,
+                                  ),
+                                ],
+                              ),
+                              // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
+                              // 不清它：清的是這次搜尋的篩選。
+                              GroupedSection(
+                                children: [
+                                  GroupedTextFieldRow(
+                                    label: '屏蔽詞',
+                                    controller: blockedController,
+                                    hintText: '不屏蔽',
+                                    onChanged: p.setBlockedWords,
+                                  ),
+                                ],
+                              ),
+                              if (sources.isEmpty)
+                                const GroupedSection(
+                                  children: [GroupedRow(title: '目前沒有可篩選的書源')],
+                                )
+                              else
                                 GroupedSection(
-                                  topGap: AppSpacing.sm,
                                   children: [
-                                    GroupedSwitchRow(
-                                      title: '只看已加入書架',
-                                      value: p.onlyInBookshelf,
-                                      onChanged: p.setOnlyInBookshelf,
-                                    ),
-                                    GroupedTextFieldRow(
-                                      label: '作者包含',
-                                      controller: authorController,
-                                      hintText: '不限',
-                                      onChanged: p.setAuthorFilter,
-                                    ),
-                                  ],
-                                ),
-                                // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                                // 不清它：清的是這次搜尋的篩選。
-                                GroupedSection(
-                                  children: [
-                                    GroupedTextFieldRow(
-                                      label: '屏蔽詞',
-                                      controller: blockedController,
-                                      hintText: '不屏蔽',
-                                      onChanged: p.setBlockedWords,
-                                    ),
-                                  ],
-                                ),
-                                if (sources.isEmpty)
-                                  const GroupedSection(
-                                    children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                                  )
-                                else
-                                  GroupedSection(
-                                    children: [
-                                      for (final source in sources)
-                                        Semantics(
-                                          checked: p.sourceFilters.contains(
-                                            source,
-                                          ),
-                                          child: GroupedRow(
-                                            translateTitle: false,
-                                            title: source,
-                                            showChevron: false,
-                                            onTap: () =>
-                                                p.toggleSourceFilter(source),
-                                            trailing: SizedBox(
-                                              width: 22,
-                                              child:
-                                                  p.sourceFilters.contains(
-                                                    source,
+                                    for (final source in sources)
+                                      Semantics(
+                                        checked: p.sourceFilters.contains(
+                                          source,
+                                        ),
+                                        child: GroupedRow(
+                                          translateTitle: false,
+                                          title: source,
+                                          showChevron: false,
+                                          onTap: () =>
+                                              p.toggleSourceFilter(source),
+                                          trailing: SizedBox(
+                                            width: 22,
+                                            child:
+                                                p.sourceFilters.contains(source)
+                                                ? Icon(
+                                                    Icons.check_rounded,
+                                                    size: 22,
+                                                    color: primary,
                                                   )
-                                                  ? Icon(
-                                                      Icons.check_rounded,
-                                                      size: 22,
-                                                      color: primary,
-                                                    )
-                                                  : null,
-                                            ),
+                                                : null,
                                           ),
                                         ),
-                                    ],
-                                  ),
-                              ],
-                            ),
+                                      ),
+                                  ],
+                                ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -1235,9 +1220,7 @@ class _SearchViewState extends State<SearchView> {
       title: title,
       translateTitle: false,
       content: SelectableText(text),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 
@@ -1355,6 +1338,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
     required this.onBack,
     required this.onAiFind,
     this.onImageFind,
+    required this.capsuleHeight,
   });
 
   final TextEditingController controller;
@@ -1365,9 +1349,12 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onAiFind;
   final VoidCallback? onImageFind;
 
+  /// 膠囊那一列多高（[GlassCapsule.heightOf]）；要先知道才排得出頁首的高度。
+  final double capsuleHeight;
+
   @override
   Size get preferredSize =>
-      const GlassNavHeader(bottomHeight: GlassCapsule.height).preferredSize;
+      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1385,12 +1372,13 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
         onBack: onBack,
         onAiFind: onAiFind,
         onImageFind: onImageFind,
+        capsuleHeight: capsuleHeight,
       ),
     );
   }
 }
 
-/// 結果清單最上面那組面板（篩選狀態、進度或工具列、失敗書源）自己訂閱
+/// 結果清單最上面那組面板（進度或工具列、失敗書源）自己訂閱
 /// provider；換成工具列時不必重建下面的結果列。
 class _ResultPanels extends StatelessWidget {
   const _ResultPanels({required this.buildPanels, required this.select});

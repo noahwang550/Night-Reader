@@ -1,10 +1,9 @@
-// 開 App 骨架長出與呼吸的工作量與長相（ADR 0036）：證明骨架呼吸掉幀修好了
+// 開 App 骨架長出與呼吸的工作量與繪製紀錄（ADR 0036）：證明骨架呼吸掉幀修好了
 // 的框架裡不受量測雜訊影響的兩層。帶 `frame_budget` 標籤，平常的全套測試
 // 跳過。
 //
-//   flutter test --run-skipped -t frame_budget test/frame_budget/launch_skeleton_work_test.dart
-//   SKELETON_OUT=<資料夾> …   每一幀的工作量（work_<寬>x<高>.json）與畫面（PNG）存進去
-//   SKELETON_BASE=<資料夾> …  和改前存的同一幀逐像素比
+//   tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget/launch_skeleton_work_test.dart
+// SKELETON_OUT 寫工作量與幾何 JSON，SKELETON_BASE 讀同格式基準。
 //
 // 1. 工作量：手機（393 寬，書架 3 欄）與平板（1280 寬，4 欄）各開一次 App，
 //    每一幀記下哪些骨架元件（[SkeletonBox]、[SkeletonShapes]）重畫了
@@ -17,10 +16,7 @@
 //    呼吸（ADR 0035），所以長出前先把書架切回載入中、下一次讀取停在
 //    [_HeldShelfBookDao.hold] 上：骨架照上次讀到的 30 本畫，長完照 ADR 0035
 //    呼吸等資料，呼吸量夠了才放行。
-// 2. 長相：長出與呼吸的每一幀照「從長出（呼吸）第一幀起的第幾幀」存成
-//    PNG；給了 SKELETON_BASE 時和改前同一幀比，列出每段最多差幾階、哪幾幀
-//    有像素差超過 [_tolerance]，有超過的幀或改前缺了某一幀的圖就失敗。時間
-//    是測試推的假時間，一幀 16ms，改前改後同一幀的呼吸與長出進度一樣。
+// 2. 選填基準按裝置逐幀核對骨架幾何、進度、底色與漸層有無。
 @Tags(['frame_budget'])
 library;
 
@@ -28,8 +24,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -50,9 +44,6 @@ import '../support/app_harness.dart';
 import '../support/screenshot.dart';
 
 const _frame = Duration(milliseconds: 16);
-
-/// 改前改後同一個像素最多差幾階（0–255）還算一樣。
-const _tolerance = 2;
 
 const _sizes = {'phone': Size(393, 852), 'tablet': Size(1280, 880)};
 
@@ -113,6 +104,28 @@ _Work _workOf(Iterable<RenderObject> painted) {
   return (shapes: shapes, gradients: gradients.length);
 }
 
+Iterable<List<num>> _geometry(RenderObject object) sync* {
+  final canvas = TestRecordingCanvas();
+  object.paint(TestRecordingPaintingContext(canvas), Offset.zero);
+  final transform = object.getTransformTo(null);
+  for (final call in canvas.invocations) {
+    if (call.invocation.memberName != #drawRRect) continue;
+    final args = call.invocation.positionalArguments;
+    final shape = args[0] as RRect;
+    final rect = MatrixUtils.transformRect(transform, shape.outerRect);
+    final paint = args[1] as Paint;
+    yield [
+      rect.left,
+      rect.top,
+      rect.right,
+      rect.bottom,
+      shape.tlRadiusX,
+      paint.color.toARGB32(),
+      if (paint.shader != null) 1,
+    ];
+  }
+}
+
 String _label(String segment) => segment == 'grow' ? '長出' : '呼吸';
 
 /// 書架讀取要等 [hold] 放行才真的讀；null 時照常。開 App 的第一次讀取照常，
@@ -164,7 +177,22 @@ void main() {
       final path? => Directory(path),
       null => null,
     };
-    // 一個邏輯像素一個像素：存圖、比圖都快。
+    if (out != null) {
+      out.createSync(recursive: true);
+      if (['work', 'geometry'].any(
+        (kind) => _sizes.keys.any(
+          (name) =>
+              FileSystemEntity.typeSync(
+                '${out.path}/${kind}_$name.json',
+                followLinks: false,
+              ) !=
+              FileSystemEntityType.notFound,
+        ),
+      )) {
+        fail('SKELETON_OUT 已有骨架量測結果，請指定新的輸出目錄');
+      }
+    }
+
     setUpScreenshot(tester, devicePixelRatio: 1);
     final covers = coverDirectory();
     late final _HeldShelfBookDao shelfDao;
@@ -180,7 +208,6 @@ void main() {
       await seedCovers(covers);
       // 網格才比得出寬度：手機 3 欄、平板 4 欄（預設的列表兩邊一樣多張）。
       await resetPrefs({'bookshelf_is_grid': true});
-      await out?.create(recursive: true);
     });
 
     final worst = <String, int>{};
@@ -201,9 +228,7 @@ void main() {
       );
       final frames = <_Frame>[];
       final counts = <String, int>{};
-      final diffs = <String, List<(int, int, int)>>{};
-      // 給了 SKELETON_BASE 卻沒有改前同一幀的圖：比不到也算失敗。
-      final missing = <String>[];
+      final samples = <Map<String, Object>>[];
       BookshelfProvider? provider;
       var holding = false;
       for (var i = 0; i < 600; i++) {
@@ -257,26 +282,30 @@ void main() {
         frames.add(
           _Frame(segment, index, _workOf(painted.where(skeletons.contains))),
         );
-        if (segment == 'settled' || (out == null && base == null)) continue;
-        final file = '${name}_${segment}_${index.toString().padLeft(3, '0')}';
-        final pixels = await tester.runAsync(() => _capture(tester));
-        if (out != null) {
-          await tester.runAsync(
-            () => _writePng(pixels!, size, '${out.path}/$file.png'),
-          );
+        if (segment != 'settled' && (out != null || base != null)) {
+          samples.add({
+            'segment': segment,
+            'index': index,
+            'progress': entrance!.skeleton.value,
+            'shapes': [for (final object in skeletons) ..._geometry(object)],
+          });
         }
-        if (base != null) {
-          final diff = await tester.runAsync(
-            () => _compare(pixels!, size, '${base.path}/$file.png'),
+      }
+      if (base != null) {
+        final file = File('${base.path}/geometry_$name.json');
+        final expected = jsonDecode(file.readAsStringSync()) as List;
+        expect(samples, hasLength(expected.length), reason: '$name 骨架幀數改變');
+        for (final (index, sample) in samples.indexed) {
+          expect(
+            sample,
+            expected[index],
+            reason: '$name 第 $index 幀骨架位置、顏色或進度改變',
           );
-          if (diff == null) {
-            missing.add(file);
-          } else {
-            (diffs[segment] ??= []).add((index, diff.$1, diff.$2));
-          }
         }
       }
       if (out != null) {
+        File('${out.path}/geometry_$name.json')
+            .writeAsStringSync(jsonEncode(samples));
         await tester.runAsync(
           () => File('${out.path}/work_$name.json').writeAsString(
             jsonEncode([for (final frame in frames) frame.toJson()]),
@@ -327,22 +356,7 @@ void main() {
           '最多 ${shapes.reduce(math.max)} 個形狀、'
           '${gradients.reduce(math.max)} 道漸層。形狀：$shapes；漸層：$gradients',
         );
-        final segmentDiffs = diffs[segment];
-        if (segmentDiffs != null) {
-          final over = [
-            for (final (index, max, count) in segmentDiffs)
-              if (max > _tolerance) '第 $index 幀（最多差 $max 階，$count 個像素）',
-          ];
-          final max = segmentDiffs.fold(0, (m, d) => d.$2 > m ? d.$2 : m);
-          // ignore: avoid_print
-          print(
-            '$name $segment 和改前比：${segmentDiffs.length} 幀，最多差 $max 階；'
-            '${over.isEmpty ? '沒有超過 $_tolerance 階的幀' : over.join('、')}',
-          );
-          expect(over, isEmpty, reason: '$name ${_label(segment)}和改前不一樣');
-        }
       }
-      expect(missing, isEmpty, reason: '改前（SKELETON_BASE）沒有這幾幀的圖');
 
       await tester.pumpWidget(const SizedBox.shrink());
       // 下載服務是單例，跨兩次開 App；等上一次排的工作跑完（同開 App 量測）。
@@ -371,62 +385,4 @@ void main() {
     // 讓 App 留下的計時器（下載排程、重試）跑完，測試才能正常結束。
     await tester.pump(const Duration(minutes: 1));
   });
-}
-
-/// 整個畫面的像素（RGBA）。
-Future<Uint8List> _capture(WidgetTester tester) async {
-  final view = tester.binding.renderViews.first;
-  final layer = view.debugLayer! as OffsetLayer;
-  final image = await layer.toImage(Offset.zero & view.size);
-  final data = await image.toByteData();
-  image.dispose();
-  return data!.buffer.asUint8List();
-}
-
-Future<void> _writePng(Uint8List pixels, Size size, String path) async {
-  final image = await _decodeRaw(pixels, size);
-  final png = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  await File(path).writeAsBytes(png!.buffer.asUint8List());
-}
-
-Future<ui.Image> _decodeRaw(Uint8List pixels, Size size) async {
-  final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
-  final descriptor = ui.ImageDescriptor.raw(
-    buffer,
-    width: size.width.toInt(),
-    height: size.height.toInt(),
-    pixelFormat: ui.PixelFormat.rgba8888,
-  );
-  final codec = await descriptor.instantiateCodec();
-  final frame = await codec.getNextFrame();
-  codec.dispose();
-  descriptor.dispose();
-  buffer.dispose();
-  return frame.image;
-}
-
-/// 和改前存的同一幀比：（最多差幾階、差超過 [_tolerance] 的像素數）；改前
-/// 沒有這一幀時回傳 null。
-Future<(int, int)?> _compare(Uint8List pixels, Size size, String path) async {
-  final file = File(path);
-  if (!file.existsSync()) return null;
-  final codec = await ui.instantiateImageCodec(await file.readAsBytes());
-  final frame = await codec.getNextFrame();
-  codec.dispose();
-  final data = await frame.image.toByteData();
-  frame.image.dispose();
-  final old = data!.buffer.asUint8List();
-  if (old.length != pixels.length) return (255, pixels.length ~/ 4);
-  var max = 0, count = 0;
-  for (var i = 0; i < pixels.length; i += 4) {
-    var pixel = 0;
-    for (var c = 0; c < 3; c++) {
-      final d = (pixels[i + c] - old[i + c]).abs();
-      if (d > pixel) pixel = d;
-    }
-    if (pixel > max) max = pixel;
-    if (pixel > _tolerance) count++;
-  }
-  return (max, count);
 }

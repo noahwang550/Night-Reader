@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -10,14 +9,20 @@ import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/explore/widgets/explore_skeletons.dart';
+import 'package:night_reader/features/explore/widgets/legado_explore_kind_flow.dart';
+import 'package:night_reader/features/explore/widgets/lazy_legado_explore_kind_flow.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/tap_reach.dart';
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
   _FakeSourceDao(List<BookSource> sources)
@@ -35,6 +40,11 @@ class _FakeSourceDao extends Fake implements BookSourceDao {
   @override
   Future<BookSource?> getByUrl(String url) async =>
       _all.where((source) => source.bookSourceUrl == url).firstOrNull;
+
+  final deleted = <String>[];
+
+  @override
+  Future<void> deleteByUrl(String url) async => deleted.add(url);
 
   bool hasAny = true;
 
@@ -70,6 +80,33 @@ class _SlowPrefs extends Fake implements SharedPreferences {
 }
 
 void main() {
+  /// 書源分類常見的字數與數量，一屏放得下。
+  const labels = [
+    '全 部',
+    '男点击',
+    '女点击',
+    '收藏榜',
+    '推荐榜',
+    '玄幻奇幻',
+    '武侠仙侠',
+    '都市生活',
+    '历史军事',
+    '网游竞技',
+    '科幻未来',
+    '恐怖悬疑',
+    '二次元',
+    '古代言情',
+    '现代言情',
+    '幻想奇缘',
+    '浪漫青春',
+    '网络情缘',
+    '科幻空间',
+    '鬼怪灵异',
+    'N次元',
+    '言情美女',
+    '其他类型',
+  ];
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     getIt.registerSingleton<SharedPreferences>(
@@ -136,7 +173,859 @@ void main() {
     expect(find.text('分類0'), findsOneWidget);
   });
 
-  testWidgets('sources show a skeleton while loading and fade in after', (
+  testWidgets('刪除書源後提示已刪除', (tester) async {
+    final dao = _FakeSourceDao([
+      BookSource(
+        bookSourceUrl: 'https://s.example',
+        bookSourceName: '書源甲',
+        exploreUrl: 'https://s.example/explore',
+      ),
+    ]);
+    final provider = ExploreProvider(sourceDao: dao);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('書源甲'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('刪除').last);
+      await tester.pumpAndSettle();
+    }
+    expect(dao.deleted, ['https://s.example']);
+    expect(find.text('已刪除書源'), findsOneWidget);
+  });
+
+  testWidgets('the reveal waits for category data, builds them, then starts '
+      'from zero', (tester) async {
+    final result = Completer<List<ExploreKind>>();
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://s.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) => result.future,
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('書源甲'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('分類甲'), findsNothing);
+
+    result.complete([
+      const ExploreKind(title: '分類甲', url: 'https://k.example'),
+    ]);
+    await tester.pump();
+    final flow = find.byType(LazyLegadoExploreKindFlow);
+    final reveal = find
+        .ancestor(of: flow, matching: find.byType(SizeTransition))
+        .first;
+    final firstFrameProgress = tester
+        .widget<SizeTransition>(reveal)
+        .sizeFactor
+        .value;
+    expect(firstFrameProgress, 0);
+    // 分類在零高度時就建好，播的時候只是露出來。
+    expect(find.text('分類甲'), findsOneWidget);
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final chip = find.text('分類甲');
+    expect(chip, findsOneWidget);
+    final startedProgress = tester
+        .widget<SizeTransition>(reveal)
+        .sizeFactor
+        .value;
+    expect(startedProgress, inExclusiveRange(0.7, 0.9));
+  });
+
+  testWidgets('the scroll and reveal use the same progress', (tester) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (var i = 0; i < 24; i++)
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: '書源$i',
+            exploreUrl: 'https://s$i.example/explore',
+            customOrder: i,
+          ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (var i = 0; i < 32; i++)
+          ExploreKind(title: '分類$i', url: 'https://k$i.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    var starts = 0;
+    var ends = 0;
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                if (n is ScrollStartNotification) starts++;
+                if (n is ScrollEndNotification) ends++;
+              }
+              return false;
+            },
+            child: const ExplorePage(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final list = find.byType(ListView).first;
+    final listScrollable = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    final source = find.widgetWithText(PressInk, '書源10');
+    await tester.scrollUntilVisible(source, 140, scrollable: listScrollable);
+    final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
+    expect(source, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(source), alignment: 0.5);
+    await tester.pumpAndSettle();
+
+    starts = ends = 0;
+    await tester.tap(source);
+    await tester.pump();
+    final startTop = tester.getTopLeft(source).dy;
+    expect(startTop, greaterThan(headerBottom + 24));
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    final middleTop = tester.getTopLeft(source).dy;
+    final chip = find.text('分類0');
+    final reveal = find
+        .ancestor(of: chip, matching: find.byType(SizeTransition))
+        .first;
+    final sharedProgress = tester
+        .widget<SizeTransition>(reveal)
+        .sizeFactor
+        .value;
+    expect(sharedProgress, greaterThan(0));
+    expect(sharedProgress, inExclusiveRange(0.7, 0.9));
+
+    await tester.pumpAndSettle();
+    final endTop = tester.getTopLeft(source).dy;
+    final scrollProgress = (startTop - middleTop) / (startTop - endTop);
+    expect(scrollProgress, closeTo(sharedProgress, 0.08));
+    expect(starts, 1);
+    expect(ends, 1);
+
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    await tester.drag(listScrollable, const Offset(0, 220));
+    await tester.pumpAndSettle();
+    await tester.tap(source);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final drag = await tester.startGesture(const Offset(300, 300));
+    await drag.moveBy(const Offset(0, 90));
+    await tester.pump();
+    final draggedTop = tester.getTopLeft(source).dy;
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(tester.getTopLeft(source).dy, closeTo(draggedTop, 1));
+    await drag.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'the last source and its categories stay visible when pinning is limited',
+    (tester) async {
+      final provider = ExploreProvider(
+        sourceDao: _FakeSourceDao([
+          for (var i = 0; i < 12; i++)
+            BookSource(
+              bookSourceUrl: 'https://s$i.example',
+              bookSourceName: '書源$i',
+              exploreUrl: 'https://s$i.example/explore',
+              customOrder: i,
+            ),
+        ]),
+        kindsLoader: (_, {source}) async => [
+          const ExploreKind(title: '末列分類', url: 'https://last.example'),
+        ],
+      );
+      addTearDown(provider.dispose);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ExploreProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: const ExplorePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scrollable = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('書源11'));
+      await tester.pumpAndSettle();
+      final height =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
+      final sourceTop = tester.getTopLeft(find.text('書源11')).dy;
+      final categoryTop = tester.getTopLeft(find.text('末列分類')).dy;
+      expect(sourceTop, greaterThanOrEqualTo(headerBottom - 1));
+      expect(sourceTop, lessThan(height));
+      expect(categoryTop, lessThan(height));
+    },
+  );
+
+  testWidgets('a late result from an earlier tap cannot take over the reveal', (
+    tester,
+  ) async {
+    final firstResult = Completer<List<ExploreKind>>();
+    final secondResult = Completer<List<ExploreKind>>();
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (var i = 0; i < 12; i++)
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: '書源$i',
+            exploreUrl: 'https://s$i.example/explore',
+            customOrder: i,
+          ),
+      ]),
+      kindsLoader: (_, {source}) =>
+          source?.bookSourceUrl == 'https://s0.example'
+          ? firstResult.future
+          : secondResult.future,
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('書源0'));
+    await tester.pump();
+    await tester.tap(find.text('書源1'));
+    await tester.pump();
+    expect(provider.expandedIndex, 1);
+
+    firstResult.complete([
+      const ExploreKind(title: '舊分類', url: 'https://old.example'),
+    ]);
+    await tester.pump();
+    expect(find.text('舊分類'), findsNothing);
+    expect(provider.expandedIndex, 1);
+
+    secondResult.complete([
+      const ExploreKind(title: '新分類', url: 'https://new.example'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('舊分類'), findsNothing);
+    expect(find.text('新分類'), findsOneWidget);
+    expect(provider.expandedIndex, 1);
+  });
+
+  testWidgets('closing during the shared reveal keeps visible categories', (
+    tester,
+  ) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (var i = 0; i < 16; i++)
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: '書源$i',
+            exploreUrl: 'https://s$i.example/explore',
+            customOrder: i,
+          ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (var i = 0; i < 24; i++)
+          ExploreKind(title: '分類$i', url: 'https://k$i.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('書源8'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final source = find.text('書源8');
+    await tester.tap(source);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final chip = find.text('分類0');
+    expect(chip, findsOneWidget);
+    final reveal = find
+        .ancestor(of: chip, matching: find.byType(SizeTransition))
+        .first;
+    final beforeClose = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+    expect(beforeClose, greaterThan(0));
+    expect(beforeClose, lessThan(1));
+
+    await tester.tap(source);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(chip, findsOneWidget);
+    final closingProgress = tester
+        .widget<SizeTransition>(reveal)
+        .sizeFactor
+        .value;
+    expect(closingProgress, greaterThan(0));
+    expect(closingProgress, lessThan(beforeClose));
+
+    await tester.pumpAndSettle();
+    expect(chip, findsNothing);
+  });
+
+  testWidgets('category rows are built as scrolling approaches them', (
+    tester,
+  ) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://s.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (var i = 0; i < 500; i++)
+          ExploreKind(title: '分類$i', url: 'https://k$i.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Set<int> builtCategoryIndices() => {
+      for (var i = 0; i < 500; i++)
+        if (find.text('分類$i').evaluate().isNotEmpty) i,
+    };
+
+    await tester.tap(find.text('書源甲'));
+    await tester.pump();
+    await tester.pump();
+    // 展開前只建展開完看得到的那一屏，不是五百個全建。
+    final builtBeforeReveal = builtCategoryIndices().length;
+    expect(builtBeforeReveal, greaterThan(0));
+    expect(builtBeforeReveal, lessThan(200));
+    expect(find.text('分類0'), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    final builtBeforeScroll = builtCategoryIndices();
+    expect(builtBeforeScroll.length, greaterThan(0));
+    expect(builtBeforeScroll.length, lessThan(500));
+    expect(find.text('分類499'), findsNothing);
+
+    Set<int> visibleCategoryIndices() {
+      final viewport = tester.getRect(find.byType(ListView));
+      return {
+        for (final index in builtCategoryIndices())
+          if (tester.getRect(find.text('分類$index')).overlaps(viewport)) index,
+      };
+    }
+
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    final visibleHeight =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final gesture = await tester.startGesture(Offset(330, visibleHeight - 50));
+    for (int step = 0; step < 6; step++) {
+      await gesture.moveBy(const Offset(0, -78));
+      await tester.pump(const Duration(milliseconds: 10));
+      final boxes =
+          tester
+              .elementList(find.byType(GlassCapsule))
+              .where((e) => (e.widget as GlassCapsule).label.startsWith('分類'))
+              .map((e) {
+                final render = e.findRenderObject()! as RenderBox;
+                return render.localToGlobal(Offset(0, render.size.height)).dy;
+              })
+              .toList()
+            ..sort();
+      expect(boxes, isNotEmpty);
+      expect(
+        boxes.last,
+        greaterThanOrEqualTo(visibleHeight - 42),
+        reason: '手指快速滑動第 $step 張，捲到 ${scrollable.position.pixels}，畫面下方尚有未畫分類',
+      );
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final visibleBeforeFling = visibleCategoryIndices();
+    await tester.fling(find.byType(ListView), const Offset(0, -900), 8000);
+    await tester.pump();
+    final visibleOnFirstFlingFrame = visibleCategoryIndices();
+    expect(visibleOnFirstFlingFrame, isNotEmpty);
+    expect(visibleOnFirstFlingFrame.difference(visibleBeforeFling), isNotEmpty);
+    await tester.pumpAndSettle();
+    final builtAfterScroll = builtCategoryIndices();
+    expect(builtAfterScroll.difference(builtBeforeScroll), isNotEmpty);
+    expect(builtAfterScroll.length, lessThan(500));
+    expect(find.text('分類499'), findsNothing);
+  });
+
+  testWidgets('the first screen of categories is built before the reveal; '
+      'none while it plays', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://s.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (final label in labels)
+          ExploreKind(title: label, url: 'https://k.example/$label'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Set<Element> capsules() => {
+      for (final element in find.byType(GlassCapsule).evaluate())
+        if (labels.contains((element.widget as GlassCapsule).label)) element,
+    };
+
+    await tester.tap(find.text('書源甲'));
+    await tester.pump();
+    final flow = find.byType(LazyLegadoExploreKindFlow);
+    final reveal = find
+        .ancestor(of: flow, matching: find.byType(SizeTransition))
+        .first;
+    // 分類一回來、還是零高度時，展開完露出的那一屏（這裡是全部）就建好。
+    expect(tester.getSize(reveal).height, 0);
+    final built = capsules();
+    expect(built, hasLength(labels.length));
+
+    final frames = <String>[];
+    double? firstVisibleExtent;
+    var previousHeight = 0.0;
+    var played = false;
+    for (var frame = 0; frame < 30; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final height = tester.getSize(reveal).height;
+      final factor = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+      frames.add(
+        'frame=$frame height=${height.toStringAsFixed(2)} '
+        'factor=${factor.toStringAsFixed(3)}',
+      );
+      // 播的每一幀都是同一批膠囊，沒有新建、沒有拿掉。
+      expect(capsules(), built, reason: frames.join('\n'));
+      expect(height, greaterThanOrEqualTo(previousHeight - 0.1));
+      previousHeight = height;
+      if (height <= 0.1) continue;
+      played = true;
+      firstVisibleExtent ??= tester.getSize(flow).height;
+      if (factor < 1) {
+        expect(
+          tester.getSize(flow).height,
+          closeTo(firstVisibleExtent, 0.5),
+          reason: frames.join('\n'),
+        );
+      }
+    }
+    expect(played, isTrue, reason: frames.join('\n'));
+    await tester.pumpAndSettle();
+    expect(capsules(), built);
+  });
+
+  testWidgets('categories read again while expanded are built before the '
+      'reveal plays again', (tester) async {
+    final sources = StreamController<List<BookSource>>();
+    addTearDown(sources.close);
+    BookSource source(String explore) => BookSource(
+      bookSourceUrl: 'https://s.example',
+      bookSourceName: '書源甲',
+      exploreUrl: explore,
+    );
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao.stream(sources.stream),
+      kindsLoader: (url, {source}) async => [
+        for (var i = 0; i < 12; i++)
+          ExploreKind(
+            title: url == 'https://s.example/new' ? '新分類$i' : '分類$i',
+            url: '$url/$i',
+          ),
+      ],
+    );
+    addTearDown(provider.dispose);
+    sources.add([source('https://s.example/explore')]);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('書源甲'));
+    await tester.pumpAndSettle();
+    expect(find.text('分類0'), findsOneWidget);
+
+    // 書源的發現網址改了：分類重新讀，新的一份第一屏建好才從頭播。
+    sources.add([source('https://s.example/new')]);
+    Set<Element> capsules() => {
+      for (final element in find.byType(GlassCapsule).evaluate())
+        if ((element.widget as GlassCapsule).label.startsWith('新分類')) element,
+    };
+    final frames = <String>[];
+    Set<Element>? built;
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final now = capsules();
+      if (now.isEmpty) continue;
+      final reveal = find
+          .ancestor(
+            of: find.byType(LazyLegadoExploreKindFlow),
+            matching: find.byType(SizeTransition),
+          )
+          .first;
+      final factor = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+      frames.add('frame=$frame factor=$factor built=${now.length}');
+      if (built == null) {
+        expect(factor, 0, reason: frames.join('\n'));
+        built = now;
+      }
+      expect(now, built, reason: frames.join('\n'));
+    }
+    expect(built, hasLength(12), reason: frames.join('\n'));
+    await tester.pumpAndSettle();
+    expect(find.text('新分類0'), findsOneWidget);
+    expect(find.text('分類0'), findsNothing);
+  });
+
+  testWidgets('lazy category rows keep the measured Legado line breaks', (
+    tester,
+  ) async {
+    final kinds = [
+      for (var index = 0; index < labels.length; index++)
+        ExploreKind(title: labels[index], url: 'https://k$index.example'),
+    ];
+
+    Future<({List<double> positions, double height, double initialHeight})>
+    categoryLayout({required bool lazy}) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final Widget categories = lazy
+          ? Builder(
+              builder: (context) => LazyLegadoExploreKindFlow(
+                kinds: kinds,
+                scrollController: controller,
+                tint: Colors.black,
+                errorColor: Colors.red,
+                measureLabelWidth: (label) =>
+                    GlassCapsule.measuredLabelWidth(context, label),
+                onOpen: (_) {},
+                onError: (_) {},
+              ),
+            )
+          : LegadoExploreKindFlow(
+              styles: [for (final _ in kinds) FlexChildStyle.defaultStyle],
+              children: [
+                for (final kind in kinds)
+                  GlassCapsule(
+                    label: kind.title,
+                    maxLines: kind.title.characters.length == 2 ? 1 : 2,
+                    translate: false,
+                    blur: false,
+                    tint: Colors.black,
+                  ),
+              ],
+            );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: controller,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SizedBox(width: 398, child: categories),
+              ),
+            ),
+          ),
+        ),
+      );
+      final initialHeight = lazy
+          ? tester.getSize(find.byType(LazyLegadoExploreKindFlow)).height
+          : 0.0;
+      await tester.pumpAndSettle();
+      final firstTop = tester.getTopLeft(find.text(labels.first)).dy;
+      final positions = [
+        for (final label in labels)
+          tester.getTopLeft(find.text(label)).dy - firstTop,
+      ];
+      final height = tester
+          .getSize(
+            lazy
+                ? find.byType(LazyLegadoExploreKindFlow)
+                : find.byType(LegadoExploreKindFlow),
+          )
+          .height;
+      await tester.pumpWidget(const SizedBox.shrink());
+      return (
+        positions: positions,
+        height: height,
+        initialHeight: initialHeight,
+      );
+    }
+
+    final baseline = await categoryLayout(lazy: false);
+    final lazy = await categoryLayout(lazy: true);
+    final baselineRows = <int>[];
+    var previousRowTop = double.negativeInfinity;
+    for (final top in baseline.positions) {
+      if ((top - previousRowTop).abs() > 0.5) {
+        baselineRows.add(1);
+        previousRowTop = top;
+      } else {
+        baselineRows[baselineRows.length - 1]++;
+      }
+    }
+    expect(baselineRows, [5, 4, 4, 4, 4, 2]);
+    expect(baseline.positions.take(5), everyElement(0));
+    expect(baseline.positions[5], greaterThan(0));
+    expect(lazy.height, closeTo(baseline.height, 0.5));
+    expect(lazy.initialHeight, greaterThan(GlassCapsule.height * 4));
+    for (var index = 0; index < labels.length; index++) {
+      expect(
+        lazy.positions[index],
+        closeTo(baseline.positions[index], 0.5),
+        reason: labels[index],
+      );
+    }
+  });
+
+  testWidgets(
+    'lazy rows preserve percentage widths and reflow at system scale',
+    (tester) async {
+      const percentStyle = FlexChildStyle(
+        layoutFlexGrow: 1,
+        layoutFlexBasisPercent: 0.4,
+      );
+      final kinds = [
+        const ExploreKind(title: '全部', style: percentStyle),
+        const ExploreKind(title: '男点击', style: percentStyle),
+        const ExploreKind(title: '女点击'),
+        const ExploreKind(title: '收藏榜'),
+        const ExploreKind(title: '推荐榜'),
+        const ExploreKind(title: '玄幻奇幻'),
+        const ExploreKind(title: '武侠仙侠'),
+        const ExploreKind(title: '都市生活'),
+      ];
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final measuredLabels = <String>[];
+
+      Widget buildFlow({
+        required bool lazy,
+        required double textScale,
+      }) => MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: Builder(
+              builder: (scaledContext) => Scaffold(
+                body: SingleChildScrollView(
+                  controller: controller,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SizedBox(
+                      width: 398,
+                      child: lazy
+                          ? LazyLegadoExploreKindFlow(
+                              kinds: kinds,
+                              scrollController: controller,
+                              tint: Colors.black,
+                              errorColor: Colors.red,
+                              measureLabelWidth: (label) {
+                                measuredLabels.add(label);
+                                return GlassCapsule.measuredLabelWidth(
+                                  scaledContext,
+                                  label,
+                                );
+                              },
+                              onOpen: (_) {},
+                              onError: (_) {},
+                            )
+                          : LegadoExploreKindFlow(
+                              styles: [
+                                for (final kind in kinds) kind.effectiveStyle,
+                              ],
+                              minimumWidths: [
+                                for (final kind in kinds)
+                                  if (kind.title.characters.length == 2)
+                                    GlassCapsule.preferredLabelWidth(
+                                      scaledContext,
+                                      kind.title,
+                                    )
+                                  else
+                                    null,
+                              ],
+                              children: [
+                                for (final kind in kinds)
+                                  GlassCapsule(
+                                    label: kind.title,
+                                    maxLines: kind.title.characters.length == 2
+                                        ? 1
+                                        : 2,
+                                    contentRise:
+                                        RegExp(
+                                          r'^\p{Script=Han}{2}$',
+                                          unicode: true,
+                                        ).hasMatch(kind.title)
+                                        ? (MediaQuery.textScalerOf(
+                                                    scaledContext,
+                                                  ).scale(
+                                                    AppTextStyles
+                                                        .uiSm
+                                                        .fontSize!,
+                                                  ) /
+                                                  16)
+                                              .clamp(
+                                                0.0,
+                                                GlassCapsule.verticalPadding,
+                                              )
+                                        : 0,
+                                    translate: false,
+                                    blur: false,
+                                    tint: Colors.black,
+                                  ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Future<List<double>> positions() async {
+        final firstTop = tester.getTopLeft(find.text(kinds.first.title)).dy;
+        return [
+          for (final kind in kinds)
+            tester.getTopLeft(find.text(kind.title)).dy - firstTop,
+        ];
+      }
+
+      await tester.pumpWidget(buildFlow(lazy: true, textScale: 1));
+      await tester.pumpAndSettle();
+      final regularScale = await positions();
+      expect(measuredLabels, contains('全部'));
+      expect(measuredLabels, isNot(contains('男点击')));
+
+      measuredLabels.clear();
+      await tester.pumpWidget(buildFlow(lazy: true, textScale: 1.6));
+      await tester.pumpAndSettle();
+      final scaledLazy = await positions();
+      expect(
+        List.generate(
+          kinds.length,
+          (index) => index,
+        ).any((index) => (scaledLazy[index] - regularScale[index]).abs() > 1),
+        isTrue,
+      );
+      expect(measuredLabels, contains('全部'));
+      expect(measuredLabels, isNot(contains('男点击')));
+
+      await tester.pumpWidget(buildFlow(lazy: false, textScale: 1.6));
+      await tester.pumpAndSettle();
+      final scaledBaseline = await positions();
+      for (var index = 0; index < kinds.length; index++) {
+        expect(
+          scaledLazy[index],
+          closeTo(scaledBaseline[index], 0.5),
+          reason: kinds[index].title,
+        );
+      }
+    },
+  );
+
+  testWidgets('without a record the source list is blank, then fades in', (
     tester,
   ) async {
     final sources = StreamController<List<BookSource>>();
@@ -157,7 +1046,14 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(SkeletonLine), findsWidgets);
+    // 沒有上次的紀錄：不知道有幾個書源，不畫列。
+    expect(
+      find.descendant(
+        of: find.byType(ExploreSourceListSkeleton),
+        matching: find.byType(GroupedSliceItem),
+      ),
+      findsNothing,
+    );
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     sources.add([
@@ -169,10 +1065,10 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(find.text('書源甲'), findsOneWidget);
-    expect(find.byType(SkeletonLine), findsNothing);
+    expect(find.byType(ExploreSourceListSkeleton), findsNothing);
   });
 
-  testWidgets('發現先沿用上次書源數，資料回來再按真實數量與名稱排骨架', (tester) async {
+  testWidgets('發現照上次書源數畫列，資料回來不變形直接換成內容', (tester) async {
     await getIt<SharedPreferences>().setString(
       'explore_filter_bar',
       '{"all":2,"groups":[]}',
@@ -220,18 +1116,19 @@ void main() {
           exploreUrl: '/explore',
         ),
     ]);
-    await tester.pump();
-    await tester.pump();
-    // 資料到齊但換場未播完的這一幀，骨架已改成真正的三列。
-    expect(provider.skeletonSourceCount, 3);
-    expect(
-      find.descendant(of: skeleton, matching: find.byType(GroupedSliceItem)),
-      findsNWidgets(3),
-    );
-    expect(
-      find.descendant(of: skeleton, matching: find.byType(SkeletonShapes)),
-      findsNWidgets(3),
-    );
+    // 換場播完前骨架一直是上次的兩列，名稱留白。
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (skeleton.evaluate().isEmpty) break;
+      expect(
+        find.descendant(of: skeleton, matching: find.byType(GroupedSliceItem)),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(of: skeleton, matching: find.byType(SkeletonShapes)),
+        findsNothing,
+      );
+    }
     await tester.pumpAndSettle();
     expect(find.text('書源0'), findsOneWidget);
     expect(find.text('書源2'), findsOneWidget);
@@ -308,14 +1205,13 @@ void main() {
   final groupButton = find.byTooltip('分組');
 
   /// 頁首的鈕一直在，沒有東西可選時灰掉（ADR 0059）。
-  bool enabled(WidgetTester tester, Finder button) => tester
-      .widget<GlassMenuButton<dynamic>>(
-        find.ancestor(
-          of: button,
-          matching: find.byWidgetPredicate((w) => w is GlassMenuButton),
-        ),
-      )
-      .enabled;
+  bool enabled(WidgetTester tester, Finder button) =>
+      tester
+          .widget<GlassIconButton>(
+            find.ancestor(of: button, matching: find.byType(GlassIconButton)),
+          )
+          .onPressed !=
+      null;
 
   group('group button', () {
     testWidgets('is in place from the first frame when groups were seen', (
@@ -434,16 +1330,16 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await pick('乙　1');
+      await pick('乙');
       expect(provider.selectedGroup, '乙');
       expect(find.text('書源乙'), findsOneWidget);
       expect(find.text('書源0'), findsNothing);
 
-      // 分組在 provider 裡是切換語意；從選單再點一次已選的不會取消。
-      await pick('乙　1');
+      // 面板再點一次已選的分組後關閉，篩選仍保留。
+      await pick('乙');
       expect(provider.selectedGroup, '乙');
 
-      await pick('全部　4');
+      await pick('全部・小說源');
       expect(provider.selectedGroup, isNull);
       expect(find.text('書源0'), findsOneWidget);
     });
@@ -471,12 +1367,11 @@ void main() {
 
       await tester.tap(groupButton);
       await tester.pumpAndSettle();
-      // 選單開著時書源讀完，「乙」已經沒有了；選單裡還留著舊的那一項。
+      // 面板開著時書源讀完，「乙」已經沒有了；面板跟著最新資料更新。
       sources.add(groupedSources());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('乙　1'));
-      await tester.pumpAndSettle();
 
+      expect(find.text('乙'), findsNothing);
       expect(provider.selectedGroup, isNull);
       expect(find.text('書源0'), findsOneWidget);
     });
@@ -521,10 +1416,10 @@ void main() {
       await tester.pumpAndSettle();
       bool row(String label) =>
           tester
-              .widget<InkWell>(
+              .widget<PressInk>(
                 find.ancestor(
                   of: find.textContaining(label),
-                  matching: find.byType(InkWell),
+                  matching: find.byType(PressInk),
                 ),
               )
               .onTap !=
@@ -836,10 +1731,10 @@ void main() {
 
     bool enabled(WidgetTester tester, String label) =>
         tester
-            .widget<InkWell>(
+            .widget<PressInk>(
               find.ancestor(
                 of: find.text(label),
-                matching: find.byType(InkWell),
+                matching: find.byType(PressInk),
               ),
             )
             .onTap !=
@@ -883,5 +1778,124 @@ void main() {
       expect(find.byType(SourceLoginPage), findsOneWidget);
       expect(find.text('登入 · 書源甲'), findsOneWidget);
     });
+  });
+
+  testWidgets('category capsules stay 34 tall and reach 42, half the gap '
+      'between two rows each', (tester) async {
+    final kinds = [
+      for (var index = 0; index < 40; index++)
+        ExploreKind(title: '分類${index + 10}', url: 'https://k$index.example'),
+    ];
+    final opened = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Builder(
+                builder: (context) => LazyLegadoExploreKindFlow(
+                  kinds: kinds,
+                  scrollController: ScrollController(),
+                  tint: Colors.black,
+                  errorColor: Colors.red,
+                  measureLabelWidth: (label) =>
+                      GlassCapsule.measuredLabelWidth(context, label),
+                  onOpen: (kind) => opened.add(kind.title),
+                  onError: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 第二列的第一顆：上面隔 8、下面也隔 8（有第三列）。
+    final capsules = find.byType(GlassCapsule);
+    final rows = <double>{
+      for (final element in capsules.evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    }.toList()..sort();
+    expect(rows.length, greaterThan(2));
+    final second = capsules.evaluate().firstWhere(
+      (e) => tester.getTopLeft(find.byWidget(e.widget)).dy == rows[1],
+    );
+    final capsule = find.byWidget(second.widget);
+    final rect = tester.getRect(capsule);
+    expect(rect.height, GlassCapsule.height, reason: '看得到的高度不動');
+
+    final far = reach(tester, rect, capsule, max: 8);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
+  });
+
+  testWidgets('expanding the same categories again reuses their rows', (
+    tester,
+  ) async {
+    final kinds = [
+      for (var index = 0; index < 40; index++)
+        ExploreKind(title: '分類${index + 10}', url: 'https://k$index.example'),
+    ];
+    final layouts = ExploreKindLayouts();
+    var measured = 0;
+    Future<void> expand(List<ExploreKind> kinds, {double width = 360}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Center(
+                child: SizedBox(
+                  width: width,
+                  child: Builder(
+                    builder: (context) => LazyLegadoExploreKindFlow(
+                      kinds: kinds,
+                      scrollController: ScrollController(),
+                      layouts: layouts,
+                      layoutKey: 'https://s.example',
+                      tint: Colors.black,
+                      errorColor: Colors.red,
+                      measureLabelWidth: (label) {
+                        measured++;
+                        return GlassCapsule.measuredLabelWidth(context, label);
+                      },
+                      onOpen: (_) {},
+                      onError: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await expand(kinds);
+    final first = measured;
+    expect(first, greaterThan(0));
+    final rows = <double>{
+      for (final element in find.byType(GlassCapsule).evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    };
+
+    // 同一份分類、同樣的寬度：直接用排好的列，不再量字、分列。
+    await expand(kinds);
+    expect(measured, first);
+    expect({
+      for (final element in find.byType(GlassCapsule).evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    }, rows);
+
+    // 寬度變了、或分類重新整理成另一份清單，就重排。
+    await expand(kinds, width: 300);
+    final narrower = measured;
+    expect(narrower, greaterThan(first));
+    await expand([...kinds], width: 300);
+    expect(measured, greaterThan(narrower));
   });
 }

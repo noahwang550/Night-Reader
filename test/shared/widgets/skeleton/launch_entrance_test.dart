@@ -15,6 +15,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 import '../../../support/glass_motion.dart';
 
+import 'package:night_reader/shared/theme/app_tokens.dart';
+
 void main() {
   var leftTaps = 0;
   var finished = 0;
@@ -29,15 +31,18 @@ void main() {
   /// 像主頁：頁首左右各一顆玻璃按鈕，內容是書架的骨架換場。
   Widget host({
     required bool loading,
+    Brightness brightness = Brightness.light,
+    bool extendBody = false,
     Widget? later,
     CoverWait? waitForCovers,
     Future<void> Function()? prepared,
   }) => MaterialApp(
-    theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    theme: buildAppTheme(AppStyle.paper, brightness),
     home: LaunchEntrance(
       onFinished: () => finished++,
       prepared: prepared,
       child: Scaffold(
+        extendBody: extendBody,
         appBar: GlassNavHeader(
           morph: true,
           title: '書架',
@@ -111,8 +116,8 @@ void main() {
   /// 半），或呼吸收住後才拍圖。
   final untilCrossfade =
       (LaunchEntranceMotion.idle * 2 +
-                  LaunchEntranceMotion.pause +
-                  LaunchEntranceMotion.breathCycle * 1.5)
+                  AppMotion.launchBreathPause +
+                  AppMotion.launchBreathCycle * 1.5)
               .inMilliseconds ~/
           16 +
       40;
@@ -137,22 +142,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
   }
 
-  /// 一格一格推進，直到換場開始（最多 [frames] 格）；回傳推進了幾格。
-  Future<int> pumpUntilCrossfading(WidgetTester tester, {int? frames}) async {
-    frames ??= untilCrossfade;
-    for (var i = 0; i < frames; i++) {
+  /// 一格一格推進，直到換場開始（最多 [untilCrossfade] 格）；回傳推進了幾格。
+  Future<int> pumpUntilCrossfading(WidgetTester tester) async {
+    for (var i = 0; i < untilCrossfade; i++) {
       if (crossfading(tester)) return i;
       await frame(tester);
     }
-    return frames;
+    return untilCrossfade;
   }
 
-  /// 一格一格推進到進場結束（最多 [frames] 格）。
-  Future<void> pumpUntilFinished(
-    WidgetTester tester, {
-    int frames = 300,
-  }) async {
-    for (var i = 0; i < frames && finished == 0; i++) {
+  /// 一格一格推進到進場結束（最多 300 格）。
+  Future<void> pumpUntilFinished(WidgetTester tester) async {
+    for (var i = 0; i < 300 && finished == 0; i++) {
       await frame(tester);
     }
     await tester.pump();
@@ -189,6 +190,85 @@ void main() {
     expect(buttonSkeleton(tester, Icons.menu), 0);
     expect(paintedGlass(tester), 0, reason: '玻璃還沒畫、不取樣背景');
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('進場時分頁列與搜尋鈕的骨架不透底，換好後照玻璃設定（${brightness.name}）', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      final under = ValueNotifier<Color>(Colors.black);
+      addTearDown(under.dispose);
+      await tester.pumpWidget(
+        host(
+          loading: true,
+          brightness: brightness,
+          extendBody: true,
+          later: ValueListenableBuilder<Color>(
+            valueListenable: under,
+            builder: (_, color, _) =>
+                SizedBox.expand(child: ColoredBox(color: color)),
+          ),
+        ),
+      );
+      final buttons = find.descendant(
+        of: find.byType(FloatingTabBar),
+        matching: find.byType(LaunchSkeleton),
+      );
+      final bar = tester.getRect(buttons.first);
+      final search = tester.getRect(buttons.last);
+
+      Future<double> checkSkeleton() async {
+        under.value = Colors.white;
+        await tester.pump();
+        under.value = Colors.black;
+        await tester.pump();
+        expect(bar.right, lessThan(search.left));
+        for (final button in [buttons.first, buttons.last]) {
+          final widget = tester.widget<LaunchSkeleton>(button);
+          expect(widget.backdrop!.a, 1);
+          final backdrop = find.descendant(
+            of: button,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is DecoratedBox &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).color == widget.backdrop &&
+                  (w.decoration as BoxDecoration).borderRadius ==
+                      widget.borderRadius,
+            ),
+          );
+          expect(tester.getRect(backdrop), tester.getRect(button));
+        }
+        final tab = find.descendant(
+          of: buttons.first,
+          matching: find.byType(SkeletonBox),
+        );
+        expect(tester.getRect(tab).contains(bar.center), isTrue);
+        final e = tab.evaluate().single;
+        return (e.widget as SkeletonBox).color!.a *
+            (Skeleton.phaseOf(e)
+                    ?.depthAt(bar.center.dx / 393, SkeletonLook.of(e).breath) ??
+                1);
+      }
+
+      await startGrowing(tester);
+      await tester.pump(LaunchEntranceMotion.growDuration ~/ 2);
+      final growing = await checkSkeleton();
+      await tester.pump(LaunchEntranceMotion.growDuration ~/ 2);
+      final grown = await checkSkeleton();
+      expect(growing, isNot(grown));
+      await tester.pump(LaunchEntranceMotion.idle);
+      await tester.pump(AppMotion.launchBreathPause);
+      await tester.pump(AppMotion.launchBreathCycle ~/ 4);
+      expect(await checkSkeleton(), isNot(grown));
+      motionOf(tester).revealNow();
+      await tester.pump();
+      expect(paintedGlass(tester), greaterThanOrEqualTo(2));
+    });
+  }
 
   testWidgets('starts growing only once the startup work is done, the frame '
       'after it is drawn and idle has passed', (tester) async {
@@ -307,7 +387,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 10));
     expect(motion.breathing.value, isTrue);
     await tester.pumpWidget(host(loading: false));
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(AppMotion.launchBreathPause);
     await pumpUntilCrossfading(tester);
     await tester.pump(LaunchEntranceMotion.idle);
     await tester.pumpAndSettle();

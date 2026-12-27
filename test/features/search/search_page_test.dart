@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -25,8 +27,12 @@ import 'package:night_reader/features/search/widgets/search_suggestion_view.dart
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/tap_reach.dart';
 
 /// 焦點測試只走畫面的送出回呼，不啟動書源與搜尋紀錄的非同步工作。
 class _IdleSearchProvider extends SearchProvider {
@@ -138,13 +144,13 @@ void main() {
     );
     expect(provider().historyLoaded, isFalse);
     // 還不知道有沒有紀錄時，不畫「沒有紀錄」的空頁。
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(provider().historyLoaded, isTrue);
-    expect(find.text('開始搜尋你想看的書吧'), findsOneWidget);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsOneWidget);
   });
 
   testWidgets('search history read before shows from the first frame', (
@@ -160,12 +166,50 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.text('夜雨'), findsOneWidget);
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(find.text('夜雨'), findsOneWidget);
+  });
+
+  testWidgets('長按一筆搜尋紀錄直接刪、不先問，提示的「復原」放回原本的次數', (tester) async {
+    final keywords = GetIt.instance<SearchKeywordDao>();
+    await tester.runAsync(() async {
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('星河');
+      await SearchProvider.prefetchHistory();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pump();
+
+    await tester.longPress(find.text('夜雨'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    // 沒有確認框，列已經沒了，提示給「復原」。
+    expect(find.text('刪除'), findsNothing);
+    expect(find.text('夜雨'), findsNothing);
+    expect(find.text('已刪除搜尋紀錄'), findsOneWidget);
+    expect(await tester.runAsync(() => keywords.getByWord('夜雨')), isNull);
+
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(find.text('夜雨'), findsOneWidget);
+    final restored = await tester.runAsync(() => keywords.getByWord('夜雨'));
+    expect(restored?.usage, 2);
+    await tester.pumpAndSettle();
   });
 
   /// 資料表寫入提交後，資料層在背景重讀；等它讀到這一筆。
@@ -216,7 +260,7 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
     expect(find.text('想看很刺激的'), findsOneWidget);
     await tester.pumpAndSettle();
   });
@@ -709,11 +753,279 @@ void main() {
     expect(pages, [2, 3]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  /// 用真的搜尋搜 [sources]（網址到 loader 的對照：回書單或丟錯），畫出
+  /// 搜尋頁並等結果出來。
+  Future<void> searchWith(
+    WidgetTester tester,
+    Map<String, List<SearchBook>?> sources,
+  ) async {
+    Future<List<SearchBook>> loader(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) async => sources[source.bookSourceUrl] ?? (throw Exception('連不上'));
+
+    late SearchProvider provider;
+    await tester.runAsync(() async {
+      for (final url in sources.keys) {
+        await GetIt.instance<BookSourceDao>().upsert(
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+        );
+      }
+      provider = SearchProvider(
+        entrance: Future<void>.value(),
+        searchLoader: loader,
+      );
+      await provider.ready;
+      await provider.search('夜');
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('提示條的查看與重試是 15 號字，各自點得到 44 見方，點兩顆之間分得清', (tester) async {
+    await searchWith(tester, {'https://a.example': null});
+    final view = find.widgetWithText(PlainTextAction, '查看');
+    final retry = find.widgetWithText(PlainTextAction, '重試');
+    for (final target in [view, retry]) {
+      final label = tester.widget<RichText>(
+        find.descendant(of: target, matching: find.byType(RichText)),
+      );
+      expect(label.text.style?.fontSize, 15);
+      final rect = tester.getRect(target);
+      expect(rect.height, greaterThanOrEqualTo(44));
+      expect(rect.width, greaterThanOrEqualTo(44));
+    }
+    final viewRect = tester.getRect(view);
+    final retryRect = tester.getRect(retry);
+    // 兩顆之間只隔一條短豎線，各自的點擊範圍不重疊。
+    expect(retryRect.left - viewRect.right, lessThanOrEqualTo(1));
+    expect(
+      tapReaches(tester, viewRect.centerRight - const Offset(0.5, 0), retry),
+      isFalse,
+    );
+    expect(
+      tapReaches(tester, retryRect.centerLeft + const Offset(0.5, 0), view),
+      isFalse,
+    );
+    // 條上方的留白也算點在「查看」上。
+    final above = viewRect.topCenter - const Offset(0, 4);
+    expect(tapReaches(tester, above, view), isTrue);
+    await tester.tapAt(above);
+    await tester.pumpAndSettle();
+    expect(find.text('失敗書源'), findsOneWidget);
+  });
+
+  testWidgets('失敗書源面板：重試後沒有失敗的書源時「重試」留在原位灰著', (tester) async {
+    final results = <String, List<SearchBook>?>{'https://a.example': null};
+    await searchWith(tester, results);
+    await tester.tap(find.widgetWithText(PlainTextAction, '查看'));
+    await tester.pumpAndSettle();
+    final header = find.ancestor(
+      of: find.text('失敗書源'),
+      matching: find.byType(SheetHeader),
+    );
+    final retry = find.descendant(
+      of: header,
+      matching: find.widgetWithText(PlainTextAction, '重試'),
+    );
+    expect(tester.widget<PlainTextAction>(retry).onPressed, isNotNull);
+
+    results['https://a.example'] = const [];
+    await tester.tap(retry);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('沒有可查看的失敗明細'), findsOneWidget);
+    expect(retry, findsOneWidget);
+    expect(tester.widget<PlainTextAction>(retry).onPressed, isNull);
+  });
+
+  testWidgets('提示條只排一行：字放不下時那一行可以拖，不出現刪節號', (tester) async {
+    tester.view
+      ..physicalSize = const Size(320, 700)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await searchWith(tester, {'https://a.example': null});
+
+    final label = find.ancestor(
+      of: find.text('1 個書源搜尋失敗'),
+      matching: find.byType(DragOverflowText),
+    );
+    expect(label, findsOneWidget);
+    expect(
+      find.descendant(of: label, matching: find.byType(SingleChildScrollView)),
+      findsOneWidget,
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)),
+    );
+    expect(paragraph.text.toPlainText(), isNot(contains('…')));
+    final text = paragraph.text.toPlainText();
+    final lineTops = paragraph
+        .getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        )
+        .map((box) => box.top)
+        .toSet();
+    expect(lineTops, hasLength(1));
+    // 提示條那一列的字、圖示與按鈕不超出卡片。頁首膠囊列在這個字級擠不下
+    // 是另一個問題，這裡不看。
+    tester.takeException();
+    final row = tester.renderObject<RenderFlex>(
+      find.ancestor(of: label, matching: find.byType(Row)).first,
+    );
+    var used = 0.0;
+    row.visitChildren((child) => used += (child as RenderBox).size.width);
+    expect(used, lessThanOrEqualTo(row.size.width));
+  });
+
+  testWidgets('搜尋結束換成失敗提示條時，卡片上緣對齊進度那一列', (tester) async {
+    // 在真實的非同步環境裡建：在測試本體建的話，完成通知排在假時間的佇列，
+    // 等 [done] 時送不到，這個書源會逾時被算成失敗。
+    late Completer<List<SearchBook>> slow;
+    Future<List<SearchBook>> loader(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) => source.bookSourceUrl == 'https://b.example'
+        ? slow.future
+        : Future.error(Exception('連不上'));
+    late SearchProvider provider;
+    late Future<void> done;
+    await tester.runAsync(() async {
+      slow = Completer<List<SearchBook>>();
+      for (final url in ['https://a.example', 'https://b.example']) {
+        await GetIt.instance<BookSourceDao>().upsert(
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+        );
+      }
+      provider = SearchProvider(
+        entrance: Future<void>.value(),
+        searchLoader: loader,
+      );
+      await provider.ready;
+      done = provider.search('夜');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    final progress = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('progress')),
+            matching: find.byType(Row),
+          )
+          .first,
+    );
+
+    await tester.runAsync(() async {
+      slow.complete(const []);
+      await done;
+    });
+    await tester.pumpAndSettle();
+    final bar = tester.getRect(
+      find
+          .ancestor(
+            of: find.textContaining('個書源搜尋失敗'),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    expect(find.text('1 個書源搜尋失敗'), findsOneWidget);
+    expect(bar.top, progress.top);
+    expect(bar.height, greaterThanOrEqualTo(44));
+  });
+
+  testWidgets('every source failed: only the failure bar says so', (
+    tester,
+  ) async {
+    await searchWith(tester, {
+      'https://a.example': null,
+      'https://b.example': null,
+    });
+
+    expect(find.text('2 個書源搜尋失敗'), findsOneWidget);
+    expect(find.widgetWithText(PlainTextAction, '重試'), findsOneWidget);
+    expect(find.text('找不到相關書籍'), findsNothing);
+    expect(find.text('放寬搜尋條件或搜尋範圍後再試一次。'), findsNothing);
+  });
+
+  testWidgets('some sources failed and the rest found nothing: both lines '
+      'stay', (tester) async {
+    await searchWith(tester, {
+      'https://a.example': null,
+      'https://b.example': const [],
+    });
+
+    expect(find.text('1 個書源搜尋失敗'), findsOneWidget);
+    expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
+  testWidgets('no source failed and nothing found says so without the bar', (
+    tester,
+  ) async {
+    await searchWith(tester, {'https://a.example': const []});
+
+    expect(find.textContaining('個書源搜尋失敗'), findsNothing);
+    expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
+  testWidgets('搜尋框沒有字時「搜尋」灰著，有字才能按', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    VoidCallback? searchTap() => tester
+        .widget<GlassCapsule>(find.widgetWithText(GlassCapsule, '搜尋'))
+        .onTap;
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '夜航');
+    await tester.pump();
+    expect(searchTap(), isNotNull);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(searchTap(), isNull);
+  });
+
   testWidgets('typing suggests matching history in either script', (
     tester,
   ) async {
     await tester.runAsync(
-      () => GetIt.instance<SearchKeywordDao>().saveKeyword('鬥羅大陸'),
+      () => GetIt.instance<SearchKeywordDao>().saveKeyword('鬥數星盤'),
     );
     ChineseUtils.initializeFromDictionaryData([
       for (final path in ChineseUtils.dictionaryAssetPaths)
@@ -727,22 +1039,25 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField), '斗罗');
+    await tester.enterText(find.byType(TextField), '斗数');
     await tester.pump();
     final suggestion = find.descendant(
       of: find.byType(SearchSuggestionView),
-      matching: find.text('鬥羅大陸'),
+      matching: find.text('鬥數星盤'),
     );
     expect(suggestion, findsOneWidget);
 
-    await tester.tap(suggestion);
+    final press = await tester.startGesture(tester.getCenter(suggestion));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(suggestion, findsOneWidget);
+    await press.up();
     await tester.pump();
     expect(
       Provider.of<SearchProvider>(
         tester.element(find.byType(SearchAppBar)),
         listen: false,
       ).lastSearchKey,
-      '鬥羅大陸',
+      '鬥數星盤',
     );
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
@@ -1013,6 +1328,42 @@ void main() {
 
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('進度動作和可橫滑的膠囊補到 44，邊上能點也能橫拖', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = await pumpSearch(tester);
+    provider.onSearchStart();
+    provider.onSearchSuccess([book('甲書')]);
+    await tester.pumpAndSettle();
+    final progress = find.widgetWithText(PlainTextAction, '放到背景');
+    final button = tester.getRect(progress);
+    final far = reach(tester, button, progress);
+    expect(button.height, 28);
+    expect(button.height + far.top + far.bottom, closeTo(44, 0.5));
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+
+    final sort = find.widgetWithText(GlassCapsule, '排序：相關度');
+    final rect = tester.getRect(sort);
+    expect(rect.height, 34);
+    final extent = reach(tester, rect, sort);
+    expect(extent.top, closeTo(6, 0.5));
+    expect(extent.bottom, closeTo(4, 0.5));
+    await tester.tapAt(rect.topCenter - const Offset(0, 5.9));
+    await tester.pumpAndSettle();
+    expect(find.text('相關度'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 500));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(
+      rect.bottomCenter + const Offset(0, 3.9),
+      const Offset(-100, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(sort).left, lessThan(rect.left));
+    expect(find.text('相關度'), findsNothing);
   });
 
   testWidgets('finishing fades the progress out and the toolbar in', (

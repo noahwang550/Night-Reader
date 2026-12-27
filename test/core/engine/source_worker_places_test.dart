@@ -47,6 +47,27 @@ String? _ruleJsInterruptUnavailableReason() =>
         : '這個平台的 QuickJS 函式庫沒有中斷處理（Windows 測試用的沒有匯出 '
               'JS_SetInterruptHandler），CI 的 Linux 會跑');
 
+// 同一輪搜尋的許多工作共用一個取消訊號。重複對還沒完成的 Future
+// 加回呼，工作結束了也會一直留到搜尋取消。
+class _SearchCancellation extends CancelToken {
+  int subscriptions = 0;
+
+  @override
+  Future<DioException> get whenCancel {
+    subscriptions++;
+    return super.whenCancel;
+  }
+}
+
+Future<int> _done(CancelToken _) async => 1;
+
+Future<void> _failed(CancelToken _) async => throw StateError('書源失敗');
+
+Future<String> _untilStopped(CancelToken token) async {
+  await token.whenCancel;
+  return '已停止';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -102,6 +123,42 @@ void main() {
           database: Future.value(databaseIsolate),
           cancelToken: cancelToken,
         );
+
+    test('共用取消訊號只訂閱一次，完成或失敗後才取消只會停止還在跑的工作', () async {
+      final worker = await spawn();
+      addTearDown(() => worker.kill(StateError('測試結束')));
+      final token = _SearchCancellation();
+      final first = worker.run(_untilStopped, cancelToken: token);
+      for (var i = 0; i < 10; i++) {
+        expect(await worker.run(_done, cancelToken: token), 1);
+      }
+      await expectLater(
+        worker.run(_failed, cancelToken: token),
+        throwsStateError,
+      );
+      final last = worker.run(_untilStopped, cancelToken: token);
+      token.cancel();
+      expect(await first, '已停止');
+      expect(await last, '已停止');
+      expect(token.subscriptions, 1);
+      expect(await worker.run(_done), 1);
+    });
+
+    test('上一輪已取消，工作不再送出', () async {
+      final worker = await spawn();
+      addTearDown(() => worker.kill(StateError('測試結束')));
+      final token = CancelToken()..cancel();
+      await expectLater(
+        worker.run(_done, cancelToken: token),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            '種類',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+    });
 
     /// 開一個 worker、讓它被佔住 [busy]，再結束它。
     Future<void> stopWhileHeld(Duration busy) async {
@@ -170,16 +227,15 @@ void main() {
     );
 
     test('waiting for a place can be cancelled', () async {
-      await stopWhileHeld(const Duration(seconds: 3));
+      SourceWorker.maxTemporaryWorkers = 0;
       final cancel = CancelToken();
       final next = spawn(cancelToken: cancel);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      final waited = Stopwatch()..start();
+      expect(SourceWorker.waitingForPlace, 1);
 
       cancel.cancel();
 
       await expectLater(
-        next,
+        next.timeout(Duration.zero),
         throwsA(
           isA<DioException>().having(
             (e) => e.type,
@@ -188,15 +244,12 @@ void main() {
           ),
         ),
       );
-      expect(waited.elapsed, lessThan(const Duration(seconds: 1)));
-      // 讓佔住的那條真的結束，不留給下一個測試。
-      await spawn().then((worker) => worker.kill(StateError('測試結束')));
+      expect(SourceWorker.waitingForPlace, 0);
     });
 
     // 書源校驗等名額時按停止：要立刻結束，不等到有名額才開 worker、跑完。
     test('a source check waiting for a place stops when aborted', () async {
-      await stopWhileHeld(const Duration(seconds: 3));
-      final waited = Stopwatch()..start();
+      SourceWorker.maxTemporaryWorkers = 0;
       final handle = await spawnSourceCheck(
         BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲'),
         const IsolateCheckConfig(
@@ -211,12 +264,13 @@ void main() {
         const Duration(seconds: 20),
       );
 
+      expect(SourceWorker.waitingForPlace, 1);
       handle.abort();
 
-      expect(await handle.result, isNull);
-      expect(waited.elapsed, lessThan(const Duration(seconds: 1)));
-      // 讓佔住的那條真的結束，不留給下一個測試。
-      await spawn().then((worker) => worker.kill(StateError('測試結束')));
+      expect(await handle.result.timeout(Duration.zero), isNull);
+      // 結果先回傳，等取消通知的微任務清完。
+      await Future<void>(() {});
+      expect(SourceWorker.waitingForPlace, 0);
     });
   });
 }

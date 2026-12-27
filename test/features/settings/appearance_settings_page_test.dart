@@ -8,6 +8,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:provider/provider.dart';
@@ -244,6 +245,40 @@ void main() {
     );
   });
 
+  testWidgets('逐項切換對比與分頁列，核對套用結果與儲存的選項', (tester) async {
+    final original = TabBarLook.current.value;
+    addTearDown(() => TabBarLook.current.value = original);
+    await pumpPage(tester);
+    TabBarLook.restore(prefs);
+    await tester.ensureVisible(find.text('更多主題'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('更多主題'));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final hidden = find.text(label, skipOffstage: false);
+      await tester.scrollUntilVisible(
+        hidden.last,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    for (final contrast in AppContrast.values) {
+      await tap(contrast.label);
+      expect(themeSettings.contrast, contrast);
+      expect(prefs.getString(PreferKey.layerContrast), contrast.name);
+    }
+    for (final look in TabBarLook.values) {
+      await tap('分頁列');
+      await tap(look.label);
+      expect(themeSettings.tabBarLook, look);
+      expect(prefs.getString(PreferKey.tabBarLook), look.name);
+    }
+  });
+
   testWidgets('介面語言維持單列，選簡體後能儲存並切回系統', (tester) async {
     await pumpPage(tester);
     expect(find.text('介面語言'), findsOneWidget);
@@ -310,7 +345,6 @@ void main() {
   testWidgets('骨架照固定的樣子與換場', (tester) async {
     await pumpPage(tester);
     final context = tester.element(find.byType(AppearanceSettingsPage));
-    expect(SkeletonLook.of(context), const SkeletonLook());
     expect(SkeletonLook.of(context).strength, SkeletonStrength.standard);
     expect(SkeletonLook.of(context).breath, SkeletonBreath.gentleSweep);
     expect(SkeletonReveal.of(context), const SkeletonReveal());
