@@ -228,9 +228,6 @@
     "淺色 閱讀偏好往下捲到底": {"rebuilt": 12, "painted": 275, "laidOut": 14},
     "淺色 閱讀偏好捲回頂端": {"rebuilt": 12, "painted": 648, "laidOut": 14},
     "淺色 閱讀偏好換成內容後馬上往下捲": {"rebuilt": 12, "painted": 275, "laidOut": 14},
-    "淺色 外觀與主題往下捲到底": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "淺色 外觀與主題捲回頂端": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "淺色 外觀與主題換成內容後馬上往下捲": {"rebuilt": 21, "painted": 39, "laidOut": 14},
     "淺色 關於夜讀往下捲到底": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 關於夜讀捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 關於夜讀換成內容後馬上往下捲": {"rebuilt": 12, "painted": 31, "laidOut": 14},
@@ -238,13 +235,10 @@
     "淺色 書源編輯捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 書源編輯換成內容後馬上往下捲": {"rebuilt": 12, "painted": 55, "laidOut": 14},
     "淺色 閱讀偏好從背景回來": {"static": "點下去後畫面只換一次、沒有動畫"},
-    "淺色 閱讀偏好往右拖返回我的": {"rebuilt": 79, "painted": 155, "laidOut": 21},
+    "淺色 閱讀偏好往右拖返回我的": {"rebuilt": 77, "painted": 168, "laidOut": 21},
     "深色 閱讀偏好往下捲到底": {"rebuilt": 12, "painted": 275, "laidOut": 14},
     "深色 閱讀偏好捲回頂端": {"rebuilt": 12, "painted": 648, "laidOut": 14},
     "深色 閱讀偏好換成內容後馬上往下捲": {"rebuilt": 12, "painted": 275, "laidOut": 14},
-    "深色 外觀與主題往下捲到底": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "深色 外觀與主題捲回頂端": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "深色 外觀與主題換成內容後馬上往下捲": {"rebuilt": 21, "painted": 39, "laidOut": 14},
     "深色 關於夜讀往下捲到底": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 關於夜讀捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 關於夜讀換成內容後馬上往下捲": {"rebuilt": 12, "painted": 31, "laidOut": 14},
@@ -252,7 +246,7 @@
     "深色 書源編輯捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 書源編輯換成內容後馬上往下捲": {"rebuilt": 12, "painted": 55, "laidOut": 14},
     "深色 閱讀偏好從背景回來": {"static": "點下去後畫面只換一次、沒有動畫"},
-    "深色 閱讀偏好往右拖返回我的": {"rebuilt": 79, "painted": 155, "laidOut": 21}
+    "深色 閱讀偏好往右拖返回我的": {"rebuilt": 77, "painted": 168, "laidOut": 21}
   },
   "searching 60 sources while results stream in": {
     "第一輪 進搜尋頁": {"rebuilt": 222, "painted": 350, "laidOut": 120},
