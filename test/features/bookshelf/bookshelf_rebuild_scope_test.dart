@@ -145,7 +145,7 @@ void main() {
   testWidgets('switching the sort mode rebuilds the new list once, then '
       'cross-fades it without rebuilding', (tester) async {
     final provider = await launch(tester);
-    await tester.tap(find.byTooltip('整理書架').last);
+    await tester.tap(find.byTooltip('整理').last);
     await settle(tester, const Duration(milliseconds: 600));
     await tapText(tester, '排序與篩選');
 

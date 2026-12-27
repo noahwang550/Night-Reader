@@ -203,14 +203,14 @@
     "正文連甩 8 下": {"rebuilt": 41, "painted": 153, "laidOut": 57}
   },
   "reading preferences pushed from the reader": {
-    "第一輪 閱讀器「進階」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第一輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第一輪 外觀與排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
-    "第一輪 閱讀偏好返回外觀與排版": {"rebuilt": 294, "painted": 374, "laidOut": 72},
-    "第二輪 閱讀器「進階」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72},
+    "第二輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第二輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第二輪 外觀與排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
-    "第二輪 閱讀偏好返回外觀與排版": {"rebuilt": 294, "painted": 374, "laidOut": 72}
+    "第二輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第二輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72}
   },
   "replace rule import preview with 30 rules": {
     "第一輪 打開 30 條的匯入預覽": {"rebuilt": 23, "painted": 114, "laidOut": 11},

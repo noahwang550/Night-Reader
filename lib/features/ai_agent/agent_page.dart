@@ -4,8 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_agent/confirmation.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
-/// Agent 對話頁（ADR 0096／0098 P1＋P2）：讀者用自然語言說要幹嘛，模型選工具。
+/// 夜讀助手對話頁（ADR 0096／0098 P1＋P2）：讀者用自然語言說要幹嘛，模型選工具。
 /// 唯讀工具直接回話；寫入工具（[writeToolNames]）先出確認卡，按允許才執行。
 ///
 /// 模型請求 [ask] 與寫入執行 [executor] 都注入，便于測試；App 裡由浮動按鈕
@@ -16,7 +21,7 @@ class AgentPage extends StatefulWidget {
     super.key,
     required this.ask,
     this.executor,
-    this.title = 'AI Agent',
+    this.title = '夜讀助手',
   });
 
   final AgentAsk ask;
@@ -96,48 +101,104 @@ class _AgentPageState extends State<AgentPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final chrome = AppChrome.of(context);
+    final topInset = AppGlass.headerBottomOf(MediaQuery.paddingOf(context).top);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      extendBodyBehindAppBar: true,
+      backgroundColor: chrome.groupedBackground,
+      appBar: GlassNavHeader(title: widget.title),
       body: Column(
         children: [
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.fromLTRB(
+                AppGrouped.margin,
+                topInset,
+                AppGrouped.margin,
+                AppSpacing.lg,
+              ),
               children: [
                 for (final message in _messages)
-                  ListTile(
-                    title: Text(message.text),
-                    subtitle: Text(message.role),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        UiText(
+                          message.role,
+                          style: AppTextStyles.labelXs.copyWith(
+                            color: chrome.sectionText,
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        UiText(
+                          message.text,
+                          style: AppTextStyles.bodyMd.copyWith(
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 for (final card in _cards)
-                  Card(
-                    child: ListTile(
-                      title: Text('確認：${card.preview}'),
-                      // 沒接寫入執行時不顯示可按的「允許」，避免讀者按了沒反應。
-                      trailing: widget.executor == null
-                          ? const Text(
-                              '尚未開放寫入',
-                              style: TextStyle(color: Colors.grey),
-                            )
-                          : FilledButton(
-                              onPressed: () => _confirm(card),
-                              child: const Text('允許'),
+                  Container(
+                    margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    decoration: BoxDecoration(
+                      color: chrome.groupedSurface,
+                      borderRadius: BorderRadius.circular(AppGrouped.radius),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: UiText(
+                            '確認：${card.preview}',
+                            style: AppTextStyles.bodySm.copyWith(
+                              color: theme.colorScheme.onSurface,
                             ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        // 沒接寫入執行時不顯示可按的「允許」，避免讀者按了沒反應。
+                        if (widget.executor == null)
+                          UiText(
+                            '尚未開放寫入',
+                            style: AppTextStyles.bodySm.copyWith(
+                              color: chrome.sectionText,
+                            ),
+                          )
+                        else
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, AppGlass.buttonSize),
+                              tapTargetSize: MaterialTapTargetSize.padded,
+                            ),
+                            onPressed: () => _confirm(card),
+                            child: const UiText('允許'),
+                          ),
+                      ],
                     ),
                   ),
                 if (_error != null)
-                  ListTile(
-                    title: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.red),
+                  UiText(
+                    _error!,
+                    style: AppTextStyles.bodySm.copyWith(
+                      color: theme.colorScheme.error,
                     ),
                   ),
               ],
             ),
           ),
           SafeArea(
+            top: false,
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(
+                AppGrouped.margin,
+                AppSpacing.sm,
+                AppGrouped.margin,
+                AppSpacing.md,
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -150,10 +211,13 @@ class _AgentPageState extends State<AgentPage> {
                       onSubmitted: (_) => _send(),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: AppSpacing.sm),
                   FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, AppGlass.buttonSize),
+                    ),
                     onPressed: _busy ? null : _send,
-                    child: const Text('送出'),
+                    child: const UiText('送出'),
                   ),
                 ],
               ),

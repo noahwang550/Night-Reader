@@ -406,12 +406,66 @@ void main() {
       return prefs;
     }
 
-    test('預設淺色牛皮、深色素色、純黑開著', () async {
+    test('預設淺色紙墨、深色素色、純黑開著', () async {
       await register(<String, Object>{});
       final provider = ThemeSettingsProvider();
-      expect(provider.lightStyle, AppStyle.kraft);
+      expect(provider.lightStyle, AppStyle.paper);
       expect(provider.darkStyle, AppStyle.plain);
       expect(provider.pureBlack, isTrue);
+    });
+
+    test('三套預設主題各自對應的深淺、風格與純黑', () {
+      expect(AppThemePreset.values.map((p) => p.label), ['紙墨', '夜墨', '純黑']);
+      expect(
+        AppThemePreset.paper.matches(
+          brightness: Brightness.light,
+          style: AppStyle.paper,
+          isPureBlack: false,
+        ),
+        isTrue,
+      );
+      expect(
+        AppThemePreset.night.matches(
+          brightness: Brightness.dark,
+          style: AppStyle.paper,
+          isPureBlack: false,
+        ),
+        isTrue,
+      );
+      expect(
+        AppThemePreset.night.matches(
+          brightness: Brightness.dark,
+          style: AppStyle.paper,
+          isPureBlack: true,
+        ),
+        isFalse,
+      );
+      expect(
+        AppThemePreset.black.matches(
+          brightness: Brightness.dark,
+          style: AppStyle.kraft,
+          isPureBlack: true,
+        ),
+        isTrue,
+      );
+      expect(
+        AppThemePreset.paper.matches(
+          brightness: Brightness.light,
+          style: AppStyle.kraft,
+          isPureBlack: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('推薦強調色有五個，其餘仍在 AppAccent.values 裡', () {
+      expect(AppAccent.recommended, hasLength(5));
+      expect(AppAccent.recommended.toSet(), hasLength(5));
+      expect(AppAccent.recommended.every(AppAccent.values.contains), isTrue);
+      expect(
+        AppAccent.values.length,
+        greaterThan(AppAccent.recommended.length),
+      );
     });
 
     test('淺色與深色各自保存，改一邊不動另一邊', () async {
@@ -435,7 +489,7 @@ void main() {
     test('正文沒選過時跟介面風格；選過就分開，淺色、深色各自保存', () async {
       final prefs = await register(<String, Object>{});
       final provider = ThemeSettingsProvider();
-      expect(provider.textStyleFor(Brightness.light), AppStyle.kraft);
+      expect(provider.textStyleFor(Brightness.light), AppStyle.paper);
       provider.setStyle(Brightness.light, AppStyle.tea);
       expect(
         provider.textStyleFor(Brightness.light),

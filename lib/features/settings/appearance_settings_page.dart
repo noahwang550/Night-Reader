@@ -23,69 +23,90 @@ import 'package:provider/provider.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
-/// 外觀與主題：淺色與深色各用的介面風格、深色用純黑、對比、強調色、深淺、
+/// 外觀與主題：預設主題（紙墨／夜墨／純黑）、推薦強調色與「更多顏色」、
+/// 「更多主題」（淺色與深色各用的介面風格、深色用純黑、對比、深淺）、
 /// 玻璃效果、換頁動畫、分頁列與介面字型。當下深淺用的介面風格決定 App 介面
-/// 與閱讀選單的配色；正文另選時在閱讀器的「外觀與排版」選。
+/// 與閱讀選單的配色；正文另選時在閱讀器的「排版」選。
 /// 載入骨架的深淺、呼吸與換場不給選，固定用 `SkeletonLook`、
 /// `SkeletonReveal` 的預設。
-class AppearanceSettingsPage extends StatelessWidget {
+class AppearanceSettingsPage extends StatefulWidget {
   const AppearanceSettingsPage({super.key});
+
+  @override
+  State<AppearanceSettingsPage> createState() => _AppearanceSettingsPageState();
+}
+
+class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
+  /// 「更多主題」展開時才畫六種風格、純黑、對比與深淺，預設只露三套主題。
+  bool _showMoreThemes = false;
 
   @override
   Widget build(BuildContext context) {
     final themeSettings = context.watch<ThemeSettingsProvider>();
     final appSettings = context.watch<SettingsProvider>();
+    final brightness = Theme.of(context).brightness;
+    final selectedStyle = themeSettings.styleFor(brightness);
+    AppThemePreset? currentPreset;
+    for (final preset in AppThemePreset.values) {
+      if (preset.matches(
+        brightness: brightness,
+        style: selectedStyle,
+        isPureBlack: themeSettings.pureBlack,
+      )) {
+        currentPreset = preset;
+        break;
+      }
+    }
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: '外觀與主題'),
       body: GroupedListView(
         children: [
           GroupedSection(
-            children: [_styleGrid(context, themeSettings, Brightness.light)],
-          ),
-          GroupedSection(
             children: [
-              _styleGrid(context, themeSettings, Brightness.dark),
-              _pureBlackRow(context, themeSettings),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              GroupedLabeledRow(
-                label: '對比',
-                child: GlassSegmented<AppContrast>(
-                  expand: false,
-                  segments: [
-                    for (final contrast in AppContrast.values)
-                      GlassSegment(contrast, contrast.label),
-                  ],
-                  selected: themeSettings.contrast,
-                  // 和風格、純黑一樣，新配色從點擊處暈開；暈開中點回目前那一段
-                  // 就取消記下的那一次。
-                  onChanged: (contrast) => ThemeRevealScope.of(context)
-                      .run(change: () => themeSettings.setContrast(contrast)),
-                  onReselected: (contrast) =>
-                      ThemeRevealScope.of(context)
-                          .run(current: true, change: () {}),
+              GroupedContent(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: _PresetGrid(
+                  selected: currentPreset,
+                  accent: themeSettings.accent,
+                  onSelected: (preset) => _setPreset(
+                    context,
+                    themeSettings,
+                    appSettings,
+                    preset,
+                    selected: preset == currentPreset,
+                  ),
                 ),
               ),
             ],
           ),
           GroupedSection(
             children: [
+              GroupedContent(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                ),
+                child: _AccentChoices(
+                  brightness: brightness,
+                  accent: themeSettings.accent,
+                  onSelected: (accent) => ThemeRevealScope.of(context).run(
+                    current: accent == themeSettings.accent,
+                    change: () => themeSettings.setAccent(accent),
+                  ),
+                ),
+              ),
               Builder(
                 builder: (rowContext) => GroupedRow(
-                  title: '強調色',
+                  title: '更多顏色',
                   value: themeSettings.accent.label,
-                  trailing: SizedBox.square(
-                    dimension: 18,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
                   showChevron: false,
                   onTap: () => _pickAccent(rowContext, themeSettings),
                 ),
@@ -94,25 +115,69 @@ class AppearanceSettingsPage extends StatelessWidget {
           ),
           GroupedSection(
             children: [
-              for (final (mode, label) in const [
-                (ThemeMode.system, '跟隨系統'),
-                (ThemeMode.light, '淺色'),
-                (ThemeMode.dark, '深色'),
-              ])
-                GroupedCheckRow(
-                  title: label,
-                  selected: appSettings.themeMode == mode,
-                  onTap: () => ThemeRevealScope.of(context).run(
-                    current: appSettings.themeMode == mode,
-                    change: () => appSettings.setThemeMode(mode),
-                  ),
-                ),
+              GroupedRow(
+                title: '更多主題',
+                value: _showMoreThemes ? '收起' : '展開',
+                onTap: () => setState(() => _showMoreThemes = !_showMoreThemes),
+              ),
             ],
           ),
+          if (_showMoreThemes) ...[
+            GroupedSection(
+              children: [
+                for (final (mode, label) in const [
+                  (ThemeMode.system, '跟隨系統'),
+                  (ThemeMode.light, '淺色'),
+                  (ThemeMode.dark, '深色'),
+                ])
+                  GroupedCheckRow(
+                    title: label,
+                    selected: appSettings.themeMode == mode,
+                    onTap: () => ThemeRevealScope.of(context).run(
+                      current: appSettings.themeMode == mode,
+                      change: () => appSettings.setThemeMode(mode),
+                    ),
+                  ),
+              ],
+            ),
+            GroupedSection(
+              children: [_styleGrid(context, themeSettings, Brightness.light)],
+            ),
+            GroupedSection(
+              children: [
+                _styleGrid(context, themeSettings, Brightness.dark),
+                _pureBlackRow(context, themeSettings),
+              ],
+            ),
+            GroupedSection(
+              children: [
+                GroupedLabeledRow(
+                  label: '對比',
+                  child: GlassSegmented<AppContrast>(
+                    expand: false,
+                    segments: [
+                      for (final contrast in AppContrast.values)
+                        GlassSegment(contrast, contrast.label),
+                    ],
+                    selected: themeSettings.contrast,
+                    // 和風格、純黑一樣，新配色從點擊處暈開；暈開中點回目前那一段
+                    // 就取消記下的那一次。
+                    onChanged: (contrast) => ThemeRevealScope.of(context)
+                        .run(change: () => themeSettings.setContrast(contrast)),
+                    onReselected: (contrast) =>
+                        ThemeRevealScope.of(context)
+                            .run(current: true, change: () {}),
+                  ),
+                ),
+              ],
+            ),
+          ],
           GroupedSection(
             children: [
-              GroupedContent(
+              GroupedLabeledRow(
+                label: '玻璃效果',
                 child: GlassSegmented<GlassStrength>(
+                  expand: false,
                   segments: [
                     for (final strength in GlassStrength.values)
                       GlassSegment(strength, strength.label),
@@ -312,6 +377,270 @@ Future<void> _pickAccent(
 /// 風格卡：每個風格一張直式小書頁，全部排成一排，顯示各風格在
 /// [brightness] 下的樣子（深色含純黑）。淺色、深色各一排，一頁放得下兩排
 /// 與下面的強調色、深淺與玻璃效果。
+/// 套用一套預設主題：同時換深淺、風格與深色純黑。舊偏好值不動，
+/// 只寫進原本的 key（themeMode、lightStyle／darkStyle、pureBlack）。
+void _setPreset(
+  BuildContext context,
+  ThemeSettingsProvider themeSettings,
+  SettingsProvider appSettings,
+  AppThemePreset preset, {
+  required bool selected,
+}) {
+  ThemeRevealScope.of(context).run(
+    current: selected,
+    change: () {
+      if (selected) return;
+      appSettings.setThemeMode(
+        preset.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
+      );
+      themeSettings.setStyle(preset.brightness, preset.style);
+      if (preset.brightness == Brightness.dark) {
+        themeSettings.setPureBlack(preset.pureBlack);
+      }
+    },
+  );
+}
+
+/// 外觀頁最上面的三套預設主題卡片；骨架照同一份三欄排。
+class _PresetGrid extends StatelessWidget implements GroupedSkeletonItem {
+  const _PresetGrid({
+    required this.selected,
+    required this.accent,
+    required this.onSelected,
+  });
+
+  final AppThemePreset? selected;
+  final AppAccent accent;
+  final ValueChanged<AppThemePreset> onSelected;
+
+  static const double _columnGap = AppSpacing.md;
+  static const double maxCardWidth = 92;
+
+  static double _cardWidth(double width) => math.min(
+    (width - _columnGap * (AppThemePreset.values.length - 1)) /
+        AppThemePreset.values.length,
+    maxCardWidth,
+  );
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    final cardWidth = _cardWidth(width);
+    final pageHeight = cardWidth / _StyleCard.aspectRatio;
+    final rowWidth =
+        cardWidth * AppThemePreset.values.length +
+        _columnGap * (AppThemePreset.values.length - 1);
+    final start = math.max(0.0, (width - rowWidth) / 2);
+    final marks = <SkeletonShape>[];
+    var runHeight = 0.0;
+    for (final (index, preset) in AppThemePreset.values.indexed) {
+      final left = start + index * (cardWidth + _columnGap);
+      final isSelected = preset == selected;
+      marks.add(
+        SkeletonShape(
+          Rect.fromLTWH(
+            left,
+            -(isSelected ? _StyleCard.lift : 0.0),
+            cardWidth,
+            pageHeight,
+          ),
+          radius: BorderRadius.circular(6),
+        ),
+      );
+      final label = GroupedItemShape.text(
+        context,
+        preset.label,
+        style: _StyleCard.labelStyle(selected: isSelected),
+        width: cardWidth,
+        maxLines: 1,
+        textAlign: TextAlign.center,
+      ).centeredIn(cardWidth);
+      final labelTop = pageHeight + _StyleCard.labelGap;
+      marks.addAll(label.marksAt(Offset(left, labelTop)));
+      runHeight = math.max(runHeight, labelTop + label.height);
+    }
+    return GroupedItemShape(runHeight, marks: marks);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = _cardWidth(constraints.maxWidth);
+        return Wrap(
+          alignment: WrapAlignment.center,
+          spacing: _columnGap,
+          runSpacing: AppSpacing.lg,
+          children: [
+            for (final preset in AppThemePreset.values)
+              SizedBox(
+                width: width,
+                child: _StyleCard(
+                  label: preset.label,
+                  palette: preset.paletteFor(accent),
+                  selected: preset == selected,
+                  onTap: () => onSelected(preset),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// 五個推薦強調色的色票；其他顏色在「更多顏色」的選單裡。
+class _AccentChoices extends StatelessWidget implements GroupedSkeletonItem {
+  const _AccentChoices({
+    required this.brightness,
+    required this.accent,
+    required this.onSelected,
+  });
+
+  final Brightness brightness;
+  final AppAccent accent;
+  final ValueChanged<AppAccent> onSelected;
+
+  static const double _itemWidth = 52;
+  static const double _gap = AppSpacing.sm;
+  static const double _swatch = 28;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    final items = AppAccent.recommended.length;
+    final rowWidth = items * _itemWidth + (items - 1) * _gap;
+    final start = math.max(0.0, (width - rowWidth) / 2);
+    final marks = <SkeletonShape>[];
+    var runHeight = 0.0;
+    for (final (index, option) in AppAccent.recommended.indexed) {
+      final left = start + index * (_itemWidth + _gap);
+      final swatchLeft = left + (_itemWidth - _swatch) / 2;
+      const swatchTop = AppSpacing.xs;
+      marks.add(
+        SkeletonShape(
+          Rect.fromLTWH(swatchLeft, swatchTop, _swatch, _swatch),
+          radius: BorderRadius.circular(_swatch / 2),
+        ),
+      );
+      final label = GroupedItemShape.text(
+        context,
+        option.label,
+        style: _AccentChoice.labelStyle(selected: option == accent),
+        width: _itemWidth,
+        maxLines: 1,
+        textAlign: TextAlign.center,
+      ).centeredIn(_itemWidth);
+      const labelTop = swatchTop + _swatch + AppSpacing.xs;
+      marks.addAll(label.marksAt(Offset(left, labelTop)));
+      runHeight = math.max(runHeight, labelTop + label.height + AppSpacing.xs);
+    }
+    return GroupedItemShape(runHeight, marks: marks);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: _gap,
+      runSpacing: AppSpacing.sm,
+      children: [
+        for (final option in AppAccent.recommended)
+          _AccentChoice(
+            accent: option,
+            color:
+                option.colorFor(brightness) ??
+                Theme.of(context).colorScheme.primary,
+            selected: option == accent,
+            onTap: () => onSelected(option),
+          ),
+      ],
+    );
+  }
+}
+
+class _AccentChoice extends StatelessWidget {
+  const _AccentChoice({
+    required this.accent,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppAccent accent;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  static TextStyle labelStyle({required bool selected}) => AppTextStyles.labelSm
+      .copyWith(fontWeight: selected ? FontWeight.w600 : FontWeight.w500);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = AppChrome.of(context);
+    final checkColor =
+        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? Colors.white
+        : Colors.black;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: context.ui(accent.label),
+      onTap: onTap,
+      excludeSemantics: true,
+      child: PressScale(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: _AccentChoices._itemWidth,
+            minHeight: AppGlass.buttonSize,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: _AccentChoices._swatch,
+                  height: _AccentChoices._swatch,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: selected ? scheme.onSurface : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                  child: selected
+                      ? Icon(Icons.check_rounded, size: 15, color: checkColor)
+                      : null,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                DragOverflowText(
+                  child: UiText(
+                    accent.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: labelStyle(selected: selected).copyWith(
+                      color: selected ? scheme.onSurface : chrome.sectionText,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
   const _StyleGrid({
     required this.brightness,
@@ -392,7 +721,7 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
               SizedBox(
                 width: width,
                 child: _StyleCard(
-                  style: style,
+                  label: style.label,
                   palette: style.paletteFor(
                     brightness,
                     accent,
@@ -414,13 +743,13 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
 /// 選中時書頁浮起、加主色外框、名稱變粗。
 class _StyleCard extends StatelessWidget {
   const _StyleCard({
-    required this.style,
+    required this.label,
     required this.palette,
     required this.selected,
     required this.onTap,
   });
 
-  final AppStyle style;
+  final String label;
   final StylePalette palette;
   final bool selected;
   final VoidCallback onTap;
@@ -465,7 +794,7 @@ class _StyleCard extends StatelessWidget {
       ),
     );
     return Semantics(
-      label: context.ui(style.label),
+      label: context.ui(label),
       selected: selected,
       button: true,
       // excludeSemantics 也排除了子樹手勢的點擊動作，要在這裡補上。
@@ -506,7 +835,7 @@ class _StyleCard extends StatelessWidget {
             // 風格名稱固定一行；超出卡寬時可拖動查看，不折行或省略。
             DragOverflowText(
               child: UiText(
-                style.label,
+                label,
                 maxLines: 1,
                 softWrap: false,
                 textAlign: TextAlign.center,

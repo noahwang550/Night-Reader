@@ -66,7 +66,6 @@ class _RecommendationColdStartState extends State<RecommendationColdStart> {
       decoration: BoxDecoration(
         color: chrome.groupedSurface,
         borderRadius: AppGrouped.cardRadius,
-        border: Border.all(color: chrome.separator.withValues(alpha: 0.55)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
@@ -121,6 +120,9 @@ class _RecommendationColdStartState extends State<RecommendationColdStart> {
               alignment: Alignment.centerRight,
               child: FilledButton.icon(
                 onPressed: _canStart ? _submit : null,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, AppGlass.buttonSize),
+                ),
                 icon: widget.busy
                     ? const SizedBox(
                         width: 16,
@@ -153,24 +155,30 @@ class _GenreChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    return Material(
-      color: selected ? scheme.primaryContainer : chrome.groupedBackground,
-      shape: StadiumBorder(
-        side: BorderSide(color: selected ? scheme.primary : chrome.separator),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
-          child: UiText(
-            label,
-            style: AppTextStyles.bodySm.copyWith(
-              color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: AppGlass.buttonSize),
+      child: Material(
+        color: selected ? scheme.primaryContainer : chrome.groupedBackground,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: UiText(
+                label,
+                style: AppTextStyles.bodySm.copyWith(
+                  color: selected
+                      ? scheme.onPrimaryContainer
+                      : scheme.onSurface,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
             ),
           ),
         ),

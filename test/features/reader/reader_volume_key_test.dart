@@ -35,7 +35,7 @@ void main() {
     await rest(tester);
   }
 
-  testWidgets('從閱讀選單的「進階」打開音量鍵翻頁，返回後音量下翻頁、音量上翻回；選單開著時不攔', (tester) async {
+  testWidgets('從閱讀選單的「更多」打開音量鍵翻頁，返回後音量下翻頁、音量上翻回；選單開著時不攔', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp(prefs: const {PreferKey.readerVolumeKeyPage: false});
@@ -53,7 +53,7 @@ void main() {
     const centre = Offset(196, 420);
     await tester.tapAt(centre);
     await rest(tester);
-    await tester.tap(find.text('進階'));
+    await tester.tap(find.text('更多'));
     await rest(tester);
     expect(find.byType(ReadingSettingsPage), findsOneWidget);
     // 閱讀偏好的換頁動畫與骨架換場播完才接受拖曳。

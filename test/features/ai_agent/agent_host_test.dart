@@ -12,7 +12,7 @@ void main() {
       ),
     );
     await tester.pump(); // 讓 overlay entry 插入。
-    expect(find.byTooltip('AI Agent'), findsOneWidget);
+    expect(find.byTooltip('夜讀助手'), findsOneWidget);
   });
 
   testWidgets('the fab hides when a reader route is pushed', (tester) async {
@@ -26,7 +26,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byTooltip('AI Agent'), findsOneWidget);
+    expect(find.byTooltip('夜讀助手'), findsOneWidget);
     navigator.currentState!.push(
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: 'reader'),
@@ -34,10 +34,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('AI Agent'), findsNothing);
+    expect(find.byTooltip('夜讀助手'), findsNothing);
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(find.byTooltip('AI Agent'), findsOneWidget);
+    expect(find.byTooltip('夜讀助手'), findsOneWidget);
   });
 
   testWidgets('the fab hides when the keyboard opens', (tester) async {
@@ -51,6 +51,6 @@ void main() {
         ),
       ),
     );
-    expect(find.byTooltip('AI Agent'), findsNothing);
+    expect(find.byTooltip('夜讀助手'), findsNothing);
   });
 }

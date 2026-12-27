@@ -27,7 +27,7 @@ import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
-// 閱讀設定的各組：閱讀器內的外觀與排版面板與「閱讀偏好」頁共用，都透過
+// 閱讀設定的各組：閱讀器內的排版面板與「閱讀偏好」頁共用，都透過
 // ReaderSettingsController 讀寫，兩處行為與資料一致。
 //
 // 每一組是一個 GroupedSection，列是各自獨立的小元件：

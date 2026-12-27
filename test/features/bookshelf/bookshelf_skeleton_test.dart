@@ -199,7 +199,7 @@ void main() {
       );
       // 只比書名：列表的狀態/簡介列與網格的字數列是後來加的，各有自己的
       // 骨架高度，不屬於書名行。
-      final titleHeight = grid ? 11.0 : 15.0;
+      final titleHeight = grid ? 12.0 : 15.0;
       final authorHeight = grid ? -1.0 : 13.0;
       List<Rect> bars() => [
         for (final element

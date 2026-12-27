@@ -92,7 +92,7 @@ void main() {
     await pumpShelf(tester);
     expect(tileCover(tester), cover);
 
-    await tester.tap(find.byTooltip('整理書架'));
+    await tester.tap(find.byTooltip('整理'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('統一封面'));
     await tester.pumpAndSettle();
@@ -114,7 +114,7 @@ void main() {
     await pumpShelf(tester);
     expect(ShelfLook.mergedList.value, isFalse);
 
-    await tester.tap(find.byTooltip('整理書架'));
+    await tester.tap(find.byTooltip('整理'));
     await tester.pumpAndSettle();
     expect(find.textContaining('試用'), findsNothing);
     await tester.tap(find.text('列表併成一面'));
