@@ -49,6 +49,7 @@ final class ReaderMenuPages {
     required this._remedy,
     required this._changeSource,
     required this._showNotice,
+    required this._recheckChapter,
     required this._retire,
     required this._resume,
   });
@@ -63,6 +64,9 @@ final class ReaderMenuPages {
   final ReaderSourceRemedy _remedy;
   final ReaderChangeSource _changeSource;
   final void Function(String message) _showNotice;
+
+  /// 「更多」的「檢查本章正文」：重新檢查目前章節（不與開書背景檢查共用）。
+  final Future<void> Function() _recheckChapter;
 
   /// 換目錄（改編碼）前讓舊閱讀器停止寫進度與正文，失敗時恢復。
   final VoidCallback _retire;
@@ -114,6 +118,12 @@ final class ReaderMenuPages {
           label: '重新取得本章',
           icon: Icons.refresh_rounded,
           value: _ReaderMoreAction.refetchChapter,
+          enabled: !isLocal,
+        ),
+        AppSheetAction(
+          label: '檢查本章正文',
+          icon: Icons.fact_check_outlined,
+          value: _ReaderMoreAction.recheckChapter,
           enabled: !isLocal,
         ),
         AppSheetAction(
@@ -185,6 +195,9 @@ final class ReaderMenuPages {
       case _ReaderMoreAction.refetchChapter:
         _host.menu.dismissControls();
         await _remedy.refetchCurrentChapter();
+      case _ReaderMoreAction.recheckChapter:
+        _host.menu.dismissControls();
+        await _recheckChapter();
       case _ReaderMoreAction.reSegment:
         _host.menu.dismissControls();
         await _toggleReSegment();
@@ -610,6 +623,7 @@ enum _ReaderMoreAction {
   changeSource,
   borrowChapter,
   refetchChapter,
+  recheckChapter,
   reSegment,
   reverseToc,
   charset,

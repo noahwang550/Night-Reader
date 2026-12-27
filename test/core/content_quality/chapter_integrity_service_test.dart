@@ -819,6 +819,82 @@ void main() {
     expect(outcome.summary.kind, ContentQualityKind.wrongBook);
     expect(outcome.summary.confidence, ContentQualityConfidence.medium);
   });
+
+  test('批次重新檢查會重判舊 clean 快取、回報進度並保留原文', () async {
+    final book = _book();
+    await store(book, 3, goodChapterOne);
+    await store(book, 4, goodChapterTwo);
+    final noisy = cleanNoiseFreeChapter
+        .replaceAll('，', '\u200B，')
+        .replaceAll('。', '\u200B。');
+    await store(book, 5, wrongBookChapter);
+    // 正文換成防盜注入，但品質紀錄還是舊的 clean（模擬舊快取章節）。
+    final chapter5 = _chapter(book, 5);
+    await db.readerChapterContentDao.saveContent(
+      contentKey: ReaderChapterContentDao.contentKey(
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterUrl: chapter5.url,
+      ),
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterUrl: chapter5.url,
+      chapterIndex: 5,
+      content: noisy,
+      updatedAt: now.millisecondsSinceEpoch + 1,
+    );
+
+    final progress = <ChapterBatchCheckProgress>[];
+    final result = await service.recheckStoredChapters(
+      book,
+      onProgress: progress.add,
+    );
+
+    expect(result.cancelled, isFalse);
+    expect(result.checked, 3);
+    expect(result.total, 3);
+    expect(result.overview.abnormalCount, 1);
+    final abnormal = result.overview.items.single;
+    expect(abnormal.chapterIndex, 5);
+    expect(abnormal.kind, ContentQualityKind.antiTheft);
+    expect(abnormal.hasOriginal, isTrue);
+    expect(progress.map((p) => (p.completed, p.total)).toList(), [
+      (0, 3),
+      (1, 3),
+      (2, 3),
+      (3, 3),
+    ]);
+    final record = await db.contentQualityDao.getQualityRecord(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterIndex: 5,
+    );
+    expect(record?.kind, ContentQualityKind.antiTheft);
+    final versions = await db.contentQualityDao.getContentVersions(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+      chapterIndex: 5,
+    );
+    expect(versions.where((v) => v.role == 'original').single.content, noisy);
+  });
+
+  test('批次重新檢查可取消，保留已檢查部分的結果', () async {
+    final book = _book();
+    await store(book, 3, goodChapterOne);
+    await store(book, 4, goodChapterTwo);
+    await store(book, 5, goodChapterOne);
+    final cancel = CancelToken();
+    final result = await service.recheckStoredChapters(
+      book,
+      cancelToken: cancel,
+      onProgress: (progress) {
+        if (progress.completed == 1) cancel.cancel('stop');
+      },
+    );
+    expect(result.cancelled, isTrue);
+    expect(result.checked, 1);
+    expect(result.total, 3);
+  });
 }
 
 class _SpyContentDao extends ReaderChapterContentDao {

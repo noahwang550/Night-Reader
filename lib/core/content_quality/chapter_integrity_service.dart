@@ -46,6 +46,38 @@ class BookQualityOverview {
   bool get shouldOfferWholeBookSwitch => wrongBookCount >= 2;
 }
 
+/// 批次重新檢查已存章節的進度。
+class ChapterBatchCheckProgress {
+  const ChapterBatchCheckProgress({
+    required this.completed,
+    required this.total,
+  });
+
+  final int completed;
+  final int total;
+}
+
+/// 批次重新檢查的結果；[overview] 只列異常章節。
+class ChapterBatchCheckResult {
+  const ChapterBatchCheckResult({
+    required this.overview,
+    required this.checked,
+    required this.total,
+    required this.cancelled,
+  });
+
+  final BookQualityOverview overview;
+
+  /// 實際重新判定過的章數。
+  final int checked;
+
+  /// 可重新判定的已存章數。
+  final int total;
+
+  /// 使用者中途取消；[checked] 與 [overview] 是取消前完成的部分。
+  final bool cancelled;
+}
+
 /// 章節內容完整性的核心服務：偵測、指紋、跨書源驗證、保留原文與自動修復。
 class ChapterIntegrityService {
   /// 指紋取樣規則或快取格式改了就加版號，讓舊的受污染指紋自動重建。
@@ -1281,6 +1313,89 @@ class ChapterIntegrityService {
       totalChecked: entries.length,
       items: items.where((item) => item.isAbnormal).toList(growable: false),
       updatedAt: _now,
+    );
+  }
+
+  /// 批次重新檢查已存章節（書詳情用）：不看先前品質紀錄的快取，逐章重新判定，
+  /// 不自動覆蓋內容、不觸發跨書源網路查詢；回報進度並可中途取消。
+  Future<ChapterBatchCheckResult> recheckStoredChapters(
+    Book book, {
+    void Function(ChapterBatchCheckProgress progress)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    await _maybePurge();
+    final entries = await contentDao.getReadyEntriesByBook(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+    );
+    final inspectable = entries
+        .where(
+          (entry) => entry.content != null && entry.content!.trim().isNotEmpty,
+        )
+        .toList(growable: false);
+    final total = inspectable.length;
+    onProgress?.call(ChapterBatchCheckProgress(completed: 0, total: total));
+    final found = <int, ChapterQualitySummary>{};
+    var done = 0;
+    var cancelled = false;
+    for (final entry in inspectable) {
+      if (cancelToken?.isCancelled ?? false) {
+        cancelled = true;
+        break;
+      }
+      final chapter = BookChapter(
+        url: entry.chapterUrl,
+        title: '第 ${entry.chapterIndex + 1} 章',
+        bookUrl: entry.bookUrl,
+        index: entry.chapterIndex,
+      );
+      final outcome = await inspectChapter(
+        book: book,
+        chapter: chapter,
+        chapterIndex: entry.chapterIndex,
+        content: entry.content!,
+        allowAutoRepair: false,
+        enableCrossSource: false,
+        bypassVerificationCache: true,
+      );
+      found[entry.chapterIndex] = outcome.summary;
+      done += 1;
+      onProgress?.call(
+        ChapterBatchCheckProgress(completed: done, total: total),
+      );
+      if (done < total) {
+        if (cancelToken?.isCancelled ?? false) {
+          cancelled = true;
+          break;
+        }
+        // 讓每一章的進度有機會畫到畫面上，也讓取消鈕即時收到點擊。
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+    if (!cancelled) {
+      // 有品質紀錄但內文不在快取裡的異常章也要列出（同 [scanBook]）。
+      final records = await dao.getAbnormalQualityRecordsByBook(
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+      );
+      for (final record in records) {
+        found.putIfAbsent(
+          record.chapterIndex,
+          () => record.toSummary(hasOriginal: true),
+        );
+      }
+    }
+    final items = found.values.toList()
+      ..sort((a, b) => a.chapterIndex.compareTo(b.chapterIndex));
+    return ChapterBatchCheckResult(
+      overview: BookQualityOverview(
+        totalChecked: done,
+        items: items.where((item) => item.isAbnormal).toList(growable: false),
+        updatedAt: _now,
+      ),
+      checked: done,
+      total: total,
+      cancelled: cancelled,
     );
   }
 
