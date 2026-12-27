@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/content_quality/book_preflight_service.dart';
-import 'package:night_reader/core/content_quality/shelf_audit_models.dart';
+import 'package:night_reader/core/content_quality/shelf_audit_report.dart';
 import 'package:night_reader/core/content_quality/shelf_audit_service.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';

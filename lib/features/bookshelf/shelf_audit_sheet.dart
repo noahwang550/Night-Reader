@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:night_reader/core/content_quality/shelf_audit_models.dart';
+import 'package:night_reader/core/content_quality/shelf_audit_report.dart';
 import 'package:night_reader/core/content_quality/shelf_audit_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';

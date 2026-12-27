@@ -10,7 +10,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 
 import 'book_preflight_service.dart';
 import 'book_title_validator.dart';
-import 'shelf_audit_models.dart';
+import 'shelf_audit_report.dart';
 
 class ShelfAuditFixOutcome {
   const ShelfAuditFixOutcome({required this.fixed, required this.message});
