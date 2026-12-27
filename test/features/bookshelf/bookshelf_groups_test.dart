@@ -78,7 +78,7 @@ void main() {
 
   /// 「整理」→「分組」。
   Future<void> openGroupsMenu(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('整理書架'));
+    await tester.tap(find.byTooltip('整理'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('分組'));
     await tester.pumpAndSettle();

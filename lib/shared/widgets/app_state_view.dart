@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
 enum AppStateTone { neutral, error }
@@ -40,6 +42,7 @@ class AppStateView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final chrome = AppChrome.of(context);
     final accent = tone == AppStateTone.error
         ? scheme.error
         : scheme.onSurfaceVariant;
@@ -67,11 +70,20 @@ class AppStateView extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(icon, size: 40, color: accent),
+                      Container(
+                        width: 72,
+                        height: 72,
+                        decoration: BoxDecoration(
+                          color: chrome.groupedSurface,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(icon, size: 30, color: accent),
+                      ),
                       const SizedBox(height: AppSpacing.lg),
                       UiText(
                         title,
-                        style: theme.textTheme.titleMedium?.copyWith(
+                        style: AppTextStyles.bodyLg.copyWith(
                           color: scheme.onSurface,
                           fontWeight: FontWeight.w600,
                         ),
@@ -82,7 +94,7 @@ class AppStateView extends StatelessWidget {
                         const SizedBox(height: AppSpacing.sm),
                         _BalancedText(
                           descriptionText,
-                          style: theme.textTheme.bodyMedium?.copyWith(
+                          style: AppTextStyles.bodySm.copyWith(
                             color: scheme.onSurfaceVariant,
                             height: 1.45,
                           ),
@@ -191,24 +203,34 @@ class _StateActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (emphasis) {
       case _ActionEmphasis.filled:
+        final style = FilledButton.styleFrom(
+          minimumSize: const Size(0, AppGlass.buttonSize),
+        );
         return action.icon == null
             ? FilledButton(
                 onPressed: action.onPressed,
+                style: style,
                 child: UiText(action.label),
               )
             : FilledButton.icon(
                 onPressed: action.onPressed,
+                style: style,
                 icon: Icon(action.icon),
                 label: UiText(action.label),
               );
       case _ActionEmphasis.text:
+        final style = TextButton.styleFrom(
+          minimumSize: const Size(0, AppGlass.buttonSize),
+        );
         return action.icon == null
             ? TextButton(
                 onPressed: action.onPressed,
+                style: style,
                 child: UiText(action.label),
               )
             : TextButton.icon(
                 onPressed: action.onPressed,
+                style: style,
                 icon: Icon(action.icon),
                 label: UiText(action.label),
               );

@@ -98,7 +98,7 @@ void main() {
         area: _area,
         key: keyMenu,
         label: '書架：打開「加入書籍」選單',
-        action: () => tester.tap(find.byTooltip('加入書籍')),
+        action: () => tester.tap(find.byTooltip('加入')),
       );
       await surveyStep(
         tester,

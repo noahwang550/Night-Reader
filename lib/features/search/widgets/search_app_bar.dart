@@ -116,7 +116,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: SearchField(
                 controller: controller,
                 focusNode: focusNode,
-                hintText: '搜尋書名或作者',
+                hintText: '書名、作者或關鍵詞',
                 onSubmitted: onSearch,
               ),
             ),

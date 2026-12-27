@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -62,7 +63,7 @@ class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
   );
 }
 
-/// 書籍資訊分組：來源（含書源狀態）、分類、字數、最新章節。
+/// 書籍資訊分組：來源（含書源狀態）、分類、連載狀態、字數、最新章節。
 class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   final Book book;
 
@@ -86,6 +87,7 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final kind = StringUtils.kindLabels(context.zh(book.kind ?? '')).join('、');
+    final status = BookStatusInference.statusOf(book).label;
     final wordCount = StringUtils.displayWordCount(book.wordCount, book.kind);
     final latest = context.zh(book.latestChapterTitle ?? '').trim();
     return GroupedSection(
@@ -100,6 +102,7 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
         ),
         if (kind.isNotEmpty)
           GroupedRow(title: '分類', value: kind, translateValue: false),
+        GroupedRow(title: '狀態', value: status),
         if (wordCount.isNotEmpty) GroupedRow(title: '字數', value: wordCount),
         if (latest.isNotEmpty)
           GroupedRow(title: '最新章節', value: latest, translateValue: false),

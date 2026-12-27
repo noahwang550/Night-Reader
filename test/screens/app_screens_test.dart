@@ -10,7 +10,7 @@
 // SHOT_SIZE 是畫面的寬x高（邏輯像素），給平板這類其他尺寸用，預設是手機。
 //
 // SHOT_STYLE 是 `AppStyle` 的名稱（plain、paper、tea、kraft、bamboo、bean），
-// 淺色與深色都用它；不給時照 App 的預設（淺色牛皮、深色素色）。SHOT_PURE_BLACK=off 關掉
+// 淺色與深色都用它；不給時照 App 的預設（淺色紙墨、深色素色）。SHOT_PURE_BLACK=off 關掉
 // 「深色用純黑」（預設開）。
 //
 // 圖檔寫在 [screenshotDir]，檔名是「情境_深淺.png」。這組測試帶 `screens`
@@ -81,8 +81,8 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
   // 書架與主頁。
   's01_shelf_grid': (const {'bookshelf_is_grid': true}, (t) async {}),
   's02_shelf_list': (const {'bookshelf_is_grid': false}, (t) async {}),
-  's03_shelf_organize': (const {}, (t) async => tapTooltip(t, '整理書架')),
-  's04_shelf_add': (const {}, (t) async => tapTooltip(t, '加入書籍')),
+  's03_shelf_organize': (const {}, (t) async => tapTooltip(t, '整理')),
+  's04_shelf_add': (const {}, (t) async => tapTooltip(t, '加入')),
   's05_shelf_longpress': (
     const {},
     (t) async {
@@ -208,7 +208,7 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
     const {},
     (t) async {
       await openReaderMenu(t);
-      await tapText(t, '進階');
+      await tapText(t, '更多');
     },
   ),
   'r07_tts': (

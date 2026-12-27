@@ -367,15 +367,8 @@ class _SummaryChip extends StatelessWidget {
         vertical: AppSpacing.xs + 2,
       ),
       decoration: BoxDecoration(
-        color: emphasized
-            ? scheme.primaryContainer.withValues(alpha: 0.7)
-            : chrome.groupedSurface,
+        color: emphasized ? scheme.primaryContainer : chrome.groupedSurface,
         borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(
-          color: emphasized
-              ? scheme.primary.withValues(alpha: 0.35)
-              : chrome.separator.withValues(alpha: 0.6),
-        ),
       ),
       child: UiText(
         text,

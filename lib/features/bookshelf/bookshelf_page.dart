@@ -465,7 +465,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       leading: Builder(
         builder: (buttonContext) => GlassMenuButton<Object>(
           icon: Icons.swap_vert_rounded,
-          tooltip: '整理書架',
+          tooltip: '整理',
           entriesBuilder: (_) => _arrangeMenuEntries(provider),
           onSelected: (value) => switch (value) {
             _ShelfMenuAction.sortFilter => _openSortFilterMenu(
@@ -488,7 +488,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       actions: [
         GlassMenuButton<Object>(
           icon: Icons.add_rounded,
-          tooltip: '加入書籍',
+          tooltip: '加入',
           entriesBuilder: (_) => _addMenuEntries,
           onSelected: (value) => _onShelfMenuSelected(provider, value),
         ),

@@ -26,7 +26,7 @@ import '../../support/navigation_budget.dart';
 import '../../support/skeleton_match.dart';
 import '../../support/screenshot.dart';
 
-/// 閱讀器的三個面板（外觀與排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
+/// 閱讀器的三個面板（排版、朗讀、替換規則）滑入時先只畫骨架，滑到位
 /// 才在骨架底下逐列建立內容（ADR 0029）。骨架照真的內容的高度畫：從滑入
 /// 第一幀到換成內容，面板的高度一格都不變。
 ///

@@ -238,7 +238,7 @@ void main() {
           () => tester.tapAt(_centre),
           until: _steady(_menuShown),
         );
-        await step('reader10', '點「排版」→外觀與排版面板滑入', () async {
+        await step('reader10', '點「排版」→排版面板滑入', () async {
           await _menu(tester, shown: true);
           await tester.tap(find.text('排版'));
         }, until: _steady(() => _sheetOpen() && _menuHidden()));
@@ -268,13 +268,13 @@ void main() {
         );
         await step(
           'reader15',
-          '外觀與排版面板關掉',
+          '排版面板關掉',
           () => goBack(tester),
           until: _steady(() => !_sheetOpen() && _menuShown()),
         );
-        await step('reader16', '選單點「進階」→閱讀偏好頁推入', () async {
+        await step('reader16', '選單點「更多」→閱讀偏好頁推入', () async {
           await _menu(tester, shown: true);
-          await tester.tap(find.text('進階'));
+          await tester.tap(find.text('更多'));
         }, until: _steady(() => pageSettled(find.byType(ReadingSettingsPage))));
         await step(
           'reader17',

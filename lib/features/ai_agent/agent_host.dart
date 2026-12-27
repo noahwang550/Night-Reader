@@ -49,7 +49,7 @@ class AgentFabObserver extends NavigatorObserver {
   }
 }
 
-/// 全 App 一顆 AI Agent 浮動按鈕（ADR 0096／0098）：右下 56 玻璃圓鈕，
+/// 全 App 一顆夜讀助手浮動按鈕（ADR 0096／0098）：右下 56 玻璃圓鈕，
 /// 閱讀器頁（[AgentFabObserver] 追蹤）與鍵盤打開時隱藏。
 ///
 /// 用 [OverlayEntry] 插在 root overlay，不改動 child 的 widget 樹——直接包

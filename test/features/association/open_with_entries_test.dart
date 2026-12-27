@@ -585,7 +585,7 @@ void main() {
       });
       await pumpApp(tester);
 
-      await tester.tap(find.byTooltip('加入書籍'));
+      await tester.tap(find.byTooltip('加入'));
       await settle(tester, const Duration(milliseconds: 600));
       expect(find.text('貼上書的網址'), findsOneWidget);
 

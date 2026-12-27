@@ -60,7 +60,7 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
   @override
   Widget build(BuildContext context) {
     return ReaderSheetScaffold(
-      title: '外觀與排版',
+      title: '排版',
       maxHeightFactor: 0.6,
       children: [
         const _ReaderStyleSelector(),

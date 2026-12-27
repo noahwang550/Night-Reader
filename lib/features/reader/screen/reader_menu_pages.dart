@@ -231,13 +231,13 @@ final class ReaderMenuPages {
   bool get _isLocalTxt =>
       _book.isLocal && localBookExtensionFromPath(_book.bookUrl) == 'txt';
 
-  /// 下方選單的「進階」：自動翻頁、繁簡、點擊區域、音量鍵這些不常邊讀邊
+  /// 下方選單的「更多」：自動翻頁、繁簡、點擊區域、音量鍵這些不常邊讀邊
   /// 調的設定只在「閱讀偏好」一個地方（ADR 0030），不另開一個內容相同的
   /// 面板。和全域系統設定一樣等返回動畫播完才重讀設定（ADR 0018）。
   Future<void> openReadingPreferences() =>
       openSettingsPage(const ReadingSettingsPage());
 
-  /// 推一整頁設定（「進階」與圓鈕長按）：選單先滑出才推，返回動畫播完才
+  /// 推一整頁設定（「更多」與圓鈕長按）：選單先滑出才推，返回動畫播完才
   /// 重讀閱讀設定、再滑回選單（ADR 0018）。[whenUncovered] 和重讀設定
   /// 同時做。
   Future<void> openSettingsPage(
