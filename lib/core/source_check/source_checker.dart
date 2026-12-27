@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
@@ -245,7 +246,7 @@ class SourceChecker {
   /// 本書名和 [found] 一模一樣時，規則抓到的是頁面上固定的書、不是搜尋結果，
   /// 回那幾本的書名；不一樣是 null。這樣的書源搜什麼都回同一份書單，混進
   /// 每一次搜尋的結果（ADR 0064）。搜不到、出錯或逾時都算跟著關鍵字：網站
-  /// 搜不到時回推薦書沒關係，有的規則在搜不到時出錯（悅讀小說，同 Legado
+  /// 搜不到時回推薦書沒關係，有的規則在搜不到時出錯（有的書源，同 Legado
   /// 把空的搜尋頁改當詳情頁解析）。這次不重試，網站一時不穩就當成沒問題。
   Future<List<String>?> _booksForAnyWord(List<SearchBook> found) async {
     _log('  ◇ 測試搜尋不可能有的詞: $nonsenseKeyword');
@@ -455,7 +456,7 @@ class SourceChecker {
           pageConcurrency: _config.checkContent
               ? null
               : _validationPageConcurrency,
-          // 有一頁抓不到時不拿殘缺的目錄抽樣（Codex 審查）。
+          // 有一頁抓不到時不拿殘缺的目錄抽樣（程式審查）。
           requireComplete: _config.checkContent,
         ),
         cameBackEmpty: (chapters) => chapters.every((c) => c.isVolume),
@@ -555,7 +556,7 @@ class SourceChecker {
     );
     if (head == null) return;
     // 一章一章抓：同時抓時，往後試的那一章可能被別的抽樣佔走，共用的
-    // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（Codex 審查）。
+    // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（程式審查）。
     final taken = <String>{head.chapter.url};
     final later = <({BookChapter chapter, String content})>[];
     for (final index in laterSampleIndexes(readableChapters)) {
@@ -663,7 +664,10 @@ class SourceChecker {
     required CheckMode mode,
     required List<CheckIssue> issues,
   }) async {
-    final nextChapterUrl = _nextReadableChapterUrl(chapters, chapter);
+    final index = chapters.indexOf(chapter);
+    final nextChapterUrl = index < 0
+        ? null
+        : nextReadableChapterUrl(chapters, index);
     // 這一章抓取時的請求，每個回應帶整頁；重試時換一份，只看最後一次。
     var pages = <LoggedPage>[];
     try {
@@ -731,7 +735,7 @@ class SourceChecker {
 
   /// 抽到的章裡有兩章一半以上是同一段文字，就不是這一章該有的正文：
   /// - 一章的正文裡有另一章的開頭：下一頁的規則抓過頭、跨到別章（2026-11-14
-  ///   独步小说第 97 章 26,810 字，把第 98 章也抓進來），記成正文失效；
+  ///   一個書源第 97 章 26,810 字，把第 98 章也抓進來），記成正文失效；
   /// - 共同的句子三分之一以上帶付費字樣：付費提示（整個書源標付費，ADR
   ///   0057）；
   /// - 其他（別本書的廣告這類一章一章重複的）：記成正文失效。
@@ -810,7 +814,7 @@ class SourceChecker {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
     bool siteFaltered() => _requests.transientResponses > transientBefore;
-    // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
+    // 寫出時限：曾有書源的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
     // 原樣重跑、改 Cookie 猜了好幾輪。
     TimeoutException overTime() =>
         TimeoutException('$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）');
@@ -856,8 +860,8 @@ class SourceChecker {
   /// 查不到（網路是通的）、網站擋下夜讀、要登入或驗證。
   bool _neverRetried(Object error) =>
       error is TimeoutException ||
-      _ruleJsError(error) is RuleJsResourceLimitException ||
-      _responseLimitError(error) != null ||
+      _wrapped<RuleJsException>(error) is RuleJsResourceLimitException ||
+      _wrapped<ResourceLimitException>(error) != null ||
       (hostNotFound(error) && _networkDown != true) ||
       error is SourceVerificationException ||
       error is LoginCheckException ||
@@ -898,7 +902,7 @@ class SourceChecker {
     final buffer = StringBuffer()
       ..writeln('[${checkStageLabel(issue.stage)}] ${issue.message}');
     if (error != null) buffer.writeln('錯誤: $error');
-    if (_ruleJsError(error)?.code case final code?) {
+    if (_wrapped<RuleJsException>(error)?.code case final code?) {
       buffer
         ..writeln('實際執行的 JS:')
         ..writeln(_clip(code, _diagnosisCodeLimit));
@@ -932,20 +936,6 @@ class SourceChecker {
       _source.addErrorComment(message.trim());
     }
   }
-
-  String? _nextReadableChapterUrl(
-    List<BookChapter> chapters,
-    BookChapter current,
-  ) {
-    final startIndex = chapters.indexOf(current);
-    if (startIndex < 0) return null;
-    for (var i = startIndex + 1; i < chapters.length; i++) {
-      if (!chapters[i].isVolume && chapters[i].url.isNotEmpty) {
-        return chapters[i].url;
-      }
-    }
-    return null;
-  }
 }
 
 /// 網路本身通不通：查兩個大網站的網域，一個查得到就算通。網域查不到時用來
@@ -975,28 +965,11 @@ bool _looksTransient(Object error) => switch (error) {
   _ => false,
 };
 
-/// 錯誤裡包著的規則 JS 錯誤（解析錯誤、網路錯誤會把它包在裡面）。
-RuleJsException? _ruleJsError(Object? error) {
+/// 錯誤裡包著的 [T]（解析錯誤、網路錯誤會把它包在裡面）。
+T? _wrapped<T extends Object>(Object? error) {
   for (var depth = 0; depth < 6 && error != null; depth++) {
     switch (error) {
-      case RuleJsException():
-        return error;
-      case ParsingException(originalError: final Object? inner):
-        error = inner;
-      case DioException(error: final inner):
-        error = inner;
-      default:
-        return null;
-    }
-  }
-  return null;
-}
-
-/// 錯誤裡包著的網路大小上限（解析錯誤、網路錯誤會把它包在裡面，#693）。
-ResourceLimitException? _responseLimitError(Object? error) {
-  for (var depth = 0; depth < 6 && error != null; depth++) {
-    switch (error) {
-      case ResourceLimitException():
+      case T():
         return error;
       case ParsingException(originalError: final Object? inner):
         error = inner;

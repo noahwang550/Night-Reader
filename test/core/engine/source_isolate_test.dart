@@ -52,6 +52,7 @@ import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 
+import '../../support/heavy.dart';
 import '../../test_helper.dart';
 
 // 送進書源 isolate 的工作都在頂層函式裡建立，只捕捉參數（見
@@ -135,45 +136,43 @@ Future<String> _sourceJs(Map<String, dynamic> sourceJson, String code) =>
       }
     });
 
-/// 在書源 isolate 裡照書源校驗的方式記請求與回應，抓 [chapterUrl] 的正文；
-/// 傳回記下的行與看起來是暫時性失敗的回應數。
+/// 在書源 isolate 裡抓 [chapterUrl] 的正文，請求與回應記進 [log]。
+Future<void> _logContentRequests(
+  RequestLog log,
+  Map<String, dynamic> sourceJson,
+  String chapterUrl,
+) {
+  final source = BookSource.fromJson(sourceJson);
+  return log.run(
+    () => BookSourceService().getContent(
+      source,
+      Book(bookUrl: chapterUrl, origin: source.bookSourceUrl),
+      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
+    ),
+  );
+}
+
+/// 照書源校驗的方式記；傳回記下的行與看起來是暫時性失敗的回應數。
 Future<(List<String>, int)> _contentRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
 ) => _onTestServer((_) async {
-  final source = BookSource.fromJson(sourceJson);
-  final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(responsePreview: RequestLog.diagnosisPreview);
-  await log.run(
-    () => BookSourceService().getContent(
-      source,
-      book,
-      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
-    ),
-  );
+  await _logContentRequests(log, sourceJson, chapterUrl);
   return (log.lines, log.transientResponses);
 });
 
-/// 同 [_contentRequestLogInSourceIsolate]，照 AI 修書源試抓的方式記：網頁
-/// 精簡過給 AI 看，另外留整頁原文；傳回兩份。
+/// 照 AI 修書源試抓的方式記：網頁精簡過給 AI 看，另外留整頁原文；傳回兩份。
 Future<(List<String>, List<LoggedPage>)> _probeRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
 ) => _onTestServer((_) async {
-  final source = BookSource.fromJson(sourceJson);
-  final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(
     responsePreview: 6000,
     digestPages: true,
     keepPages: true,
   );
-  await log.run(
-    () => BookSourceService().getContent(
-      source,
-      book,
-      BookChapter(title: '第一章', url: chapterUrl, bookUrl: chapterUrl),
-    ),
-  );
+  await _logContentRequests(log, sourceJson, chapterUrl);
   return (log.lines, log.pages);
 });
 
@@ -193,15 +192,15 @@ Future<String> _cookieStoreInSourceIsolate(String url) =>
 const _gbkScript = 'function gbkGreet() { return "夜裡讀書，窗外下著小雨，一盞燈陪我讀完這一章。"; }';
 const _gbkGreeting = '夜裡讀書，窗外下著小雨，一盞燈陪我讀完這一章。';
 
-/// 在書源 isolate 用規則 JS 的 `java.cacheFile` 抓 [url]，自己接住丟出的錯誤：
-/// 回 `returned`（拿到內容或空字串）或 `threw`。
-Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
+/// 在書源 isolate 跑規則 JS 的 [call]，自己接住丟出的錯誤：回 `returned`
+/// （拿到內容、空字串或錯誤文字）或 `threw`。
+Future<String> _callCaught(String call, {CancelToken? cancelToken}) =>
     _onTestServer((_) async {
       final engine = JsEngine();
       try {
         return '${engine.evaluate('''
           var got;
-          try { java.cacheFile("$url"); got = "returned"; }
+          try { $call; got = "returned"; }
           catch (e) { got = "threw"; }
           got
         ''')}';
@@ -210,22 +209,11 @@ Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
       }
     }, cancelToken: cancelToken);
 
-/// 在書源 isolate 用規則 JS 的 `java.ajax` 抓 [url]，自己接住丟出的錯誤：
-/// 回 `returned`（拿到結果或錯誤文字）或 `threw`。
+Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
+    _callCaught('java.cacheFile("$url")', cancelToken: cancelToken);
+
 Future<String> _ajaxCaught(String url, {CancelToken? cancelToken}) =>
-    _onTestServer((_) async {
-      final engine = JsEngine();
-      try {
-        return '${engine.evaluate('''
-          var got;
-          try { java.ajax("$url"); got = "returned"; }
-          catch (e) { got = "threw"; }
-          got
-        ''')}';
-      } finally {
-        engine.dispose();
-      }
-    }, cancelToken: cancelToken);
+    _callCaught('java.ajax("$url")', cancelToken: cancelToken);
 
 /// 在書源 isolate 用規則 JS 的 [call]（`java.connect`、`java.get` 這類交回
 /// 回應物件的呼叫）抓網址，自己接住丟出的錯誤：拿到回應時回
@@ -543,6 +531,15 @@ Future<String> _evaluateJsWithLimits(
     engine.dispose();
   }
 }, affinity: affinity);
+
+/// 兩秒內不停地開始、跑完很短的規則，傳回跑完了沒。
+Future<bool> Function(CancelToken) _briefRules() => (_) async {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < const Duration(seconds: 2)) {
+    RuleJsBudget.enter().exit();
+  }
+  return true;
+};
 
 /// 結束跑這段工作的書源 isolate。
 Future<void> _exitSourceIsolate(String affinity) =>
@@ -1532,7 +1529,7 @@ void main() {
     });
 
     // 同 Legado（JsExtensions.get/post/head）：書源開了 Cookie 罐時，送出前帶上
-    // 網站存著的 Cookie。2026-11-12 AI 修下书网：寫入 search_pass
+    // 網站存著的 Cookie。2026-11-12 AI 修一個書源：寫入 search_pass
     // 之後 java.ajax 過得了防搜刮驗證，java.get 過不了，AI 為此繞了 4 輪。
     for (final (method, call) in [
       ('get', 'java.get(url, {})'),
@@ -1581,14 +1578,19 @@ void main() {
       );
     });
 
-    test('java.get stops when the site never answers', () async {
-      final watch = Stopwatch()..start();
-      final code = await _evaluateJs(
-        'String(java.get("$baseUrl/hang", {}).statusCode())',
-      );
-      expect(code, '500');
-      expect(watch.elapsed, lessThan(const Duration(seconds: 40)));
-    }, timeout: const Timeout(Duration(seconds: 60)));
+    test(
+      'java.get stops when the site never answers',
+      () async {
+        final watch = Stopwatch()..start();
+        final code = await _evaluateJs(
+          'String(java.get("$baseUrl/hang", {}).statusCode())',
+        );
+        expect(code, '500');
+        expect(watch.elapsed, lessThan(const Duration(seconds: 40)));
+      },
+      skip: dailySkip,
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
 
     // 同 Legado：cacheFile、importScript 與網址的 queryTTF 照書源的請求抓
     // （書源標頭、登入、網址選項）。
@@ -1669,7 +1671,7 @@ void main() {
 
     test('cookie.getCookie and removeCookie see the cookies the site set, '
         'like Legado', () async {
-      // 2026-11-13 手机小说：網站搜尋後寫入 ss_search_delay，書源每次搜尋前
+      // 2026-11-13 一個書源：網站搜尋後寫入 ss_search_delay，書源每次搜尋前
       // cookie.removeCookie(source.key) 清掉它（Legado 的 CookieStore 就是
       // Cookie 罐）。夜讀原本只清規則寫的那份，網站寫的照樣送出，被擋 120 秒。
       final [got, sentAfter] = (await _siteCookieRoundTrip(baseUrl)).split('|');
@@ -1949,7 +1951,7 @@ void main() {
     });
 
     // 書單是空的、照詳情頁解析時寫出來（Legado BookList.kt），詳情頁的規則
-    // 接著出錯也要寫：紀錄當下送回來，不跟著結果（2026-11-13 酷匠阅读）。
+    // 接著出錯也要寫：紀錄當下送回來，不跟著結果（2026-11-13 示范阅读）。
     test('what the engine notes comes back even when the task fails', () async {
       source.searchUrl = '$baseUrl/empty';
       source.ruleBookInfo!.name = '@js:JSON.parse(result).name';
@@ -2359,6 +2361,28 @@ void main() {
       expect(await queued, firstName);
       expect(await _isolateNameOn('watchdog'), firstName);
     });
+
+    // 看門狗看的當下規則剛好跑完：不能當成早就過了時間、換掉好好的 worker。
+    test(
+      'a rule that ends while the watchdog looks keeps its source isolate',
+      () async {
+        final interval = SourceWorker.watchdogInterval;
+        SourceWorker.watchdogInterval = const Duration(milliseconds: 1);
+        final SourceWorker worker;
+        try {
+          worker = await SourceWorker.spawn(
+            debugName: 'BriefRules',
+            withDictionaries: false,
+            database: Future.value(databaseIsolate),
+          );
+        } finally {
+          SourceWorker.watchdogInterval = interval;
+        }
+        addTearDown(() => worker.kill(StateError('測試結束')));
+
+        expect(await worker.run(_briefRules()), isTrue);
+      },
+    );
 
     test('work sent to a closed channel fails at once', () async {
       final port = ReceivePort();

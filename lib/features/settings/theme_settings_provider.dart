@@ -12,23 +12,34 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 會改變介面頁面底色的設定。正文風格與強調色不影響底色。
+typedef PageAppearance = ({
+  AppStyle light,
+  AppStyle dark,
+  bool pureBlack,
+  AppContrast contrast,
+});
+
 /// 外觀風格、強調色、玻璃強度與換頁動畫；深淺模式由
 /// [SettingsProvider.themeMode] 決定，淺色與深色各用自己選的風格。正文
 /// （閱讀紙與字）可以另選風格，沒選時跟介面風格。
 class ThemeSettingsProvider extends ChangeNotifier {
   ThemeSettingsProvider() : _prefs = getIt<SharedPreferences>() {
-    final shared = _prefs.getString(PreferKey.sharedStyle);
-    if (shared != null) {
-      // 淺深共用一個風格時選的：升級後兩邊都沿用，畫面不變。讀完就刪，
-      // 之後只會在還原舊版備份時再出現，那時以備份為準蓋過兩邊。
-      _prefs.setString(PreferKey.lightStyle, shared);
-      _prefs.setString(PreferKey.darkStyle, shared);
-      _prefs.remove(PreferKey.sharedStyle);
-    }
+    _splitSharedStyle();
     _load();
     SettingsSync.applied.addListener(_reload);
     _shownUiFontFamily = uiFontFamily;
     FontLibrary.instance.changes.addListener(_onFontsChanged);
+  }
+
+  // 還原舊備份後，先把共用風格分給兩邊，再寫讀者新選的那一邊。
+  void _splitSharedStyle() {
+    final shared = _prefs.get(PreferKey.sharedStyle);
+    if (shared is String) {
+      _prefs.setString(PreferKey.lightStyle, shared);
+      _prefs.setString(PreferKey.darkStyle, shared);
+      _prefs.remove(PreferKey.sharedStyle);
+    }
   }
 
   /// 主題目前用的介面字族；有字型下載好時只在它變了才重建整個 App（正文字型
@@ -42,21 +53,43 @@ class ThemeSettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  PageAppearance get pageAppearance => (
+    light: lightStyle,
+    dark: darkStyle,
+    pureBlack: pureBlack,
+    contrast: contrast,
+  );
+
+  /// 手動還原後先讀下次開啟的配色，不改動正在顯示的介面。
+  PageAppearance readPageAppearance() {
+    String? stored(String key) => switch (_prefs.get(key)) {
+      final String name => name,
+      _ => null,
+    };
+    final shared = stored(PreferKey.sharedStyle);
+    final black = _prefs.get(PreferKey.pureBlack);
+    return (
+      light: AppStyle.fromStorage(
+        shared ?? stored(PreferKey.lightStyle),
+        fallback: defaultLightStyle,
+      ),
+      dark: AppStyle.fromStorage(
+        shared ?? stored(PreferKey.darkStyle),
+        fallback: defaultDarkStyle,
+      ),
+      pureBlack: black is bool ? black : defaultPureBlack,
+      contrast: AppContrast.fromStorage(stored(PreferKey.layerContrast)),
+    );
+  }
+
   void _load() {
-    lightStyle = AppStyle.fromStorage(
-      _prefs.getString(PreferKey.lightStyle),
-      fallback: defaultLightStyle,
-    );
-    darkStyle = AppStyle.fromStorage(
-      _prefs.getString(PreferKey.darkStyle),
-      fallback: defaultDarkStyle,
-    );
+    final appearance = readPageAppearance();
+    lightStyle = appearance.light;
+    darkStyle = appearance.dark;
+    pureBlack = appearance.pureBlack;
+    contrast = appearance.contrast;
     lightTextStyle = _textStyleFromStorage(PreferKey.lightTextStyle);
     darkTextStyle = _textStyleFromStorage(PreferKey.darkTextStyle);
-    pureBlack = _prefs.getBool(PreferKey.pureBlack) ?? defaultPureBlack;
-    contrast = AppContrast.fromStorage(
-      _prefs.getString(PreferKey.layerContrast),
-    );
     accent = AppAccent.fromStorage(_prefs.getString(PreferKey.appAccent));
     glassStrength = GlassStrength.fromStorage(
       _prefs.getString(PreferKey.glassStrength),
@@ -64,7 +97,9 @@ class ThemeSettingsProvider extends ChangeNotifier {
     pageTransition = AppPageTransition.fromStorage(
       _prefs.getString(PreferKey.pageTransition),
     );
-    uiFont = AppFont.fromStorage(_prefs.getString(PreferKey.uiFont));
+    FontLibrary.instance.setAppFont(
+      AppFont.fromStorage(_prefs.getString(PreferKey.uiFont)),
+    );
     // 另一台選了這台還沒下載的字型：在背景下載，好了再換上。
     unawaited(FontLibrary.instance.ensure(uiFont));
   }
@@ -126,10 +161,14 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 主頁分頁列與搜尋鈕的樣子；開 App 時在第一幀前讀（[TabBarLook.restore]）。
   TabBarLook get tabBarLook => TabBarLook.current.value;
 
-  /// App 介面的字型（ADR 0045）；閱讀正文另外選。
-  late AppFont uiFont;
+  /// App 的字型（ADR 0045）；閱讀正文可另外選。
+  AppFont get uiFont => FontLibrary.instance.appFont;
 
-  /// 介面目前用的字族；選的字型還不能用時是 null（系統字型）。
+  /// 移除字型前核對這台手機的兩個選擇，不用打開閱讀器。
+  bool fontInUse(AppFont font) =>
+      uiFont == font || _prefs.getString(PreferKey.readerFont) == font.id;
+
+  /// 介面目前用的字族。null 交給平台排字。
   String? get uiFontFamily => FontLibrary.instance.familyOf(uiFont);
 
   AppStyle styleFor(Brightness brightness) =>
@@ -151,6 +190,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
 
   void setStyle(Brightness brightness, AppStyle value) {
     if (styleFor(brightness) == value) return;
+    _splitSharedStyle();
     if (brightness == Brightness.dark) {
       darkStyle = value;
       _prefs.setString(PreferKey.darkStyle, value.name);
@@ -208,10 +248,10 @@ class ThemeSettingsProvider extends ChangeNotifier {
   /// 選了還沒下載的字型就開始下載，好了才換上（[FontLibrary.changes]）。
   void setUiFont(AppFont value) {
     if (uiFont == value) return;
-    uiFont = value;
     _prefs.setString(PreferKey.uiFont, value.id);
+    _shownUiFontFamily = FontLibrary.instance.familyOf(value);
+    FontLibrary.instance.setAppFont(value);
     unawaited(FontLibrary.instance.ensure(value));
-    _shownUiFontFamily = uiFontFamily;
     notifyListeners();
   }
 

@@ -25,7 +25,7 @@ Future<BackupOptions?> confirmBackup(BuildContext context) async {
       ),
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '建立備份', value: true, isDefault: true),
+        AppAlertAction(label: '建立備份', value: true),
       ],
     ),
   );

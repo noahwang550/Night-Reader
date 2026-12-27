@@ -1,7 +1,4 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -17,7 +14,11 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 彈出層開著時系統切換深淺：切換後的畫面要和一開始就在那個深淺打開的
+import '../../../support/heavy.dart';
+
+const _size = Size(400, 800);
+
+/// 彈出層開著時系統切換深淺：切換後的配色要和一開始就在那個深淺打開的
 /// 一模一樣（面板底色、把手、遮罩、裡面的字與卡片都跟著換）。
 void main() {
   final shot = GlobalKey();
@@ -36,27 +37,15 @@ void main() {
     return GetIt.instance.reset();
   });
 
-  Future<Uint8List> pixels(WidgetTester tester) async {
-    final boundary =
-        shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final bytes = await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final data = await image.toByteData();
-      image.dispose();
-      return data!.buffer.asUint8List();
-    });
-    return bytes!;
-  }
-
-  /// 在 [start] 的深淺從 [host] 打開 [open]，切到 [end]，回傳切換後的畫面。
-  Future<Uint8List> render(
+  /// 在 [start] 的深淺從 [host] 打開 [open]，切到 [end]，回傳切換後的配色。
+  Future<List<Object>> render(
     WidgetTester tester, {
     required void Function(BuildContext context) open,
     required _Host host,
     required Brightness start,
     required Brightness end,
   }) async {
-    tester.view.physicalSize = const Size(400, 800);
+    tester.view.physicalSize = _size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final dispatcher = tester.platformDispatcher;
@@ -127,7 +116,43 @@ void main() {
     }
     dispatcher.platformBrightnessTestValue = end;
     await tester.pumpAndSettle();
-    return pixels(tester);
+    expect(shot.currentContext!.size, _size);
+    final colors = <Object>[];
+    void collect(InlineSpan span) {
+      if (span is TextSpan) {
+        colors.add((span.text, span.style?.color, span.style?.backgroundColor));
+        span.children?.forEach(collect);
+      }
+    }
+
+    for (final w in tester.widgetList(
+      find.descendant(
+        of: find.byKey(shot),
+        matching: find.byWidgetPredicate((_) => true),
+      ),
+    )) {
+      switch (w) {
+        case RichText():
+          collect(w.text);
+        case Material():
+          colors.add(('material', w.color, w.surfaceTintColor, w.shadowColor));
+        case ColoredBox():
+          colors.add(('fill', w.color));
+        case DecoratedBox():
+          colors.add(('decoration', w.decoration));
+        case ModalBarrier():
+          colors.add(('barrier', w.color));
+        case PhysicalShape():
+          colors.add(('shape', w.color, w.shadowColor));
+        case PhysicalModel():
+          colors.add(('model', w.color, w.shadowColor));
+        case Icon():
+          colors.add(('icon', w.color));
+      }
+    }
+    expect(find.byType(ModalBarrier), findsWidgets);
+    expect(colors, isNotEmpty);
+    return colors;
   }
 
   final popups = <String, void Function(BuildContext)>{
@@ -207,12 +232,22 @@ void main() {
     ),
   };
 
-  for (final MapEntry(key: name, value: open) in popups.entries) {
+  for (final (i, MapEntry(key: name, value: open)) in popups.entries.indexed) {
     for (final host in _Host.values) {
       for (final (start, end) in [
         (Brightness.light, Brightness.dark),
         (Brightness.dark, Brightness.light),
       ]) {
+        // 日常輪流搭配：每種彈出層一次，每種開法兩個方向都有；完整範圍才跑
+        // 全部組合。長按預覽另外配閱讀選單：它自己帶主題過去，和面板不同路。
+        final turn =
+            i % _Host.values.length == host.index &&
+                (i + i ~/ _Host.values.length).isEven ==
+                    (end == Brightness.dark) ||
+            name == '長按預覽選單' &&
+                host == _Host.readerMenu &&
+                end == Brightness.dark;
+        if (!turn && !heavyTests) continue;
         testWidgets('$name（${host.label}）：${start.name} 開著切到 ${end.name}，'
             '和直接在 ${end.name} 打開一樣', (tester) async {
           final expected = await render(
@@ -229,26 +264,11 @@ void main() {
             start: start,
             end: end,
           );
-          expect(_firstDifference(switched, expected), isNull);
+          expect(switched, expected);
         });
       }
     }
   }
-}
-
-/// 第一個不同的像素（400 寬），一樣時回傳 null。
-String? _firstDifference(Uint8List actual, Uint8List expected) {
-  for (var i = 0; i < expected.length; i += 4) {
-    for (var c = 0; c < 4; c++) {
-      if (actual[i + c] != expected[i + c]) {
-        final p = i ~/ 4;
-        String rgba(Uint8List b) => b.sublist(i, i + 4).join(',');
-        return '(${p % 400}, ${p ~/ 400}) 是 ${rgba(actual)}，'
-            '應為 ${rgba(expected)}';
-      }
-    }
-  }
-  return null;
 }
 
 /// 從哪裡打開。

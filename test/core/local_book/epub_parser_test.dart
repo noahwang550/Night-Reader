@@ -17,6 +17,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/models/book/book_classification.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -250,28 +251,26 @@ ${[for (final (title, href) in toc) '<navPoint><navLabel><text>$title</text></na
 }
 
 /// 接近實測最大值的大書：長章節加多張高雜訊的圖（圖才壓不小）。
-Map<String, Object> _largeEpub({
-  int chapters = 100,
-  int images = 40,
-  int imageBytes = 1 << 20,
-}) {
+Map<String, Object> _largeEpub() {
+  const count = 100;
+  const imageBytes = 2 << 20;
   final manifest = StringBuffer();
   final spine = StringBuffer();
   final entries = <String, Object>{
     'mimetype': 'application/epub+zip',
     'META-INF/container.xml': _container,
   };
-  for (var i = 0; i < chapters; i += 1) {
+  for (var i = 0; i < count; i += 1) {
     manifest.write(
       '<item id="c$i" href="Text/$i.xhtml" media-type="application/xhtml+xml"/>',
     );
     spine.write('<itemref idref="c$i"/>');
     entries['OEBPS/Text/$i.xhtml'] = _xhtml(
       '<p>${'字' * 30000}</p>'
-      '${images == 0 ? '' : '<p><img src="../images/${i % images}.png"/></p>'}',
+      '<p><img src="../images/$i.png"/></p>',
     );
   }
-  for (var i = 0; i < images; i += 1) {
+  for (var i = 0; i < count; i += 1) {
     manifest.write(
       '<item id="i$i" href="images/$i.png" media-type="image/png"/>',
     );
@@ -310,6 +309,20 @@ class _DirPathProvider extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => path;
 }
 
+/// [entries]（路徑 → 文字或位元組）包成一個 ZIP。
+Uint8List _zip(Map<String, Object> entries) {
+  final archive = Archive();
+  entries.forEach((path, content) {
+    archive.addFile(
+      ArchiveFile.bytes(
+        path,
+        content is String ? utf8.encode(content) : content as List<int>,
+      ),
+    );
+  });
+  return ZipEncoder().encodeBytes(archive);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -332,15 +345,8 @@ void main() {
     Map<String, Object> entries, {
     Uint8List Function(Uint8List bytes)? patch,
   }) async {
-    final archive = Archive();
-    entries.forEach((path, content) {
-      final bytes = content is String
-          ? utf8.encode(content)
-          : content as List<int>;
-      archive.addFile(ArchiveFile.bytes(path, bytes));
-    });
     final file = File(p.join(dir.path, name));
-    final encoded = ZipEncoder().encodeBytes(archive);
+    final encoded = _zip(entries);
     await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file.path;
   }
@@ -557,18 +563,29 @@ void main() {
     expect(texts, ['第一卷', '第一章\n正文。']);
   });
 
-  test('舊轉法的書開書時重轉多出分卷，閱讀位置照章名留在同一章', () async {
-    final path = await write('old-volumes.epub', _volumes());
-    final result = (await LocalBookService().importBook(path))!;
-    final textPath = await LocalBookService.epubTextPath(result.book);
-    // 舊轉法（textVersion 2）沒有只有卷名的分卷：目錄只有兩章，讀到第二章。
-    final old = [
+  /// 改成舊轉法（textVersion 2）轉好的樣子，傳回它的目錄：沒有只有卷名的
+  /// 分卷。
+  Future<List<BookChapter>> asConvertedBefore(
+    LocalBookImportResult result,
+  ) async {
+    final chaptersFile = File(
+      EpubParser.chaptersPathFor(
+        await LocalBookService.epubTextPath(result.book),
+      ),
+    );
+    final json = jsonDecode(await chaptersFile.readAsString()) as Map;
+    await chaptersFile.writeAsString(jsonEncode({...json, 'version': 2}));
+    return [
       for (final (i, c) in result.chapters.skip(1).indexed)
         c.copyWith(index: i, url: '${result.book.bookUrl}#$i'),
     ];
-    final chaptersFile = File(EpubParser.chaptersPathFor(textPath));
-    final json = jsonDecode(await chaptersFile.readAsString()) as Map;
-    await chaptersFile.writeAsString(jsonEncode({...json, 'version': 2}));
+  }
+
+  test('舊轉法的書開書時重轉多出分卷，閱讀位置照章名留在同一章', () async {
+    final path = await write('old-volumes.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    // 目錄只有兩章，讀到第二章。
+    final old = await asConvertedBefore(result);
     final book = result.book
       ..chapterIndex = 1
       ..durChapterTitle = '第二章'
@@ -606,6 +623,29 @@ void main() {
       (await db.chapterDao.getByBook(book.bookUrl)).map((c) => c.isVolume),
       [true, false, false],
     );
+  });
+
+  test('重轉的期間書被移出書架：不把書寫回去', () async {
+    final path = await write('removed-volumes.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    final old = await asConvertedBefore(result);
+    final book = result.book
+      ..chapterIndex = 1
+      ..durChapterTitle = '第二章'
+      ..totalChapterNum = 2;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    // 匯出拿著的書在重轉時已被移除（別台同步刪除）。
+
+    await LocalBookService().syncEpubChapters(
+      book,
+      old,
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+    );
+
+    expect(await db.bookDao.getByUrl(book.bookUrl), isNull);
+    expect(await db.chapterDao.getByBook(book.bookUrl), isEmpty);
   });
 
   test('轉好的文字不見時重轉，舊目錄的章照章名讀新範圍', () async {
@@ -927,7 +967,7 @@ void main() {
 
   test('接近實測最大值的大書照常轉檔', () async {
     final (info, _) = await convertWithLimits(
-      await write('large.epub', _largeEpub(images: 100, imageBytes: 2 << 20)),
+      await write('large.epub', _largeEpub()),
       ArchiveLimits.epub,
       folder: 'large',
     );
@@ -1017,6 +1057,65 @@ void main() {
     expect(await image.readAsBytes(), newPng);
     expect(await firstChapter(), contains('新版'));
   });
+
+  for (final closed in [true, false]) {
+    final how = closed ? '被關掉' : '失敗';
+    test('舊版沒有插圖、更新到一半$how：新版的插圖不留', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      addTearDown(() => LocalBookService.debugUpdateStep = null);
+      Future<Book?> add(String name, String image) async {
+        final picked = File(p.join(dir.path, name, '插圖.epub'));
+        await picked.parent.create();
+        final entries = _simple(
+          {'Text/one.xhtml': _xhtml('<h1>第一章</h1><p>$name</p>$image')},
+          [('第一章', 'Text/one.xhtml')],
+        );
+        if (image.isNotEmpty) entries['OEBPS/Images/a.png'] = _png;
+        await picked.writeAsBytes(_zip(entries));
+        return LocalBookService().addToShelf(
+          picked.path,
+          bookDao: db.bookDao,
+          chapterDao: db.chapterDao,
+          askUpdate: (_) async => true,
+        );
+      }
+
+      final book = (await add('舊版', ''))!;
+      final assets = Directory(
+        p.dirname(await LocalBookService.epubTextPath(book)),
+      );
+      List<String> files() =>
+          [for (final file in assets.listSync()) p.basename(file.path)]..sort();
+      final before = files();
+      LocalBookService.debugUpdateStep = (step) async {
+        if (step != 'swapped') return;
+        expect(files(), contains(BookIllustrationStorage.folderName));
+        throw closed
+            ? LocalBookUpdateInterrupted()
+            : const FileSystemException('空間不足');
+      };
+      await expectLater(
+        add('新版', '<p><img src="../Images/a.png"/></p>'),
+        throwsA(
+          closed
+              ? isA<LocalBookUpdateInterrupted>()
+              : isA<FileSystemException>(),
+        ),
+      );
+      LocalBookService.debugUpdateStep = null;
+      await LocalBookService.recoverInterruptedUpdates(db.bookDao);
+
+      expect(files(), before);
+      expect(
+        await LocalBookService().getContent(
+          book,
+          (await db.chapterDao.getByBook(book.bookUrl)).first,
+        ),
+        contains('舊版'),
+      );
+    });
+  }
 
   test('LocalBookService 匯入 EPUB 後依章節索引讀出正文', () async {
     final path = await write('service.epub', _epub3());

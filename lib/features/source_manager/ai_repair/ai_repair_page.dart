@@ -2,18 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../source_share.dart';
@@ -25,13 +27,16 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 從書源管理開始 AI 修一個書源：這個書源正在修、或修完還沒看過結果時推回
 /// 那一頁（ADR 0058）；有 AI 服務就開始修、推修復頁，返回時照修；沒有時問要
-/// 去設定、複製給 AI 或取消（docs/design/screens.md「AI 修書源」）。書源管理在
-/// 修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
+/// 不要去設定，設定頁最下面可改用複製給 AI。書源管理在修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
+///
+/// [clipboardSession] 建改用複製給 AI 的那一件，沒給時用預設的
+/// [AiRepairSession]（測試換掉它）。
 Future<void> openAiRepair(
   BuildContext context,
   BookSource source, {
   AiRepairSettings? settings,
   RepairRuns? runs,
+  AiRepairSession Function(BookSource source)? clipboardSession,
 }) async {
   final navigator = Navigator.of(context);
   final repairs = runs ?? RepairRuns.instance;
@@ -49,34 +54,37 @@ Future<void> openAiRepair(
     return;
   }
   if (service == null) {
-    final choice = await showAppAlert<String>(
+    final configure = await showAppConfirm(
       context: context,
       title: 'AI 修復「${source.bookSourceName}」',
       message: '還沒設定 AI 服務。',
-      actions: const [
-        AppAlertAction(label: '設定 AI 服務', value: 'settings', isDefault: true),
-        AppAlertAction(label: '複製給 AI', value: 'clipboard'),
-        AppAlertAction(label: '取消', value: 'cancel'),
-      ],
+      confirmLabel: '設定 AI 服務',
     );
-    switch (choice) {
-      case 'settings':
-        await navigator.push(
-          MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
-        );
-        return;
-      case 'clipboard':
-        // 剪貼簿要使用者來回貼，留在這一頁：返回等於結束。
-        final session = AiRepairSession(source: source, service: null);
-        await navigator.push(
-          MaterialPageRoute<void>(
-            builder: (_) => AiRepairPage(session: session),
-          ),
-        );
-        return;
-      default:
-        return;
-    }
+    if (!configure) return;
+    // 改用複製給 AI 時修復頁換掉設定頁；修復頁關掉才算結束，書源管理等到
+    // 那時才重讀。
+    Future<void>? clipboardRepair;
+    await navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => AiRepairSettingsPage(
+          onCopyToAi: () {
+            // 換頁動畫中再點一次不另開一頁。
+            if (clipboardRepair != null) return;
+            // 剪貼簿要使用者來回貼，留在修復頁：返回等於結束。
+            final page = AiRepairPage(
+              session:
+                  clipboardSession?.call(source) ??
+                  AiRepairSession(source: source, service: null),
+            );
+            clipboardRepair = navigator.pushReplacement<void, void>(
+              MaterialPageRoute<void>(builder: (_) => page),
+            );
+          },
+        ),
+      ),
+    );
+    await clipboardRepair;
+    return;
   }
   final session = AiRepairSession(source: source, service: service);
   final run = SingleRepairRun(session);
@@ -88,8 +96,7 @@ Future<void> openAiRepair(
   await navigator.push(run.pageRoute());
 }
 
-/// 修復頁：固定四段，AI 做過的步收在「經過」（docs/design/screens.md
-/// 「AI 修書源」）。
+/// 修復頁：固定四段，AI 做過的步收在「經過」。
 class AiRepairPage extends StatefulWidget {
   const AiRepairPage({
     super.key,
@@ -187,9 +194,7 @@ class _AiRepairPageState extends State<AiRepairPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _submitPaste() async {
@@ -207,8 +212,8 @@ class _AiRepairPageState extends State<AiRepairPage> {
             ? '已還原「${_session.job.original.bookSourceName}」'
             : '書源已經不在了，沒有還原',
       );
-    } catch (error) {
-      if (mounted) _say('還原失敗：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('還原', error, stackTrace));
     }
   }
 
@@ -237,16 +242,13 @@ class _AiRepairPageState extends State<AiRepairPage> {
     final service = await AiRepairSettings().service();
     if (!mounted) return;
     if (service == null) {
-      final go = await showAppAlert<bool>(
+      final go = await showAppConfirm(
         context: context,
         title: '$_what「$_name」',
         message: '還沒設定 AI 服務。',
-        actions: const [
-          AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-          AppAlertAction(label: '取消', value: false),
-        ],
+        confirmLabel: '設定 AI 服務',
       );
-      if (go == true && mounted) {
+      if (go && mounted) {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
         );
@@ -273,44 +275,11 @@ class _AiRepairPageState extends State<AiRepairPage> {
         ),
       ];
     }
-    // 背景跑的照頁面那層的階段；剪貼簿的修復沒有背景工作，照修復本身。
-    final phase = run?.phase ?? _session.phase;
-    final ending = phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending
-          ? null
-          : run == null
-          ? _session.stop
-          : () => unawaited(run.end()),
-    );
-    if (run == null) return [end];
-    if (run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: run.canResume,
-          onTap: run.canResume ? () => unawaited(_resume(run)) : null,
-        ),
-        end,
-      ];
+    if (run != null) {
+      return repairRunControls(run, onResume: () => _resume(run));
     }
-    final pausing = phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : run.pauseNow,
-      ),
-      end,
-    ];
+    // 剪貼簿的修復沒有背景工作，照修復本身的階段。
+    return [repairEndRow(_session.phase, _session.stop)];
   }
 
   @override
@@ -345,25 +314,8 @@ class _AiRepairPageState extends State<AiRepairPage> {
               translateTitle: false,
               actions: [
                 GlassMenuButton<String>(
-                  entriesBuilder: (_) => [
-                    const GlassMenuItem(
-                      value: 'settings',
-                      icon: Icons.tune_rounded,
-                      label: 'AI 服務設定',
-                    ),
-                    GlassMenuItem(
-                      value: 'copy',
-                      icon: Icons.copy_rounded,
-                      label: '複製摘要',
-                      enabled: _session.hasLog,
-                    ),
-                    GlassMenuItem(
-                      value: 'share',
-                      icon: Icons.ios_share_rounded,
-                      label: '分享完整紀錄',
-                      enabled: _session.hasLog,
-                    ),
-                  ],
+                  entriesBuilder: (_) =>
+                      aiRunMenuItems(hasLog: _session.hasLog),
                   onSelected: (value) {
                     switch (value) {
                       case 'settings':
@@ -426,11 +378,15 @@ class _AiRepairPageState extends State<AiRepairPage> {
                           minLines: 4,
                           maxLines: 8,
                         ),
-                        GroupedRow(
-                          title: '校驗並套用',
-                          accent: true,
-                          showChevron: false,
-                          onTap: () => unawaited(_submitPaste()),
+                        ValueListenableBuilder(
+                          valueListenable: _paste,
+                          builder: (context, _, _) => GroupedRow(
+                            title: '校驗並套用',
+                            accent: true,
+                            showChevron: false,
+                            enabled: _paste.isFilled,
+                            onTap: () => unawaited(_submitPaste()),
+                          ),
                         ),
                       ],
                     ),

@@ -3,12 +3,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
@@ -22,6 +24,40 @@ import 'package:night_reader/features/reader/features/settings/reader_prefs_repo
 import 'package:night_reader/features/reader/layout/reader_layout_constants.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// 「排版」卡每一項的值（含看不到的項目）。
+typedef _TypographyValues = ({
+  bool bodyBold,
+  bool titleBold,
+  bool titleCenter,
+  AppFont readerFont,
+  double fontSize,
+  double titleFontSize,
+  double lineHeight,
+  double paragraphSpacing,
+  double chapterSpacing,
+  double titleSpacing,
+  double letterSpacing,
+  int textIndent,
+});
+
+/// 「版面」卡每一項的值（含看不到的項目）。
+typedef _PageLayoutValues = ({
+  double paddingHorizontal,
+  double paddingTop,
+  double paddingBottom,
+  int lineChars,
+  bool justifyText,
+  double edgeFade,
+  double footerOffset,
+  bool hideStatusBar,
+  bool hideNavigationBar,
+  ReaderInfoSlots headerInfo,
+  ReaderInfoSlots footerInfo,
+  ReaderClockFormat clockFormat,
+  int progressFractionDigits,
+  double infoFontSize,
+});
 
 class ReaderSettingsController extends ChangeNotifier {
   /// 建構時就從已預載的 SharedPreferences 同步讀出使用者的設定：閱讀器第一幀
@@ -46,12 +82,12 @@ class ReaderSettingsController extends ChangeNotifier {
 
   FontLibrary get _fonts => FontLibrary.instance;
 
-  /// 字型下載好、註冊了：正文照新的字族重排。
+  /// 手機、App 或個別選擇的字型有變時，讓正文用新的字族重排。
   void _onFontsChanged() {
     if (!_disposed) notifyListeners();
   }
 
-  /// 正文目前用的字族；選的字型還不能用時是 null（系統字型）。
+  /// 正文目前用的字族。選的字型還不能用時，先跟隨手機。
   String? get readerFontFamily => _fonts.familyOf(readerFont);
 
   static const double minAutoPageSpeed = ReaderPrefsRepository.minAutoPageSpeed;
@@ -108,7 +144,7 @@ class ReaderSettingsController extends ChangeNotifier {
       ReaderPrefsSnapshot.defaults().pageTurnSpeed;
   ReaderPageTurnEffect pageTurnEffect =
       ReaderPrefsSnapshot.defaults().pageTurnEffect;
-  bool use24HourClock = ReaderPrefsSnapshot.defaults().use24HourClock;
+  ReaderClockFormat clockFormat = ReaderPrefsSnapshot.defaults().clockFormat;
   int progressFractionDigits =
       ReaderPrefsSnapshot.defaults().progressFractionDigits;
   double maxDim = ReaderPrefsSnapshot.defaults().maxDim;
@@ -132,7 +168,6 @@ class ReaderSettingsController extends ChangeNotifier {
   Stream<String> get saveFailures => _saveFailures.stream;
 
   int get contentSettingsGeneration => _contentSettingsGeneration;
-  bool get showReadTitleAddition => true;
 
   /// 重新讀一次設定，接上別處（例如「閱讀偏好」頁）寫入的改動。
   Future<void> loadSettings() async {
@@ -145,6 +180,7 @@ class ReaderSettingsController extends ChangeNotifier {
         _contentSettingsGeneration += 1;
       }
       _initFromCache(snapshot);
+      unawaited(_fonts.ensure(readerFont));
       ChineseDisplay.mode.value = chineseConvert;
     } catch (error, stackTrace) {
       // 讀不到就沿用目前的值。
@@ -191,7 +227,7 @@ class ReaderSettingsController extends ChangeNotifier {
     pageTurnOverlap = snapshot.pageTurnOverlap;
     pageTurnSpeed = snapshot.pageTurnSpeed;
     pageTurnEffect = snapshot.pageTurnEffect;
-    use24HourClock = snapshot.use24HourClock;
+    clockFormat = snapshot.clockFormat;
     progressFractionDigits = snapshot.progressFractionDigits;
     maxDim = snapshot.maxDim;
     edgeFade = snapshot.edgeFade;
@@ -229,15 +265,11 @@ class ReaderSettingsController extends ChangeNotifier {
       Future<void>.sync(write).then(
         (_) => _persisted = onSaved(_persisted),
         onError: (Object error, StackTrace stack) {
-          AppLog.e(
-            'Reader settings: save $field failed: $error',
-            error: error,
-            stackTrace: stack,
-          );
+          final message = failureMessage('儲存閱讀設定', error, stack);
           if (_disposed || _saveGenerations[field] != generation) return;
           restore(_persisted);
           notifyListeners();
-          _saveFailures.add('設定儲存失敗，已恢復原本的值');
+          _saveFailures.add('$message，已恢復原本的值');
         },
       ),
     );
@@ -391,12 +423,6 @@ class ReaderSettingsController extends ChangeNotifier {
     );
   }
 
-  void setFontSize(double value) => setTypography(fontSize: value);
-  void setLineHeight(double value) => setTypography(lineHeight: value);
-  void setParagraphSpacing(double value) =>
-      setTypography(paragraphSpacing: value);
-  void setLetterSpacing(double value) => setTypography(letterSpacing: value);
-
   void setTypography({
     double? fontSize,
     double? titleFontSize,
@@ -476,16 +502,29 @@ class ReaderSettingsController extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
-  /// 將字號、標題、行高、字距、段距、章節間距、首行縮排、粗細、標題對齊與
-  /// 正文字型
-  /// 恢復為預設值。
-  void resetTypography() {
+  /// 排版這張卡的每一項（含看不到的）；恢復預設與復原都照這份清單寫。
+  _TypographyValues get _typographyValues => (
+    bodyBold: bodyBold,
+    titleBold: titleBold,
+    titleCenter: titleCenter,
+    readerFont: readerFont,
+    fontSize: fontSize,
+    titleFontSize: titleFontSize,
+    lineHeight: lineHeight,
+    paragraphSpacing: paragraphSpacing,
+    chapterSpacing: chapterSpacing,
+    titleSpacing: titleSpacing,
+    letterSpacing: letterSpacing,
+    textIndent: textIndent,
+  );
+
+  static _TypographyValues get _defaultTypographyValues {
     final defaults = ReaderPrefsSnapshot.defaults();
-    setBodyBold(defaults.bodyBold, force: true);
-    setTitleBold(defaults.titleBold, force: true);
-    setTitleCenter(defaults.titleCenter, force: true);
-    setReaderFont(defaults.readerFont, force: true);
-    setTypography(
+    return (
+      bodyBold: defaults.bodyBold,
+      titleBold: defaults.titleBold,
+      titleCenter: defaults.titleCenter,
+      readerFont: defaults.readerFont,
       fontSize: defaults.fontSize,
       titleFontSize: defaults.titleFontSize,
       lineHeight: defaults.lineHeight,
@@ -495,6 +534,34 @@ class ReaderSettingsController extends ChangeNotifier {
       letterSpacing: defaults.letterSpacing,
       textIndent: defaults.textIndent,
     );
+  }
+
+  void _applyTypography(_TypographyValues values) {
+    setBodyBold(values.bodyBold, force: true);
+    setTitleBold(values.titleBold, force: true);
+    setTitleCenter(values.titleCenter, force: true);
+    setReaderFont(values.readerFont, force: true);
+    setTypography(
+      fontSize: values.fontSize,
+      titleFontSize: values.titleFontSize,
+      lineHeight: values.lineHeight,
+      paragraphSpacing: values.paragraphSpacing,
+      chapterSpacing: values.chapterSpacing,
+      titleSpacing: values.titleSpacing,
+      letterSpacing: values.letterSpacing,
+      textIndent: values.textIndent,
+    );
+  }
+
+  /// 將字號、標題、行高、字距、段距、章節間距、首行縮排、粗細、標題對齊與
+  /// 正文字型恢復為預設值。傳回把它們寫回重設前的函式（「復原」用）；
+  /// 控制器已釋放時什麼都不做。
+  VoidCallback resetTypography() {
+    final before = _typographyValues;
+    _applyTypography(_defaultTypographyValues);
+    return () {
+      if (!_disposed) _applyTypography(before);
+    };
   }
 
   /// 正文粗細、標題粗細、標題對齊與正文字型是否都是預設值。
@@ -676,11 +743,11 @@ class ReaderSettingsController extends ChangeNotifier {
     put: (v) => pageTurnEffect = v,
   );
 
-  void setUse24HourClock(bool value, {bool force = false}) => _set(
-    ReaderSettings.use24HourClock,
+  void setClockFormat(ReaderClockFormat value, {bool force = false}) => _set(
+    ReaderSettings.clockFormat,
     value,
-    current: use24HourClock,
-    put: (v) => use24HourClock = v,
+    current: clockFormat,
+    put: (v) => clockFormat = v,
     force: force,
   );
 
@@ -757,8 +824,14 @@ class ReaderSettingsController extends ChangeNotifier {
     _setClickActions(List<int>.from(clickActions)..[zone] = action);
   }
 
-  void resetClickActions() {
+  /// 點擊區域恢復預設。傳回寫回重設前的函式（「復原」用）；控制器已釋放時
+  /// 什麼都不做。
+  VoidCallback resetClickActions() {
+    final before = List<int>.of(clickActions);
     _setClickActions(ReaderPrefsSnapshot.defaults().clickActions);
+    return () {
+      if (!_disposed) _setClickActions(before);
+    };
   }
 
   void _setClickActions(List<int> next) {
@@ -845,50 +918,80 @@ class ReaderSettingsController extends ChangeNotifier {
     force: force,
   );
 
-  /// 恢復預設一律把預設值寫入（`force`），不看記憶體裡的值：畫面開著時另一台
-  /// 的設定同步進來，記憶體裡還是舊值，看起來已是預設就不寫，另一台的值會
-  /// 留著。排版那幾項（[setTypography]）本來就每次都寫。
-  ///
-  /// 將每行字數、邊距、左右對齊、上下緣漸隱、頁尾位置、系統列與頁首／頁尾（含時間
-  /// 與進度的格式）恢復為預設值。
-  void resetPageLayout() {
+  /// 版面這張卡的每一項（含看不到的頁首頁尾項目、時間格式）；恢復預設與
+  /// 復原都照這份清單寫。
+  _PageLayoutValues get _pageLayoutValues => (
+    paddingHorizontal: paddingHorizontal,
+    paddingTop: paddingTop,
+    paddingBottom: paddingBottom,
+    lineChars: lineChars,
+    justifyText: justifyText,
+    edgeFade: edgeFade,
+    footerOffset: footerOffset,
+    hideStatusBar: hideStatusBar,
+    hideNavigationBar: hideNavigationBar,
+    headerInfo: headerInfo,
+    footerInfo: footerInfo,
+    clockFormat: clockFormat,
+    progressFractionDigits: progressFractionDigits,
+    infoFontSize: infoFontSize,
+  );
+
+  static _PageLayoutValues get _defaultPageLayoutValues {
     final defaults = ReaderPrefsSnapshot.defaults();
-    setPagePadding(
-      horizontal: defaults.paddingHorizontal,
-      top: defaults.paddingTop,
-      bottom: defaults.paddingBottom,
-      force: true,
+    return (
+      paddingHorizontal: defaults.paddingHorizontal,
+      paddingTop: defaults.paddingTop,
+      paddingBottom: defaults.paddingBottom,
+      lineChars: defaults.lineChars,
+      justifyText: defaults.justifyText,
+      edgeFade: defaults.edgeFade,
+      footerOffset: defaults.footerOffset,
+      hideStatusBar: defaults.hideStatusBar,
+      hideNavigationBar: defaults.hideNavigationBar,
+      headerInfo: defaults.headerInfo,
+      footerInfo: defaults.footerInfo,
+      clockFormat: defaults.clockFormat,
+      progressFractionDigits: defaults.progressFractionDigits,
+      infoFontSize: defaults.infoFontSize,
     );
-    setLineChars(defaults.lineChars, force: true);
-    setJustifyText(defaults.justifyText, force: true);
-    setEdgeFade(defaults.edgeFade, force: true);
-    setFooterOffset(defaults.footerOffset, force: true);
-    setHideStatusBar(defaults.hideStatusBar, force: true);
-    setHideNavigationBar(defaults.hideNavigationBar, force: true);
-    setHeaderInfo(defaults.headerInfo, force: true);
-    setFooterInfo(defaults.footerInfo, force: true);
-    setUse24HourClock(defaults.use24HourClock, force: true);
-    setProgressFractionDigits(defaults.progressFractionDigits, force: true);
-    setInfoFontSize(defaults.infoFontSize, force: true);
   }
 
-  bool get isPageLayoutDefault {
-    final defaults = ReaderPrefsSnapshot.defaults();
-    return paddingHorizontal == defaults.paddingHorizontal &&
-        lineChars == defaults.lineChars &&
-        justifyText == defaults.justifyText &&
-        paddingTop == defaults.paddingTop &&
-        paddingBottom == defaults.paddingBottom &&
-        edgeFade == defaults.edgeFade &&
-        footerOffset == defaults.footerOffset &&
-        hideStatusBar == defaults.hideStatusBar &&
-        hideNavigationBar == defaults.hideNavigationBar &&
-        headerInfo == defaults.headerInfo &&
-        footerInfo == defaults.footerInfo &&
-        use24HourClock == defaults.use24HourClock &&
-        progressFractionDigits == defaults.progressFractionDigits &&
-        infoFontSize == defaults.infoFontSize;
+  /// 一律把 [values] 寫入（`force`），不看記憶體裡的值：畫面開著時另一台
+  /// 的設定同步進來，記憶體裡還是舊值，看起來已是預設就不寫，另一台的值會
+  /// 留著。排版那幾項（[setTypography]）本來就每次都寫。
+  void _applyPageLayout(_PageLayoutValues values) {
+    setPagePadding(
+      horizontal: values.paddingHorizontal,
+      top: values.paddingTop,
+      bottom: values.paddingBottom,
+      force: true,
+    );
+    setLineChars(values.lineChars, force: true);
+    setJustifyText(values.justifyText, force: true);
+    setEdgeFade(values.edgeFade, force: true);
+    setFooterOffset(values.footerOffset, force: true);
+    setHideStatusBar(values.hideStatusBar, force: true);
+    setHideNavigationBar(values.hideNavigationBar, force: true);
+    setHeaderInfo(values.headerInfo, force: true);
+    setFooterInfo(values.footerInfo, force: true);
+    setClockFormat(values.clockFormat, force: true);
+    setProgressFractionDigits(values.progressFractionDigits, force: true);
+    setInfoFontSize(values.infoFontSize, force: true);
   }
+
+  /// 將每行字數、邊距、左右對齊、上下緣漸隱、頁尾位置、系統列與頁首／頁尾（含時間
+  /// 與進度的格式）恢復為預設值。傳回把它們寫回重設前的函式（「復原」用）；
+  /// 控制器已釋放時什麼都不做。
+  VoidCallback resetPageLayout() {
+    final before = _pageLayoutValues;
+    _applyPageLayout(_defaultPageLayoutValues);
+    return () {
+      if (!_disposed) _applyPageLayout(before);
+    };
+  }
+
+  bool get isPageLayoutDefault => _pageLayoutValues == _defaultPageLayoutValues;
 
   void setHideStatusBar(bool value, {bool force = false}) => _set(
     ReaderSettings.hideStatusBar,

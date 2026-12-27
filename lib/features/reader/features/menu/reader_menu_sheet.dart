@@ -58,6 +58,7 @@ class ReaderMenuSheet {
       // 分層照選單主題，不套一般面板的那一階。
       backgroundColor: Colors.transparent,
       raised: false,
+      noticeTheme: ReaderMenuStyle.cardsMenuThemeOf,
       barrierColor: barrierColor,
       shape: const RoundedRectangleBorder(),
       clipBehavior: Clip.none,
@@ -68,8 +69,7 @@ class ReaderMenuSheet {
         child: ListenableBuilder(
           listenable: settings,
           builder: (context, _) {
-            final theme = ReaderMenuStyle.of(context)
-                .toSheetTheme(Theme.of(context), cards: true);
+            final theme = ReaderMenuStyle.cardsMenuThemeOf(Theme.of(context));
             return Align(
               alignment: Alignment.bottomCenter,
               heightFactor: 1,
@@ -126,7 +126,9 @@ class ReaderSheetScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final maxHeight = MediaQuery.sizeOf(context).height * maxHeightFactor;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight =
+        (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
     return SafeArea(
       top: false,
       child: ConstrainedBox(

@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
 /// 閱讀選單（上下選單、目錄、閱讀器內面板）的配色，取自目前風格。
@@ -52,12 +56,43 @@ class ReaderMenuStyle {
       ReaderMenuStyle.fromPalette(StylePalette.ofTheme(base))
           .toSheetTheme(base, cards: true);
 
+  /// 直接放在紙上的失敗畫面用的主題：字照正文的顏色，動作方塊和選單的圓鈕
+  /// 同一階，深淺每種紙上都分得出來。
+  static ThemeData paperThemeOf(ThemeData base) {
+    final palette = StylePalette.ofTheme(base);
+    final style = ReaderMenuStyle.fromPalette(palette);
+    final theme = style.toSheetTheme(base);
+    final text = palette.readerText;
+    return theme.copyWith(
+      colorScheme: theme.colorScheme.copyWith(
+        onSurface: text,
+        onSurfaceVariant: text.withValues(alpha: 0.72),
+      ),
+      extensions: [
+        for (final extension in theme.extensions.values)
+          extension is AppChrome
+              ? extension.copyWith(
+                  groupedSurface: style.background.withValues(alpha: 1),
+                )
+              : extension,
+      ],
+    );
+  }
+
   factory ReaderMenuStyle.fromPalette(StylePalette palette) {
-    final background = palette.readerMenu.withValues(alpha: 0.96);
-    final foreground = palette.text;
+    // 牛皮、紙墨淺色用共用的定色：選單底、面板卡片、字、次要文字與分隔線
+    // 都取 [FixedMenuColors]，不照紙推算；次要文字與分隔線仍照 App 的規則
+    // 對著這一組的卡片調。
+    final fixed = palette.fixedMenu;
+    final menu = palette.readerMenu;
+    final background = menu.withValues(alpha: 0.96);
+    final foreground = fixed?.text ?? palette.text;
+    final surface = fixed?.card ?? palette.surface;
     // 面板裡的卡片照分層：淺色的面板比紙暗，卡片往紙的顏色亮回一階（到
     // 紙色就停）；深色的面板比紙亮，卡片再亮一階。
-    final card = palette.brightness == Brightness.light
+    final card = fixed != null
+        ? fixed.card
+        : palette.brightness == Brightness.light
         ? AppLayers.step(
             palette.readerMenu,
             palette.readerBackground,
@@ -69,8 +104,8 @@ class ReaderMenuStyle {
             AppLayers.floatGapDark * palette.contrast,
           );
     final lineGap =
-        (AppLayers.lightness(palette.border) -
-                AppLayers.lightness(palette.surface))
+        (AppLayers.lightness(fixed?.border ?? palette.border) -
+                AppLayers.lightness(surface))
             .abs();
     return ReaderMenuStyle(
       brightness: palette.brightness,
@@ -79,12 +114,12 @@ class ReaderMenuStyle {
       foreground: foreground,
       // 次要文字是照卡片調的；閱讀選單淺色比卡片暗，跟著加深。
       mutedForeground: AppLayers.keepGap(
-        palette.textMuted,
+        fixed?.textMuted ?? palette.textMuted,
         foreground,
-        from: palette.surface,
-        to: palette.readerMenu,
+        from: surface,
+        to: menu,
       ),
-      outline: AppLayers.step(palette.readerMenu, foreground, lineGap),
+      outline: AppLayers.step(menu, foreground, lineGap),
       cardOutline: AppLayers.step(card, foreground, lineGap),
       accent: palette.primary,
       onAccent: palette.onPrimary,
@@ -163,7 +198,8 @@ class ReaderMenuStyle {
           textPrimary: foreground,
           textSecondary: mutedForeground,
           border: cards ? cardOutline : outline,
-          inversePrimary: base.colorScheme.inversePrimary,
+          noticeTone: StylePalette.ofTheme(base).noticeTones?.menu,
+          contrast: StylePalette.ofTheme(base).contrast,
           glassStrength:
               base.extension<AppChrome>()?.glassStrength ??
               GlassStrength.unspecified,
@@ -171,4 +207,82 @@ class ReaderMenuStyle {
       ],
     );
   }
+}
+
+/// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
+/// 紙上時比實際的紙暗一階（同閱讀選單和紙的差距乘對比），字色照閱讀選單：
+/// 一般風格和閱讀選單同色；紙墨淺色的選單是不照紙推算的定色，提示改把紙往
+/// 字色暗一階，換正文風格也分得出來。目錄或上下選單在畫面上（[menus] 有一個
+/// 是 true）時，比選單和紙裡較暗的那一個再暗一階。牛皮淺色用定好的暖棕
+/// （[StylePalette.noticeTones]）。深色照 App 的提示。
+class ReaderNoticeSurface extends StatelessWidget {
+  const ReaderNoticeSurface({
+    super.key,
+    required this.menus,
+    required this.child,
+  });
+
+  final List<ValueListenable<bool>> menus;
+  final Widget child;
+
+  /// 牛皮淺色的提示浮在紙上時和紙至少差多少明度；差不到就換下一個暖棕。
+  static const double minToneGap = 6.5;
+
+  static NoticeColors? colorsOf(ThemeData theme, {required bool overMenu}) {
+    final palette = StylePalette.ofTheme(theme);
+    if (palette.brightness == Brightness.dark) return null;
+    double l(Color color) => AppLayers.lightness(color);
+    final gap = AppLayers.readerMenuGap(Brightness.light) * palette.contrast;
+    final paper = l(palette.readerBackground);
+    final foreground = palette.fixedMenu?.text ?? palette.text;
+    if (palette.noticeTones case final tones?) {
+      // 牛皮紙上用和選單同色的淺米；正文換成別的風格、和紙太接近時改用
+      // 深一點的。
+      final background = overMenu
+          ? tones.menu
+          : [tones.paper, tones.page].firstWhere(
+              (tone) => (l(tone) - paper).abs() >= minToneGap,
+              orElse: () => tones.menu,
+            );
+      return (
+        background: background,
+        foreground: foreground,
+        action: AppLayers.noticeAction(palette.primary, foreground, background),
+      );
+    }
+    if (overMenu) {
+      final menu = palette.readerMenu;
+      // 選單比紙亮（定色配上較暗的紙）時多暗一些，也和露出的紙分得開。
+      return (
+        background: AppLayers.step(
+          menu,
+          foreground,
+          gap + math.max(0, l(menu) - paper),
+        ),
+        foreground: foreground,
+        action: palette.primary,
+      );
+    }
+    return (
+      background: palette.fixedMenu == null
+          ? palette.readerMenu
+          // 定色不照紙推算，提示改照 App 提示對頁面的算法：紙往字色暗一階。
+          : AppLayers.step(palette.readerBackground, foreground, gap),
+      foreground: foreground,
+      action: palette.primary,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge(menus),
+    child: child,
+    builder: (context, child) => NoticeSurface(
+      colors: colorsOf(
+        Theme.of(context),
+        overMenu: menus.any((menu) => menu.value),
+      ),
+      child: child!,
+    ),
+  );
 }

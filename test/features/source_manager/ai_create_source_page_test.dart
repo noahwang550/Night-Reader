@@ -52,16 +52,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('只填書名離開也會詢問，取消會保留內容', (tester) async {
+    await pumpPage(tester, withService: false);
+    await tester.enterText(find.byType(TextField).last, '星夜');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('星夜'), findsOneWidget);
+  });
+
   testWidgets('開始建立 waits for an address and asks for an AI service when '
       'none is set', (tester) async {
     await pumpPage(tester, withService: false);
 
     expect(find.text('AI 建立書源'), findsOneWidget);
-    final start = tester.widget<Widget>(find.text('開始建立'));
-    expect(start, isNotNull);
     await tester.tap(find.text('開始建立'));
     await tester.pumpAndSettle();
-    expect(find.text('還沒設定 AI 服務。'), findsNothing, reason: '沒填網址時不能按');
+    expect(find.textContaining('讀不出網址'), findsNothing, reason: '沒填網址時不能按');
+    expect(find.text('還沒設定 AI 服務。'), findsNothing);
 
     await tester.enterText(find.byType(TextField).first, 'site.example');
     await tester.pump();
@@ -71,8 +82,8 @@ void main() {
     expect(find.text('設定 AI 服務'), findsOneWidget);
   });
 
-  testWidgets('a site that already has a source asks first, and offers the AI '
-      'repair when that source is marked abnormal', (tester) async {
+  testWidgets('a site that already has a source asks first, with only cancel '
+      'and create even when that source is marked abnormal', (tester) async {
     final same = BookSource(
       bookSourceUrl: 'https://site.example',
       bookSourceName: '舊的站',
@@ -89,7 +100,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('已經有同網站的書源「舊的站」。'), findsOneWidget);
-    expect(find.text('AI 修復它'), findsOneWidget);
+    expect(find.text('AI 修復它'), findsNothing);
     expect(find.text('仍然建立'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

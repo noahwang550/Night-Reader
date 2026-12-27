@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -13,7 +14,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
@@ -56,7 +57,7 @@ String? aiCreateUrl(String text) {
   return aiCreateBlankSource(url) == null ? null : url;
 }
 
-/// AI 建立書源的輸入頁（docs/design/screens.md「AI 建立書源」）：網址與選填
+/// AI 建立書源的輸入頁：網址與選填
 /// 的樣本書名，按「開始建立」換成建立的頁面（[AiRepairPage]）。
 class AiCreateSourcePage extends StatefulWidget {
   const AiCreateSourcePage({super.key, this.settings, this.runs, this.sources});
@@ -84,6 +85,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   void initState() {
     super.initState();
     _url.addListener(_redraw);
+    _title.addListener(_redraw);
     BackgroundWork.instance.addListener(_redraw);
     unawaited(_loadService());
   }
@@ -106,9 +108,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 背景工作的位置空著、也沒有還沒看過結果的那一件（ADR 0058）。
@@ -136,16 +136,13 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
       final service = await _settings.service();
       if (!mounted) return;
       if (service == null) {
-        final go = await showAppAlert<bool>(
+        final go = await showAppConfirm(
           context: context,
           title: 'AI 建立書源',
           message: '還沒設定 AI 服務。',
-          actions: const [
-            AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-            AppAlertAction(label: '取消', value: false),
-          ],
+          confirmLabel: '設定 AI 服務',
         );
-        if (go == true && mounted) await _openSettings();
+        if (go && mounted) await _openSettings();
         return;
       }
       final blank = aiCreateBlankSource(url)!;
@@ -171,39 +168,30 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   }
 
   /// 已經有同一個網站的書源時先問（ADR 0082）：可能是另一類（例如有聲小說
-  /// 站），所以可以仍然建立；它帶「異常」時可以改成 AI 修復它。傳回要不要
-  /// 接著建立。
+  /// 站），所以可以仍然建立。傳回要不要接著建立。
   Future<bool> _confirmSameSite(BookSource blank) async {
     final all = await (widget.sources ?? getIt<BookSourceDao>().getAll)();
     final key = siteKey(blank);
     final same = all.where((source) => siteKey(source) == key).firstOrNull;
     if (same == null || !mounted) return true;
-    final abnormal = same.hasGroupTag(abnormalSourceGroupTag);
-    final choice = await showAppAlert<String>(
+    return showAppConfirm(
       context: context,
       title: 'AI 建立書源',
       message: '已經有同網站的書源「${same.bookSourceName}」。',
-      actions: [
-        if (abnormal)
-          const AppAlertAction(
-            label: 'AI 修復它',
-            value: 'repair',
-            isDefault: true,
-          ),
-        AppAlertAction(label: '仍然建立', value: 'create', isDefault: !abnormal),
-        const AppAlertAction(label: '取消', value: 'cancel'),
-      ],
+      confirmLabel: '仍然建立',
     );
-    if (choice == 'repair' && mounted) {
-      final navigator = Navigator.of(context);
-      navigator.pop();
-      unawaited(openAiRepair(navigator.context, same, runs: widget.runs));
-    }
-    return choice == 'create';
   }
 
   @override
   Widget build(BuildContext context) {
+    return DiscardChangesScope(
+      dirty: _url.text.isNotEmpty || _title.text.isNotEmpty,
+      blocked: _starting,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final service = _service;
     return Scaffold(
       extendBodyBehindAppBar: true,

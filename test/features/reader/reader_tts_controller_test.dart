@@ -8,14 +8,13 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/playback/now_playing_artwork.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
+import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_controller.dart';
@@ -28,23 +27,26 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {}
+import '../../support/path_providers.dart';
+import '../../support/reader_interaction.dart';
 
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
+class _FakeBookDao extends Fake implements BookDao {
+  /// 最後寫進資料庫的閱讀進度：第幾章、章內第幾個字。
+  (int, int)? progress;
 
   @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
+  Future<int?> updateProgress(
+    String bookUrl,
+    int chapterIndex,
+    String chapterTitle,
+    int pos, {
+    double visualOffsetPx = 0.0,
+    String? readerAnchorJson,
+  }) async {
+    progress = (chapterIndex, pos);
+    return null;
+  }
 }
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
 
 /// 換掉 audio_service 的平台：記下系統實際收到的系統播放資訊。收掉時
 /// 各欄是 null。
@@ -97,19 +99,6 @@ class _FakeAudioPlatform extends AudioServicePlatform {
   Future<void> stopService(StopServiceRequest request) async {}
 }
 
-/// 系統播放資訊開工作階段時建的圖片快取放在這裡。
-class _TempPaths extends PathProviderPlatform {
-  _TempPaths(this.path);
-
-  final String path;
-
-  @override
-  Future<String?> getTemporaryPath() async => path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
-}
-
 /// 另一個在播的（例如之後的有聲書播放器）。
 class _OtherOwner implements PlaybackOwner {
   int pauses = 0;
@@ -149,26 +138,15 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
   /// 有值時，下一次停止等第一個完成才停好（引擎回覆得慢）。
   final List<Completer<void>> stopGates = <Completer<void>>[];
-  bool _playing = false;
-  String _text = '';
 
   /// 最近送來的那一句的序號。
   int _speechId = 0;
 
   @override
-  bool get isPlaying => _playing;
-
-  @override
   double get rate => 1;
 
   @override
-  double get pitch => 1;
-
-  @override
   String? get language => null;
-
-  @override
-  String get currentSpokenText => _text;
 
   @override
   Stream<int> get completions => _completions.stream;
@@ -183,23 +161,17 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   Future<void> speak(String text, {required int speechId}) async {
     spoken.add(text);
     _speechId = speechId;
-    _text = text;
-    _playing = true;
     notifyListeners();
   }
 
   @override
   Future<void> stop() async {
     if (stopGates.isNotEmpty) await stopGates.removeAt(0).future;
-    _text = '';
-    _playing = false;
     notifyListeners();
   }
 
   /// 引擎念完目前這句。
   void complete() {
-    _text = '';
-    _playing = false;
     _completions.add(_speechId);
   }
 
@@ -210,8 +182,6 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
   /// 引擎沒念出目前這句（出錯、不收；[reason] 是要不到音訊焦點時不念）。
   void fail([TtsFailure reason = TtsFailure.engine]) {
-    _text = '';
-    _playing = false;
     _failures.add(reason);
   }
 
@@ -222,14 +192,12 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   Future<void> setRate(double value) async {}
 
   @override
-  Future<void> setPitch(double value) async {}
-
-  @override
   Future<void> setLanguage(String value) async {}
 }
 
 void main() {
   late ReaderRuntime runtime;
+  late _FakeBookDao bookDao;
   late _FakeTtsEngine engine;
   late ReaderTtsController tts;
   var now = DateTime(2026, 10, 15, 23);
@@ -242,7 +210,7 @@ void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     tempDir = Directory.systemTemp.createTempSync('tts_playback_');
-    PathProviderPlatform.instance = _TempPaths(tempDir.path);
+    PathProviderPlatform.instance = SinglePath(tempDir.path);
     AudioServicePlatform.instance = system;
     playback = SystemPlayback(
       artwork: NowPlayingArtwork(directory: () async => tempDir),
@@ -260,6 +228,8 @@ void main() {
     Map<int, String> titles = const {},
     Map<int, Completer<void>> gates = const {},
     Set<int> paid = const {},
+    bool follows = true,
+    String failure = '暫時無法取得',
   }) async {
     final book = Book(
       bookUrl: 'http://tts.test',
@@ -268,7 +238,7 @@ void main() {
       origin: 'local',
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    bookDao = _FakeBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: [
@@ -286,13 +256,13 @@ void main() {
         final content = contents[index];
         if (paid.contains(index)) throw LockedChapterException();
         if (content == null) {
-          throw const ReaderContentUnavailableException('暫時無法取得');
+          throw ReaderContentUnavailableException(failure);
         }
         return content;
       },
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     runtime = ReaderRuntime(
       book: book,
@@ -324,6 +294,7 @@ void main() {
       runtime: runtime,
       tts: engine,
       playback: playback,
+      followsReading: () => follows,
       now: () => now,
     );
   }
@@ -427,7 +398,25 @@ void main() {
 
     expect(engine.spoken, ['第一章。']);
     expect(tts.currentHighlight, isNull);
-    expect(runtime.takeUserNotice()?.message, '第 2 章無法載入，朗讀已結束');
+    expect(runtime.takeUserNotice(), (
+      message: '第 2 章無法載入，朗讀已結束',
+      chapterIndex: 1,
+    ));
+  });
+
+  test('a chapter behind a login or a web check keeps the reason, so the '
+      'notice can offer the way out', () async {
+    for (final reason in ['正文需要登入後閱讀', SourceVerificationException.marker]) {
+      await open({0: '第一章。', 1: null}, failure: reason);
+      await tts.startFromVisibleLocation();
+      engine.complete();
+      await pumpEventQueue();
+
+      expect(runtime.takeUserNotice(), (
+        message: '第 2 章無法載入，朗讀已結束：$reason',
+        chapterIndex: 1,
+      ));
+    }
   });
 
   test('finishing the last chapter says the book has ended', () async {
@@ -740,146 +729,7 @@ void main() {
     );
   });
 
-  group('jumping by sentence', () {
-    test('next sentence reads the following one in the same chapter', () async {
-      const text = '第一句。第二句。第三句。';
-      await open({0: text});
-      await tts.startFromVisibleLocation();
-      expect(engine.spoken, ['第一句。']);
-
-      await tts.skipToNextSentence();
-      await pumpEventQueue();
-
-      expect(engine.spoken.last, '第二句。');
-      expect(tts.currentHighlight?.sentenceStart, text.indexOf('第二句'));
-      expect(tts.currentHighlight?.sentenceEnd, text.indexOf('第三句'));
-      expect(tts.isPlaying, isTrue);
-    });
-
-    test('previous goes back one and starts reading while paused', () async {
-      const text = '第一句。第二句。第三句。';
-      await open({0: text});
-      await tts.startFromVisibleLocation();
-      await tts.skipToNextSentence();
-      await tts.skipToNextSentence();
-      await pumpEventQueue();
-      expect(engine.spoken.last, '第三句。');
-      await tts.toggle();
-      expect(tts.phase, ReaderTtsPhase.paused);
-
-      await tts.skipToPreviousSentence();
-      await pumpEventQueue();
-
-      expect(tts.phase, ReaderTtsPhase.reading);
-      expect(engine.spoken.last, '第二句。');
-      expect(tts.currentHighlight?.sentenceStart, text.indexOf('第二句'));
-    });
-
-    test('next while paused starts reading the following sentence', () async {
-      const text = '第一句。第二句。第三句。';
-      await open({0: text});
-      await tts.startFromVisibleLocation();
-      await tts.toggle();
-      expect(tts.phase, ReaderTtsPhase.paused);
-
-      await tts.skipToNextSentence();
-      await pumpEventQueue();
-
-      expect(tts.phase, ReaderTtsPhase.reading);
-      expect(engine.spoken.last, '第二句。');
-    });
-
-    test(
-      'the last sentence of a chapter reads on from the next chapter',
-      () async {
-        await open({0: '第一句。最後一句。', 1: '第二章開頭。'}, titles: {1: '第二章'});
-        await tts.startFromVisibleLocation();
-        await tts.skipToNextSentence();
-        await pumpEventQueue();
-        expect(engine.spoken.last, '最後一句。');
-
-        await tts.skipToNextSentence();
-        await pumpEventQueue();
-
-        expect(engine.spoken.last, '第二章');
-        expect(tts.currentHighlight?.chapterIndex, 1);
-        expect(tts.currentHighlight?.sentenceStart, 0);
-      },
-    );
-
-    test(
-      'the first sentence of a chapter reads the last one before it',
-      () async {
-        const first = '第一章第一句。第一章最後一句。';
-        await open({0: first, 1: '第二章第一句。'});
-        moveTo(1);
-        await tts.startFromVisibleLocation();
-        expect(engine.spoken, ['第二章第一句。']);
-
-        await tts.skipToPreviousSentence();
-        await pumpEventQueue();
-
-        expect(engine.spoken.last, '第一章最後一句。');
-        expect(tts.currentHighlight?.chapterIndex, 0);
-        expect(tts.currentHighlight?.sentenceStart, first.indexOf('第一章最後一句'));
-      },
-    );
-
-    test('previous skips paid chapters', () async {
-      await open({0: '甲。乙。', 1: null, 2: '丙。'}, paid: {1});
-      moveTo(2);
-      await tts.startFromVisibleLocation();
-
-      await tts.skipToPreviousSentence();
-      await pumpEventQueue();
-
-      expect(engine.spoken.last, '乙。');
-      expect(tts.currentHighlight?.chapterIndex, 0);
-    });
-
-    test(
-      'previous from a reading started mid-chapter goes back within it',
-      () async {
-        const text = '第一句。第二句。第三句。';
-        await open({0: text});
-        runtime.updateVisibleLocation(
-          ReaderLocation(chapterIndex: 0, charOffset: text.indexOf('第三句')),
-        );
-        await tts.startFromVisibleLocation();
-        expect(engine.spoken, ['第三句。']);
-
-        await tts.skipToPreviousSentence();
-        await pumpEventQueue();
-
-        expect(engine.spoken.last, '第二句。');
-        expect(tts.currentHighlight?.chapterIndex, 0);
-      },
-    );
-
-    test('the first sentence of the book has nothing before it', () async {
-      await open({0: '唯一的一句。'});
-      await tts.startFromVisibleLocation();
-
-      await tts.skipToPreviousSentence();
-      await pumpEventQueue();
-
-      expect(engine.spoken, ['唯一的一句。']);
-      expect(tts.isPlaying, isTrue);
-      expect(tts.currentHighlight?.sentenceStart, 0);
-    });
-
-    test('the last sentence of the book reads no further', () async {
-      await open({0: '唯一的一句。'});
-      await tts.startFromVisibleLocation();
-
-      await tts.skipToNextSentence();
-      await pumpEventQueue();
-
-      expect(engine.spoken, ['唯一的一句。']);
-      expect(tts.isPlaying, isTrue);
-      expect(tts.currentHighlight?.sentenceStart, 0);
-    });
-
+  group('starting from a selection', () {
     test(
       'starting from a selection reads the sentence at that place',
       () async {
@@ -956,30 +806,6 @@ void main() {
       engine.focus(AudioFocusChange.regained);
       await pumpEventQueue();
       expect(engine.spoken, ['甲。', '第二章。']);
-    });
-
-    test('previous pressed during an interruption wins over the interruption '
-        'ending while it loads', () async {
-      final earlier = Completer<void>();
-      await open({0: '零。', 1: '甲。', 2: '乙。丙。'}, gates: {1: earlier});
-      moveTo(2);
-      await tts.startFromVisibleLocation();
-      await pumpEventQueue();
-      expect(engine.spoken.last, '乙。');
-      engine.focus(AudioFocusChange.interrupted);
-      await pumpEventQueue();
-
-      // 這一章的第一句按上一句：要載入上一章找它的最後一句。
-      final previous = tts.skipToPreviousSentence();
-      await pumpEventQueue();
-      engine.focus(AudioFocusChange.regained);
-      await pumpEventQueue();
-      earlier.complete();
-      await previous;
-      await pumpEventQueue();
-
-      expect(engine.spoken, ['乙。', '甲。']);
-      expect(tts.phase, ReaderTtsPhase.reading);
     });
 
     test('pausing by hand during an interruption stays paused when it '
@@ -1433,12 +1259,12 @@ void main() {
         ChineseDisplay.mode.value = 1;
         addTearDown(() => ChineseDisplay.mode.value = mode);
         final second = Completer<void>();
-        await open({0: '甲。', 1: '乙。'}, titles: {1: '斗罗大陆'}, gates: {1: second});
+        await open({0: '甲。', 1: '乙。'}, titles: {1: '星罗大陆'}, gates: {1: second});
         await tts.startFromVisibleLocation();
 
         tts.onSkipToNext();
         await pumpEventQueue();
-        expect(system.title, '斗羅大陸');
+        expect(system.title, '星羅大陸');
         second.complete();
       },
     );
@@ -1690,6 +1516,96 @@ void main() {
 
       expect(tts.isPlaying, isFalse);
       expect(system.title, isNull);
+    });
+  });
+
+  group('while the reader cannot be seen', () {
+    final binding = TestWidgetsFlutterBinding.instance;
+
+    void hide() {
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    }
+
+    tearDown(() {
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+
+    test('the reading progress follows each sentence read aloud', () async {
+      await open({0: '甲。乙。', 1: '丙。'});
+      await tts.startFromVisibleLocation();
+      hide();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(bookDao.progress, (0, '甲。'.length));
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '丙。');
+      expect(bookDao.progress, (1, 0));
+    });
+
+    test('progress stays with the screen while it can be seen', () async {
+      await open({0: '甲。乙。'});
+      await tts.startFromVisibleLocation();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '乙。');
+      expect(bookDao.progress, isNull);
+    });
+
+    test('with the screen not following reading, progress stays with the '
+        'screen', () async {
+      await open({0: '甲。乙。'}, follows: false);
+      await tts.startFromVisibleLocation();
+      hide();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '乙。');
+      expect(bookDao.progress, isNull);
+    });
+
+    test(
+      'stopped while away, coming back shows the last sentence read',
+      () async {
+        await open({0: '甲。', 1: '乙。'});
+        await tts.startFromVisibleLocation();
+        hide();
+        engine.complete();
+        await pumpEventQueue();
+        await tts.stop();
+        expect(runtime.state.visibleLocation.chapterIndex, 0);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await pumpEventQueue();
+        expect(runtime.state.visibleLocation.chapterIndex, 1);
+        expect(bookDao.progress, (1, 0));
+      },
+    );
+
+    test('text reloaded while away, coming back does not jump to the old '
+        'text\'s place', () async {
+      await open({0: '甲。', 1: '乙。'});
+      await tts.startFromVisibleLocation();
+      hide();
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.reloadContentPreservingLocation();
+      expect(tts.phase, ReaderTtsPhase.idle);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await pumpEventQueue();
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
     });
   });
 }

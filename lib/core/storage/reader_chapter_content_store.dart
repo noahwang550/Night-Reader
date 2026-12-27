@@ -4,10 +4,20 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 
-/// 有正文可下載的章節：分卷標題與沒有網址的章節沒有正文。
+/// 書源沒有提供卷首網址時，目錄以卷名加序號作為識別。
+bool isTitleOnlyVolume(BookChapter chapter) =>
+    chapter.isVolume &&
+    (chapter.url.isEmpty || chapter.url.startsWith(chapter.title));
+
+/// 有網址的普通章節。分卷即使有卷首語，也只在閱讀時按需抓取。
 bool chapterHasContent(BookChapter chapter) =>
     !chapter.isVolume && chapter.url.isNotEmpty;
+
+/// [index] 之後第一個有正文的章節的網址；後面都沒有時是 null。
+String? nextReadableChapterUrl(List<BookChapter> chapters, int index) =>
+    chapters.skip(index + 1).where(chapterHasContent).firstOrNull?.url;
 
 /// 要下載的章節：有正文，而且不是付費還沒買的（網站只會回付費提示）。
 bool chapterIsDownloadable(BookChapter chapter) =>
@@ -23,40 +33,22 @@ List<BookChapter> chaptersMissingContent(
 
 class ReaderChapterContentStore {
   ReaderChapterContentStore({
+    this.inUse,
     required this.chapterDao,
     required this.contentDao,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final ChapterDao chapterDao;
+  final BookInUse? inUse;
   final ReaderChapterContentDao contentDao;
   final DateTime Function() _now;
-
-  Future<String?> getRawContent({
-    required Book book,
-    required BookChapter chapter,
-  }) async {
-    final entry = await getContentEntry(book: book, chapter: chapter);
-    final storedContent = entry?.content;
-    return storedContent == null || storedContent.isEmpty
-        ? null
-        : storedContent;
-  }
 
   Future<ReaderChapterContentEntry?> getContentEntry({
     required Book book,
     required BookChapter chapter,
   }) {
     return contentDao.getEntry(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
-  Future<bool> hasReadyContent({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.hasReadyContent(
       contentKey: contentKeyFor(book: book, chapter: chapter),
     );
   }
@@ -72,7 +64,7 @@ class ReaderChapterContentStore {
     bool replaceStored = false,
   }) async {
     if (content.isEmpty) return false;
-    return _unlessLocked(chapter, () async {
+    return _unlessLocked(book, chapter, () async {
       final contentKey = contentKeyFor(book: book, chapter: chapter);
       final updatedAt = _now().millisecondsSinceEpoch;
       if (replaceStored) {
@@ -110,7 +102,7 @@ class ReaderChapterContentStore {
     bool saveChapterMetadata = true,
   }) async {
     if (message.isEmpty) return;
-    await _unlessLocked(chapter, () async {
+    await _unlessLocked(book, chapter, () async {
       // 重抓失敗不蓋掉已經存好的正文：正文只在使用者明確的動作中刪除
       // （ADR 0008）。
       final existing = await getContentEntry(book: book, chapter: chapter);
@@ -140,40 +132,21 @@ class ReaderChapterContentStore {
   /// 的章節可能是改付費之前的快照；判斷與寫入在同一個交易裡，中間不會被
   /// 換目錄。
   Future<bool> _unlessLocked(
+    Book book,
     BookChapter chapter,
     Future<bool> Function() save,
   ) {
     return chapterDao.transaction(() async {
+      // 讀這一章的途中書換了位置：正文是照舊網址存的，不留在舊網址底下。
+      if (inUse case final opened?
+          when await opened.currentUrl(chapterDao.attachedDatabase.bookDao) !=
+              book.bookUrl) {
+        return false;
+      }
       final current = await chapterDao.getByUrl(chapter.bookUrl, chapter.url);
       if ((current ?? chapter).isLocked) return false;
       return save();
     });
-  }
-
-  Future<void> clearChapter({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.deleteContent(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
-  Future<void> saveChapterMetadata(List<BookChapter> chapters) async {
-    if (chapters.isEmpty) return;
-    await chapterDao.insertChapters(chapters);
-  }
-
-  /// [chapters] 裡還沒有正文的章節（依章節網址比對，分卷標題不算）。
-  Future<List<BookChapter>> missingChapters({
-    required Book book,
-    required List<BookChapter> chapters,
-  }) async {
-    final stored = await contentDao.getStoredChapterUrls(
-      origin: book.origin,
-      bookUrl: book.bookUrl,
-    );
-    return chaptersMissingContent(chapters, stored);
   }
 
   Future<void> deleteStoredContentForBook({required Book book}) async {
@@ -188,6 +161,20 @@ class ReaderChapterContentStore {
     bookUrl: book.bookUrl,
     chapterUrl: chapter.url,
   );
+
+  /// [key] 那一章已經在抓時等同一份，沒有才用 [start] 抓；抓完就從
+  /// [inFlight] 拿掉。
+  static Future<T> joinInFlight<T>(
+    Map<String, Future<T>> inFlight,
+    String key,
+    Future<T> Function() start,
+  ) {
+    if (inFlight[key] case final existing?) return existing;
+    final request = inFlight[key] = start();
+    return request.whenComplete(() {
+      if (identical(inFlight[key], request)) inFlight.remove(key);
+    });
+  }
 
   static String inFlightKeyFor({
     required Book book,

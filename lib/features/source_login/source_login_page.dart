@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_login_ui.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -19,15 +20,14 @@ import 'package:night_reader/core/source/source_login_session.dart';
 import 'package:night_reader/core/network/webview_cloudflare_solver.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
-import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'source_browser_page.dart';
@@ -239,23 +239,23 @@ Future<String> _jarCookies(List<Uri> uris) async {
 
 Future<void> _clearLoginRequiredTag(BookSource source) async {
   try {
-    final dao = getIt<BookSourceDao>();
-    final stored = await dao.getByUrl(source.bookSourceUrl);
-    if (stored == null ||
-        !stored.groupTags.contains(loginRequiredSourceGroupTag)) {
-      return;
-    }
-    stored.removeGroup(loginRequiredSourceGroupTag);
-    await dao.upsert(stored);
+    await getIt<BookSourceDao>().editStored(source.bookSourceUrl, (current) {
+      if (!current.groupTags.contains(loginRequiredSourceGroupTag)) {
+        return false;
+      }
+      current.removeGroup(loginRequiredSourceGroupTag);
+      return true;
+    });
   } catch (error, stackTrace) {
     AppLog.e('拿掉書源的「需要登入」標記失敗', error: error, stackTrace: stackTrace);
   }
 }
 
-/// 書源的登入表單（ADR 0038，`docs/design/screens.md`「書源登入」）：輸入框與書源的
+/// 書源的登入表單：輸入框與書源的
 /// 按鈕照書源寫的順序與寬度排，右上角打勾是登入。
 ///
-/// - 輸入框：離開頁面時把改過的存起來（蓋過已存的同名欄位），下次填回。
+/// - 輸入框：離開頁面時把改過的存起來（蓋過已存的同名欄位），下次填回；正在
+///   清除登入資料時離開就不存。
 /// - 一次只跑一個動作：跑的那顆按鈕是選取的樣子，其他按鈕與打勾不能按；
 ///   離開頁面就停掉它。
 /// - 書源的程式在這段工作階段自己的 isolate 執行（[SourceLoginSession]），
@@ -275,8 +275,8 @@ class SourceLoginPage extends StatefulWidget {
   /// 已存的表單內容，填進輸入框。
   final Map<String, String> savedInfo;
 
-  /// 頁面卸載、改過的輸入框存好後完成（換成「在網站登入」的，等瀏覽器也
-  /// 關掉）；值是使用者有沒有登入過（打勾登入成功，或去過「在網站登入」）。
+  /// 頁面卸載、改過的輸入框存好（或登入資料清完）後完成（換成「在網站登入」
+  /// 的，等瀏覽器也關掉）；值是使用者有沒有登入過（打勾登入成功，或去過「在網站登入」）。
   final Completer<bool>? closed;
 
   @override
@@ -308,14 +308,15 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   /// 換成「在網站登入」時，瀏覽器關掉才完成。
   Future<void>? _website;
 
-  /// 正在清除登入資料：和按鈕、打勾一樣算一個動作，一次只跑一個。
-  bool _clearing = false;
+  /// 正在清除登入資料：和按鈕、打勾一樣算一個動作，一次只跑一個。這時離開
+  /// 頁面照樣清完，不把表單存回去。
+  Future<void>? _clearing;
 
   /// 正在刪除登入標頭：同上。
   bool _deletingHeader = false;
 
   bool get _busy =>
-      _running != null || _submitting || _clearing || _deletingHeader;
+      _running != null || _submitting || _clearing != null || _deletingHeader;
 
   @override
   void initState() {
@@ -364,9 +365,11 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     if (identical(SourceInteraction.handler, this)) {
       SourceInteraction.handler = null;
     }
-    final save = _dirty
-        ? saveLoginForm(widget.source, _formValues())
-        : Future<void>.value();
+    final save =
+        _clearing ??
+        (_dirty
+            ? saveLoginForm(widget.source, _formValues())
+            : Future<void>.value());
     final website = _website;
     unawaited(
       save
@@ -464,12 +467,8 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       message: header.isEmpty ? '這個書源沒有存登入標頭' : header,
       translateMessage: header.isEmpty,
       actions: [
+        AppAlertAction(label: header.isEmpty ? '關閉' : '取消', value: false),
         if (header.isNotEmpty) const AppAlertAction(label: '複製', value: true),
-        AppAlertAction(
-          label: header.isEmpty ? '好' : '關閉',
-          value: false,
-          isDefault: header.isEmpty,
-        ),
       ],
     );
     if (copy == true) {
@@ -482,15 +481,23 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     final confirmed = await showAppConfirm(
       context: context,
       title: '清除「${widget.source.bookSourceName}」的登入資料？',
-      message: '填過的內容、登入標頭與網站的 Cookie 都會清掉，要重新登入。',
+      message: '填過的內容與登入狀態都會清掉。',
       confirmLabel: '清除',
-      destructive: true,
     );
     // 確認框開著時可能已經按了別的動作。
     if (!confirmed || !mounted || _busy) return;
-    setState(() => _clearing = true);
+    final clearing = _clearFields();
+    setState(() {
+      _clearing = clearing;
+    });
+    await clearing;
+    if (mounted) setState(() => _clearing = null);
+  }
+
+  Future<void> _clearFields() async {
     try {
       await clearSourceLoginData(widget.source);
+      if (!mounted) return;
       for (final entry in _fields.entries) {
         entry.value.clear();
         _initial[entry.key] = '';
@@ -498,8 +505,6 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       _showNotice('已清除登入資料');
     } catch (error, stackTrace) {
       _showNotice(failureMessage('清除登入資料', error, stackTrace));
-    } finally {
-      if (mounted) setState(() => _clearing = false);
     }
   }
 
@@ -517,11 +522,10 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   }
 
   void _showNotice(String message) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    if (!mounted) return;
+    final notices = AppNotice.maybeOf(context);
+    if (notices == null) return;
+    notices.show(message);
   }
 
   // ── 書源要使用者做的事（SourceInteractionHandler） ─────────────────
@@ -546,41 +550,29 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   @override
   Future<String?> verificationCode(SourceCodeRequest request) async {
     if (!mounted) return null;
-    return showStatefulAppAlert<String>(
+    return showAppPrompt(
       context: context,
-      fieldTexts: const [''],
+      title: '輸入驗證碼',
       barrierDismissible: false,
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '輸入驗證碼',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: AppRadius.cardSm,
-                child: Image.memory(
-                  request.image,
-                  height: 64,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, _, _) => const SizedBox(
-                    height: 64,
-                    child: Center(child: UiText('驗證碼圖片載不到')),
-                  ),
-                ),
+      layout: (field, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: AppRadius.cardSm,
+            child: Image.memory(
+              request.image,
+              height: 64,
+              fit: BoxFit.contain,
+              errorBuilder: (context, _, _) => const SizedBox(
+                height: 64,
+                child: Center(child: UiText('驗證碼圖片載不到')),
               ),
-              const SizedBox(height: AppSpacing.md),
-              AlertTextField(controller: fields.single, autofocus: true),
-            ],
+            ),
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
+          const SizedBox(height: AppSpacing.md),
+          field,
+        ],
+      ),
     );
   }
 
@@ -596,9 +588,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
         // 書源程式給的訊息照原文（ADR 0066）。
         message: text,
         translateMessage: false,
-        actions: const [
-          AppAlertAction(label: '好', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       );
       _openMessages.add(shown);
       unawaited(shown.whenComplete(() => _openMessages.remove(shown)));
@@ -631,8 +621,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     _actions(websiteUrl),
   ];
 
-  /// 登入頁自己的動作（頁首右邊只有打勾，docs/design/components.md
-  /// 「左右各一顆」）。表單讀不出來時也在，還能改在網站登入或清掉舊資料。
+  /// 登入頁自己的動作。表單讀不出來時也在，還能改在網站登入或清掉舊資料。
   /// 有動作在跑時都灰掉，一次只跑一個。
   Widget _actions(String? websiteUrl) => GroupedSection(
     children: [
@@ -696,11 +685,17 @@ class _SourceLoginPageState extends State<SourceLoginPage>
               )
             : Padding(
                 padding: EdgeInsets.only(top: gap),
-                child: SourceLoginButtons(
-                  buttons: run,
-                  running: _running,
-                  enabled: !_submitting,
-                  onPressed: _press,
+                // 膠囊 34 高：往上面那一段空白補到 44 的點擊範圍。
+                child: HitSlop(
+                  inflate: const EdgeInsets.only(
+                    top: AppGlass.buttonSize - GlassCapsule.height,
+                  ),
+                  child: SourceLoginButtons(
+                    buttons: run,
+                    running: _running,
+                    enabled: !_submitting,
+                    onPressed: _press,
+                  ),
                 ),
               ),
       );
@@ -720,7 +715,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       appBar: GlassNavHeader(
         title: '${context.ui('登入')} · ${widget.source.bookSourceName}',
         translateTitle: false,
-        // 頁首右邊只有打勾（docs/design/components.md「左右各一顆」）：書源的
+        // 頁首右邊只有打勾：書源的
         // 說明會寫「填完點右上角 √」。其他動作在表單最下面的卡片。
         actions: [
           GlassIconButton(
@@ -746,87 +741,12 @@ class _SourceLoginPageState extends State<SourceLoginPage>
           : SkeletonSwitcher(
               loading: rows == null,
               backdrop: chrome.groupedBackground,
-              // 程式表單回來後，以真實欄位及按鈕重算揭開前的骨架；
-              // 尚未知資料時才使用通用的兩欄表單預覽。
-              skeleton: _FormSkeleton(
-                items: rows == null ? null : _page(rows, websiteUrl),
-              ),
+              // 程式產生的表單還沒拿到時不知道有哪些欄位：留白，拿到了
+              // 直接換場成表單。
+              skeleton: const SizedBox.shrink(),
               builder: (_) =>
                   GroupedListView(children: _page(rows ?? [], websiteUrl)),
             ),
-    );
-  }
-}
-
-/// 程式產生的表單還沒拿到時的骨架：一般表單的樣子（兩個輸入框、兩排按鈕）。
-class _FormSkeleton extends StatefulWidget {
-  const _FormSkeleton({this.items});
-
-  final List<Widget>? items;
-
-  @override
-  State<_FormSkeleton> createState() => _FormSkeletonState();
-}
-
-class _FormSkeletonState extends State<_FormSkeleton> {
-  static const _field = SourceLoginRow(
-    name: '帳號帳號',
-    type: SourceLoginRowType.text,
-  );
-  static const _button = SourceLoginRow(
-    name: '按鈕',
-    type: SourceLoginRowType.button,
-    style: SourceLoginRowStyle(grow: 1, basisPercent: 0.4),
-  );
-
-  final TextEditingController _empty = TextEditingController();
-
-  @override
-  void dispose() {
-    _empty.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final chrome = AppChrome.of(context);
-    final items =
-        widget.items ??
-        <Widget>[
-          GroupedSection(
-            children: [
-              SourceLoginField(row: _field, controller: _empty),
-              SourceLoginField(row: _field, controller: _empty),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xl),
-            child: SourceLoginButtons(
-              buttons: const [_button, _button, _button, _button],
-              onPressed: (_) {},
-            ),
-          ),
-        ];
-    // 和換上的表單（[GroupedListView]）同一個起點與第一組間距，一樣收在
-    // 平板的內容欄裡。
-    final top = GroupedListView.topOf(context);
-    final inset = ReadableWidth.insetOf(context);
-    return LayoutBuilder(
-      builder: (context, constraints) => Padding(
-        padding: inset,
-        child: GroupedListSkeleton(
-          shapes: [
-            for (final item in GroupedListView.itemsOf(items))
-              GroupedItemShape.of(
-                item,
-                context: context,
-                width: constraints.maxWidth - inset.horizontal,
-              ),
-          ],
-          top: top,
-          cardFill: chrome.groupedSurface,
-        ),
-      ),
     );
   }
 }

@@ -16,6 +16,9 @@ class _FakePlatform implements AppLockPlatform {
   Completer<AppLockAuthResult>? pending;
   bool? cover;
   bool? locked;
+  int currentCover = 1;
+  final uncovered = <int>[];
+  VoidCallback? retry;
 
   @override
   Future<bool> supported() async {
@@ -47,7 +50,13 @@ class _FakePlatform implements AppLockPlatform {
   }
 
   @override
-  Future<void> uncover() async {}
+  Future<int?> coverId() async => cover == true ? currentCover : null;
+
+  @override
+  Future<void> uncover(int id) async => uncovered.add(id);
+
+  @override
+  void onRetryUncover(VoidCallback? retry) => this.retry = retry;
 }
 
 void main() {
@@ -104,6 +113,76 @@ void main() {
     await comeBack(tester, const Duration(hours: 1));
     expect(phase(), AppLockPhase.open);
     expect(platform.prompts, 0);
+  });
+
+  testWidgets('同一幀又離開時，前一次返回不能拿掉新的遮罩', (tester) async {
+    await start(tester, cover: true);
+    await leave(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.idle();
+    platform.currentCover++;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(platform.uncovered, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump();
+    expect(platform.uncovered, [2]);
+  });
+
+  // 只 pump 不送引擎的畫好時間：撤罩不能靠它，正式版一秒才回報一批。
+  Future<void> expectUncoverAfterLockFrame(
+    WidgetTester tester,
+    List<int> uncovered,
+  ) async {
+    await tester.idle();
+    final before = List.of(platform.uncovered);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(platform.uncovered, before, reason: '鎖頁那幀剛送出，還不能撤');
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(platform.uncovered, uncovered);
+  }
+
+  Future<void> resume(WidgetTester tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+
+  testWidgets('鎖定時等鎖頁送出再一幀才撤罩，按重試也不跳過鎖頁', (tester) async {
+    platform.results.add(AppLockAuthResult.passed);
+    await start(tester, mode: AppLockMode.onLeave);
+    await leave(tester);
+    await resume(tester);
+    await expectUncoverAfterLockFrame(tester, [1]);
+    expect(phase(), AppLockPhase.authenticating);
+    platform.pending!.complete(AppLockAuthResult.failed);
+    await tester.pump(const Duration(seconds: 2));
+    expect(phase(), AppLockPhase.locked);
+    platform.retry!();
+    await expectUncoverAfterLockFrame(tester, [1, 1]);
+    expect(phase(), AppLockPhase.locked);
+    expect(lock.lockState.value.promptFailed, isTrue);
+  });
+
+  testWidgets('鎖頁送出後、撤罩前又離開，不撤新的遮罩', (tester) async {
+    platform.results.add(AppLockAuthResult.passed);
+    await start(tester, mode: AppLockMode.onLeave);
+    await leave(tester);
+    await resume(tester);
+    await tester.idle();
+    await tester.pump();
+    expect(platform.uncovered, isEmpty);
+    platform.currentCover++;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump();
+    expect(platform.uncovered, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await expectUncoverAfterLockFrame(tester, [2]);
   });
 
   testWidgets('opening the app asks to unlock before anything shows', (
@@ -379,6 +458,28 @@ void main() {
     expect(phase(), AppLockPhase.open);
   });
 
+  // 真的離開過一次、原因還沒問到就回來又關螢幕：前一次照樣要解鎖。
+  testWidgets('a second, excused leave does not cancel the first one', (
+    tester,
+  ) async {
+    platform.results.add(AppLockAuthResult.passed);
+    await start(tester, mode: AppLockMode.onLeave);
+    final first = platform.slowReason = Completer<String?>();
+    await leave(tester);
+    await comeBack(tester, const Duration(seconds: 1));
+    expect(phase(), AppLockPhase.away);
+
+    final second = platform.slowReason = Completer<String?>();
+    await leave(tester);
+    first.complete('away');
+    second.complete('screenOff');
+    await tester.pump();
+    await comeBack(tester, const Duration(seconds: 1));
+
+    expect(platform.prompts, 2);
+    expect(phase(), AppLockPhase.authenticating);
+  });
+
   testWidgets('a screen 夜讀 opened is uncovered while still outside', (
     tester,
   ) async {
@@ -387,6 +488,7 @@ void main() {
     platform.reason = 'own';
     await leave(tester);
     expect(phase(), AppLockPhase.open, reason: 'no lock screen flashes back');
+    expect(platform.locked, isFalse, reason: 'the window drops its cover too');
   });
 
   testWidgets('a failed capability check keeps the lock', (tester) async {

@@ -23,12 +23,17 @@ import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/heavy.dart';
+import '../../support/real_work.dart';
 import 'audiobook_test_doubles.dart';
 
 const _sourceUrl = 'https://audio.test';
@@ -69,6 +74,11 @@ class _World {
     random: Random(1),
   );
 
+  Future<void> seed(Book book, {String? loginUrl}) async {
+    await addSource(loginUrl: loginUrl);
+    await addBook(book);
+  }
+
   Future<void> addSource({String? loginUrl}) => sources.upsert(
     BookSource(
       bookSourceUrl: _sourceUrl,
@@ -97,23 +107,31 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  Future<void> open(WidgetTester tester, Book book) async {
+  Future<void> open(
+    WidgetTester tester,
+    Book book, {
+    AppStyle style = AppStyle.paper,
+    Brightness brightness = Brightness.light,
+    bool play = true,
+  }) async {
     tester.view
       ..physicalSize = const Size(1179, 2556)
       ..devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: AudiobookPage(book: book, player: world.player),
+        theme: buildAppTheme(style, brightness),
+        home: AudiobookPage(book: book, player: world.player, play: play),
       ),
     );
   }
 
   /// 讓播放器讀完資料庫，再把骨架換場播完。
   Future<void> settle(WidgetTester tester) async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    await waitForRealWork(
+      tester,
+      () => openedOrFailed(world.player),
+      limit: const Duration(milliseconds: 300),
     );
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 50));
@@ -131,13 +149,11 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     expect(find.byType(SkeletonSwitcher), findsOneWidget);
+    expect(find.byType(SkeletonLine), findsNothing);
     expect(find.text('第 1 集'), findsNothing);
     // 書資訊開頁就在，不等目錄。
     expect(find.text('長夜將盡'), findsWidgets);
@@ -161,10 +177,7 @@ void main() {
       support: root.path,
       temporary: root.path,
     ));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(find.byIcon(Icons.download_done_rounded), findsNothing);
@@ -207,13 +220,67 @@ void main() {
     await close(tester);
   });
 
+  // 淺色的 App 玻璃和清單卡片可以同色（紙墨都是白的）：控制區照閱讀選單的
+  // 配色，才不會和底下的清單連成一片。
+  test('閱讀選單的底色和清單分得開：每種介面風格、深淺', () {
+    for (final style in AppStyle.values) {
+      for (final brightness in Brightness.values) {
+        final palette = style.of(brightness);
+        final menu = ReaderMenuStyle.fromPalette(palette);
+        expect(
+          (AppLayers.lightness(menu.background.withValues(alpha: 1)) -
+                  AppLayers.lightness(palette.surface))
+              .abs(),
+          greaterThan(5),
+          reason: '${style.name}、${brightness.name}',
+        );
+      }
+    }
+  });
+
+  // 控制區真的用上選單的配色：日常每種介面風格輪流配深淺，完整範圍才開全部
+  // 組合的頁面。
+  for (final style in AppStyle.values) {
+    for (final brightness in Brightness.values) {
+      if (!heavyTests && style.index % 2 != brightness.index) continue;
+      testWidgets('the controls use the reader menu colours '
+          '(${style.name}, ${brightness.name})', (tester) async {
+        final book = _book();
+        world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+        await tester.runAsync(() => world.seed(book));
+        await open(tester, book, style: style, brightness: brightness);
+        await settle(tester);
+
+        final palette = style.of(brightness);
+        final menu = ReaderMenuStyle.fromPalette(palette);
+        Color opaque(Color color) => color.withValues(alpha: 1);
+        final button = find.descendant(
+          of: find.byTooltip('倍速'),
+          matching: find.byType(GlassSurface),
+        );
+        final capsule = find.ancestor(
+          of: find.byType(Slider),
+          matching: find.byType(GlassSurface),
+        );
+        for (final glass in [button, capsule]) {
+          expect(
+            opaque(tester.widget<GlassSurface>(glass.first).tint!),
+            opaque(menu.background),
+          );
+        }
+        expect(
+          Theme.of(tester.element(find.byType(Slider))).colorScheme.onSurface,
+          menu.foreground,
+        );
+        await close(tester);
+      });
+    }
+  }
+
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -233,10 +300,7 @@ void main() {
     ) async {
       final book = _book();
       world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-      await tester.runAsync(() async {
-        await world.addSource();
-        await world.addBook(book);
-      });
+      await tester.runAsync(() => world.seed(book));
       await open(tester, book);
       await settle(tester);
 
@@ -297,10 +361,7 @@ void main() {
       'the finger and seeks where it is let go', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     await open(tester, book);
     await settle(tester);
     expect(world.player.playing, isTrue);
@@ -360,10 +421,7 @@ void main() {
     });
     final book = _book().copyWith(name: 'Night Over Rivers');
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
     tester.view
       ..physicalSize = const Size(1179, 2556)
       ..devicePixelRatio = 3;
@@ -414,13 +472,25 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('從桌面捷徑進來打不開，按重試開好後停著等讀者按播放', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() => world.addBook(book));
+
+    await open(tester, book, play: false);
+    await settle(tester);
+    await tester.runAsync(world.addSource);
+    await tester.tap(find.text('重試'));
+    await settle(tester);
+
+    expect(world.player.phase, AudiobookPhase.paused);
+    await close(tester);
+  });
+
   testWidgets('an episode that fails to play shows the reason', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     await open(tester, book);
     await settle(tester);
@@ -441,10 +511,7 @@ void main() {
   ) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource();
-      await world.addBook(book);
-    });
+    await tester.runAsync(() => world.seed(book));
 
     // 雲端進度晚到：開書先照這台的位置播，正文（集數清單）已經在畫面上。
     final gate = Completer<void>();
@@ -471,7 +538,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    expect(find.text('另一台聽到較新的地方'), findsOneWidget);
+    expect(find.text('另一台聽到：第 4 集'), findsOneWidget);
     expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
     expect(world.player.chapterIndex, 0, reason: '還沒按，不自己跳');
 
@@ -491,10 +558,9 @@ void main() {
       'same failure is announced once', (tester) async {
     final book = _book();
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
-    await tester.runAsync(() async {
-      await world.addSource(loginUrl: '$_sourceUrl/login');
-      await world.addBook(book);
-    });
+    await tester.runAsync(
+      () => world.seed(book, loginUrl: '$_sourceUrl/login'),
+    );
 
     await open(tester, book);
     await settle(tester);

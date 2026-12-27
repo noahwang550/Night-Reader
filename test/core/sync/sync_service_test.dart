@@ -40,6 +40,23 @@ import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 第一次讀選了哪個同步空間時停住，等 [gate]。
+class _SlowSettings extends SyncSettings {
+  _SlowSettings(super.prefs);
+
+  final Completer<void> gate = Completer<void>();
+  bool _waited = false;
+
+  @override
+  Future<SyncSpace> space() async {
+    if (!_waited) {
+      _waited = true;
+      await gate.future;
+    }
+    return super.space();
+  }
+}
+
 /// 記在記憶體裡的同步空間；版本是寫入次數。
 class _MemoryStore with SyncStoreBlobs implements SyncStore {
   final Map<String, (String, int)> files = {};
@@ -101,10 +118,18 @@ class _Storage implements BookStorageService {
   final List<String> discarded;
 
   @override
-  Future<void> discardBook(Book book) {
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async {
     discarded.add(book.bookUrl);
-    return books.deleteByUrl(book.bookUrl);
+    await books.deleteByUrl(book.bookUrl);
+    return true;
   }
+
+  @override
+  Future<void> removeFromShelf(String Function() currentUrl) =>
+      throw UnimplementedError();
 
   @override
   Future<void> discardUnshelvedBooks() => throw UnimplementedError();
@@ -294,6 +319,9 @@ class _Phone {
   Future<Map<String, BookGroup>> groupsByName() async => {
     for (final group in await groups.getAll()) group.groupName: group,
   };
+
+  Future<Iterable<BookGroup>> groupsNamed(String name) async =>
+      (await groups.getAll()).where((group) => group.groupName == name);
 
   Future<Book> book(String url) async => (await books.getByUrl(url))!;
 }
@@ -642,7 +670,7 @@ void main() {
       await a.sync.syncAll();
 
       final opened = await b.book('b-src');
-      b.sync.openBook(opened);
+      final openHold = b.sync.openBook(opened);
       await b.sync.syncAll();
       expect((await b.book('b-src')).chapterIndex, 0, reason: '開著的書不在背景改');
 
@@ -653,13 +681,36 @@ void main() {
       // 閱讀器跳過去、存好位置後記成已同步；之後同步不再把它當新改動上傳。
       await b.books.updateProgress('b-src', 3, '第三章', 7);
       await pulled.commit(ProgressSync.recordOf(await b.book('b-src')));
-      b.sync.closeBook(opened);
+      openHold.release();
       final writes = store.writes;
       await b.sync.syncAll();
       expect(store.writes, writes);
       expect(await b.sync.pullProgress('b-src'), isNull);
     },
   );
+
+  test('a book open in two readers stays open until the last one '
+      'closes', () async {
+    await a.addBook('a-src', toc: toc, chapterIndex: 3, time: 200);
+    await b.addBook('b-src', toc: toc, time: 100);
+    await a.sync.syncAll();
+
+    // 從詳情點章節、換源都是新閱讀器先開、舊的才關。
+    final opened = await b.book('b-src');
+    final key = ProgressSync.keyOf(opened);
+    final older = b.sync.openBook(opened);
+    final newer = b.sync.openBook(opened);
+    older.release();
+    older.release();
+    expect(b.sync.isBookOpen(key), isTrue, reason: '舊的關掉不放掉新的那筆');
+    await b.sync.syncAll();
+    expect((await b.book('b-src')).chapterIndex, 0, reason: '新閱讀器開著，不在背景改');
+
+    newer.release();
+    expect(b.sync.isBookOpen(key), isFalse);
+    await b.sync.syncAll();
+    expect((await b.book('b-src')).chapterIndex, 3);
+  });
 
   test('progress pulled before the book opens is written here and recorded '
       'as synced', () async {
@@ -722,7 +773,7 @@ void main() {
 
       // B 開著這本，接到 A 的進度、跳過去存好（存檔記的是 B 的時間）。
       final opened = await b.book('b-src');
-      b.sync.openBook(opened);
+      final openHold = b.sync.openBook(opened);
       final pulled = await b.sync.pullProgress('b-src');
       expect(await b.books.updateProgress('b-src', 2, '第二章', 0), isNotNull);
       final time = await b.books.markProgressSynced(
@@ -735,7 +786,7 @@ void main() {
       // B 接著往前讀，再同步。
       final moved = await b.books.updateProgress('b-src', 3, '第三章', 50);
       expect(moved, greaterThan(ahead), reason: '時間只往後走');
-      b.sync.closeBook(opened);
+      openHold.release();
       await b.sync.syncAll();
       expect((await b.book('b-src')).durChapterTitle, '第三章', reason: '沒被拉回去');
 
@@ -795,6 +846,28 @@ void main() {
     expect(store.writes, writes);
     expect((await a.book('a-src')).chapterIndex, 1);
     expect((await b.book('b-src')).chapterIndex, 2);
+  });
+
+  test('reading on to the chapter of the same name in the next volume, at '
+      'the same place in it, lands on the other phone', () async {
+    // 兩卷各有一個「第一章」。
+    const volumes = ['第一卷', '第一章', '第二卷', '第一章'];
+    await a.addBook('a-src', toc: volumes, chapterIndex: 1, time: 100);
+    await b.addBook('b-src', toc: volumes, chapterIndex: 1, time: 100);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    // A 從第一卷的第一章讀到第二卷的第一章，停在章首：章名與字的位置都沒變。
+    expect(await a.books.updateProgress('a-src', 3, '第一章', 0), isNotNull);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    expect((await b.book('b-src')).chapterIndex, 3);
+    final writes = store.writes;
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+    expect(store.writes, writes);
+    expect((await a.book('a-src')).chapterIndex, 3);
   });
 
   test('opening a book that never synced does not beat newer progress from '
@@ -1142,6 +1215,32 @@ void main() {
     expect(a.sync.status.value.lastSyncAt, isNull);
     await a.sync.load();
     expect(a.sync.status.value.lastSyncAt, isNull, reason: '重進備份與同步頁也一樣');
+  });
+
+  test('按了停用、馬上又選新的空間：留下後面選的', () async {
+    final settings = _SlowSettings(a.prefs);
+    final sync = SyncService(
+      settings: settings,
+      bases: SyncBaseStorage(
+        directory: () async => Directory('${baseDir.path}/pick'),
+      ),
+      storeFactory: (_, _, _) => _MemoryStore(),
+      kinds: (_) => const [],
+    );
+    final disabling = sync.disable();
+    final picking = sync.useWebDav((
+      url: 'https://one.example',
+      user: '',
+      password: '',
+    ));
+    // 讓後面選的有機會先存好。
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    settings.gate.complete();
+
+    await disabling;
+    expect(await picking, isTrue);
+    expect(await SyncSettings(a.prefs).space(), SyncSpace.webdav);
+    expect(sync.status.value.space, SyncSpace.webdav);
   });
 
   test('只改密碼重連同一個空間：上次全面同步的時間留著；換了空間就不留', () async {
@@ -1649,6 +1748,39 @@ void main() {
       expect(b.discarded, ['a-src']);
     });
 
+    test('a book taken off and added back after the other phone removed it '
+        'stays, and goes up', () async {
+      await a.addBook('a-src', toc: toc, time: 200);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect(await b.books.getByUrl('a-src'), isNotNull);
+      await a.books.deleteByUrl('a-src');
+      await a.sync.syncAll();
+      final removed = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(removed.deleted, isTrue);
+
+      // B 還沒同步，自己把這本移出書架又加回來：內容和上次同步時一樣，
+      // 只有加入書架的時間比 A 移出的時間晚。
+      await b.books.deleteByUrl('a-src');
+      await b.addBook(
+        'a-src',
+        toc: toc,
+        time: 50,
+        addedTime: removed.time + 1000,
+      );
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+
+      expect(b.discarded, isEmpty);
+      expect((await b.book('a-src')).isInBookshelf, isTrue);
+      final cloud = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(cloud.deleted, isFalse);
+      expect(cloud.time, removed.time + 1000);
+      expect(await a.books.getByUrl('a-src'), isNotNull);
+    });
+
     test('a book removed from one shelf leaves the other shelf too', () async {
       await a.addBook('a-src', toc: toc, time: 200);
       await a.sync.syncAll();
@@ -1662,6 +1794,30 @@ void main() {
       expect(await b.books.getByUrl('a-src'), isNull);
     });
 
+    test('a book removed here right before the sync applies does not come '
+        'back', () async {
+      await a.addBook('a-src', toc: toc, time: 200);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      final kind = BookshelfSync(
+        bookDao: b.books,
+        tocReverser: b.reverser,
+        storage: _Storage(b.books),
+        download: b.downloaded.add,
+        renames: BookRenames(b.prefs, namespace: 'late'),
+      );
+      b.downloaded.clear();
+      // 套用前最後一次讀這台的書架之後，等下載停下來的移出才寫進資料庫。
+      final MapEntry(:key, value: record) = (await kind.local()).entries.single;
+      await b.books.deleteByUrl('a-src');
+
+      final applied = await kind.apply({key: record});
+
+      expect(await b.books.getByUrl('a-src'), isNull);
+      expect(applied, isEmpty, reason: '沒套用的不記成同步過，下次送出移出');
+      expect(b.downloaded, isEmpty);
+    });
+
     test('a book open in the reader is removed only after it closes', () async {
       await a.addBook('a-src', toc: toc, time: 200);
       await a.sync.syncAll();
@@ -1670,11 +1826,11 @@ void main() {
       await a.sync.syncAll();
 
       final open = await b.book('a-src');
-      b.sync.openBook(open);
+      final openHold = b.sync.openBook(open);
       await b.sync.syncAll();
       expect(await b.books.getByUrl('a-src'), isNotNull);
 
-      b.sync.closeBook(open);
+      openHold.release();
       await b.sync.syncAll();
       expect(await b.books.getByUrl('a-src'), isNull);
     });
@@ -1823,7 +1979,7 @@ void main() {
 
         // B 開著這本書：書架不套用開關，書籤與標註先到。
         final opened = await b.book('x');
-        b.sync.openBook(opened);
+        final openHold = b.sync.openBook(opened);
         await b.sync.syncAll();
         expect((await b.book('x')).getReverseToc(), isFalse);
         // A 翻目錄時記下的方向送過來了（序號沒變，只多了方向）。
@@ -1833,7 +1989,7 @@ void main() {
         expect(await highlightOn(b), 'x/0');
 
         // 關掉之後開關才到。
-        b.sync.closeBook(opened);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('x')).getReverseToc(), isTrue);
         expect(await bookmarkOn(b), 'x/4');
@@ -1870,10 +2026,10 @@ void main() {
         await a.sync.syncAll();
 
         final opened = await b.book('x');
-        b.sync.openBook(opened);
+        final openHold = b.sync.openBook(opened);
         await b.sync.syncAll();
         expect(await bookmarkOn(b), 'x/4');
-        b.sync.closeBook(opened);
+        openHold.release();
         await b.sync.syncAll();
         expect(await bookmarkOn(b), 'x/4');
       });
@@ -2106,12 +2262,12 @@ void main() {
         await rename(a, 'src', name: '新夜航');
         await a.sync.syncAll();
         final open = await b.book('src');
-        b.sync.openBook(open);
+        final openHold = b.sync.openBook(open);
         await b.sync.syncAll();
         expect((await b.book('src')).name, '夜航');
         expect(b.discarded, isEmpty);
 
-        b.sync.closeBook(open);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '新夜航');
         expect(b.discarded, isEmpty);
@@ -2128,14 +2284,14 @@ void main() {
           // B 另外用別的書源加過這本書的新名字，正開著讀。
           await b.addBook('other', toc: toc, time: 50, name: '新夜航');
           final open = await b.book('other');
-          b.sync.openBook(open);
+          final openHold = b.sync.openBook(open);
           await rename(a, 'src', name: '新夜航');
           await a.sync.syncAll();
           await b.sync.syncAll();
           expect(b.discarded, isEmpty, reason: '舊名字的書要等新名字的書關掉再改名');
           expect((await b.book('src')).name, '夜航');
 
-          b.sync.closeBook(open);
+          openHold.release();
           await b.sync.syncAll();
           expect((await b.book('src')).name, '新夜航');
           expect(await b.chapters.titlesByBook('src'), toc);
@@ -2208,14 +2364,14 @@ void main() {
         await b.addBook('src', toc: toc, time: 100);
         await b.books.updateInBookshelf('src', false);
         final open = await b.book('src');
-        b.sync.openBook(open);
+        final openHold = b.sync.openBook(open);
 
         await a.sync.syncAll();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '夜航');
         expect((await b.book('src')).isInBookshelf, isFalse);
 
-        b.sync.closeBook(open);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '新夜航');
         expect((await b.book('src')).isInBookshelf, isTrue);
@@ -2519,12 +2675,11 @@ void main() {
       await a.sync.syncAll();
       await b.sync.syncAll();
 
+      expect(await b.groupsNamed('待讀'), hasLength(1));
       final groups = await b.groupsByName();
-      expect(groups.keys.where((name) => name == '待讀'), hasLength(1));
       expect(groups['待讀']!.syncId, 'g-a');
       expect((await b.book('b-src')).group, groups['待讀']!.groupId);
-      final onA2 = await a.groupsByName();
-      expect(onA2.keys.where((name) => name == '待讀'), hasLength(1));
+      expect(await a.groupsNamed('待讀'), hasLength(1));
     });
 
     test('the first sync keeps both phones\' groups on the same book, and '
@@ -2675,14 +2830,14 @@ void main() {
       await a.addBook('a-src', toc: toc, group: group.groupId);
       await b.addBook('b-src', toc: toc);
       final open = await b.book('b-src');
-      b.sync.openBook(open);
+      final openHold = b.sync.openBook(open);
 
       await a.sync.syncAll();
       await b.sync.syncAll();
       expect((await b.book('b-src')).group, 0);
       expect((await b.groupsByName()).containsKey('待讀'), isTrue);
 
-      b.sync.closeBook(open);
+      openHold.release();
       await b.sync.syncAll();
       expect(
         (await b.book('b-src')).group,
@@ -2892,6 +3047,34 @@ void main() {
       expect(failing.files['first.json'], isNotNull);
       expect(service.status.value.error, isNull);
       expect(service.status.value.lastSyncAt, syncedAt);
+    });
+
+    test('a daily sync that succeeds does not clear why the full sync '
+        'failed', () async {
+      failing.failing['first.json'] = const SyncStoreException.file('單一檔案拒絕存取');
+      await service.syncAll();
+
+      service.syncProgress();
+      await _settled(service);
+
+      expect(service.status.value.error, '單一檔案拒絕存取');
+    });
+
+    test('a kind that failed before the full sync was cancelled is still '
+        'reported', () async {
+      failing.beforeNextRead = (name) {
+        if (name != 'first.json') return null;
+        // 讀第一種時使用者按了取消，這一種接著被拒絕。
+        service.cancelSync();
+        return Future<void>.error(const SyncStoreException.file('單一檔案拒絕存取'));
+      };
+
+      final result = await service.syncAll();
+
+      expect(result, isA<FullSyncStopped>());
+      expect((result as FullSyncStopped).failure, '單一檔案拒絕存取');
+      expect(service.status.value.error, '單一檔案拒絕存取');
+      expect(failing.files['second.json'], isNull, reason: '下一種不再跑');
     });
 
     test('the first error is the one reported', () async {

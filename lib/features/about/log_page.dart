@@ -5,21 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// 「關於夜讀」裡看一份日誌的頁面：讀出來顯示（[LogTextView]），可以複製、
@@ -35,6 +38,7 @@ class LogPage extends StatefulWidget {
     required this.clearLogs,
     this.writeClipboard,
     this.shareFile,
+    this.writeExport,
   });
 
   /// 頁首的標題，也用在提示與確認視窗裡（「已清除崩潰日誌」）。
@@ -50,6 +54,8 @@ class LogPage extends StatefulWidget {
   final Future<List<String>> Function() readLogs;
   final Future<void> Function() clearLogs;
   final Future<void> Function(String text)? writeClipboard;
+
+  final Future<String> Function(String name, String text)? writeExport;
 
   /// 測試換掉分享：拿到寫好的檔案路徑。
   final Future<void> Function(String path)? shareFile;
@@ -147,7 +153,7 @@ class _LogPageState extends State<LogPage> {
           ),
         ],
       ),
-      body: _LogFadeSwitch(child: _buildBody(context)),
+      body: FadeSwitch(child: _buildBody(context)),
     );
   }
 
@@ -159,21 +165,23 @@ class _LogPageState extends State<LogPage> {
           child: Semantics(
             liveRegion: true,
             label: context.ui('正在載入${widget.title}'),
-            child: const ExcludeSemantics(child: CircularProgressIndicator()),
+            child: const ExcludeSemantics(child: LoadingSpinner()),
           ),
         );
       case _LogStatus.error:
         return AppStateView(
           key: const ValueKey('error'),
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '${widget.title}載入失敗',
           description: userErrorReason(_loadError!),
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: _loadLogs,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: _loadLogs,
+            ),
+          ],
         );
       case _LogStatus.loaded:
         if (!_hasLogs) {
@@ -189,9 +197,7 @@ class _LogPageState extends State<LogPage> {
 
   void _say(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _copyLogs() async {
@@ -203,39 +209,45 @@ class _LogPageState extends State<LogPage> {
       } else {
         await writer(text);
       }
-      _say('已複製至剪貼簿');
+      _say('已複製${widget.title}');
     } catch (error, stackTrace) {
-      AppLog.e('複製${widget.title}失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('複製${widget.title}', error, stackTrace);
       // 太長時剪貼簿放不下；檔案沒有這個限制。
-      _say('複製${widget.title}失敗，可以改用分享日誌檔');
+      _say('$message，可以改用分享日誌檔');
     }
+  }
+
+  static Future<String> _writeExport(String name, String text) async {
+    final file = await AppStoragePaths.shareExportFile(name);
+    await file.writeAsString(text, flush: true);
+    return file.path;
   }
 
   Future<void> _shareLogs() async {
     if (!mounted) return;
     setState(() => _busy = true);
     try {
+      final share = widget.shareFile;
       final stamp = DateFormat('yyyyMMdd-HHmmss').format(DateTime.now());
-      final file = await AppStoragePaths.shareExportFile(
+      final path = await (widget.writeExport ?? _writeExport)(
         '${widget.fileName}-$stamp.txt',
+        _chunks.join(),
       );
-      await file.writeAsString(_chunks.join(), flush: true);
       // 寫檔時已經離開這頁：不再跳出系統分享。
       if (!mounted) return;
-      final share = widget.shareFile;
       if (share != null) {
-        await share(file.path);
+        await share(path);
       } else {
         await SharePlus.instance.share(
           ShareParams(
-            files: [XFile(file.path, mimeType: 'text/plain')],
+            files: [XFile(path, mimeType: 'text/plain')],
             subject: widget.title,
           ),
         );
       }
     } catch (error, stackTrace) {
-      AppLog.e('分享${widget.title}失敗', error: error, stackTrace: stackTrace);
-      _say('分享${widget.title}失敗：${userErrorReason(error)}');
+      final message = failureMessage('分享${widget.title}', error, stackTrace);
+      _say(message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -247,7 +259,6 @@ class _LogPageState extends State<LogPage> {
       context: context,
       title: '清除${widget.title}？',
       confirmLabel: '清除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
@@ -258,31 +269,11 @@ class _LogPageState extends State<LogPage> {
       await _loadLogs();
       _say('已清除${widget.title}');
     } catch (error, stackTrace) {
-      AppLog.e('清除${widget.title}失敗', error: error, stackTrace: stackTrace);
-      _say('清除${widget.title}失敗：${userErrorReason(error)}');
+      final message = failureMessage('清除${widget.title}', error, stackTrace);
+      _say(message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-}
-
-/// 轉圈、內容與錯誤之間的切換整片淡入淡出（ADR 0025）：讀檔完成時內容一格
-/// 冒出來會像是跳變；系統關閉動畫時直接到位（`motion.md`「時長與曲線」）。
-class _LogFadeSwitch extends StatelessWidget {
-  const _LogFadeSwitch({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : AppMotion.fade,
-      switchInCurve: AppMotion.fadeCurve,
-      switchOutCurve: AppMotion.fadeCurve,
-      child: child,
-    );
   }
 }
 
@@ -360,10 +351,16 @@ class _LogChunkState extends State<_LogChunk> {
   @override
   Widget build(BuildContext context) {
     final chunk = widget.chunk;
-    if (!chunk.endsWith('\n')) return Text(chunk, style: widget.style);
+    if (!chunk.endsWith('\n')) {
+      return UiText(chunk, translate: false, style: widget.style);
+    }
     return SelectionContainer(
       delegate: _selection,
-      child: Text(chunk.substring(0, chunk.length - 1), style: widget.style),
+      child: UiText(
+        chunk.substring(0, chunk.length - 1),
+        translate: false,
+        style: widget.style,
+      ),
     );
   }
 }

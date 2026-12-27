@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+
+import 'paint_samples.dart';
+
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/snapshot_sweep.dart';
@@ -141,16 +143,15 @@ void main() {
 
     /// 螢幕上 [x] 那一欄的紅色（黑 0、白 255）。
     Future<int> redAt(WidgetTester tester, int x) async {
-      final bytes = await tester.runAsync(() async {
-        final image =
-            await (boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        final data = await image.toByteData();
-        image.dispose();
-        return data;
-      });
-      return bytes!.getUint8((50 * 400 + x) * 4);
+      final columns = sweepColumns(tester);
+      if (columns != null) return columns[x];
+      final live = tester.widget<ColoredBox>(
+        find.descendant(
+          of: find.byKey(boundary),
+          matching: find.byType(ColoredBox),
+        ),
+      );
+      return (live.color.r * 255).round();
     }
 
     /// [body] 裡建的圖，畫面拆掉後都要放掉。
@@ -284,8 +285,16 @@ void main() {
       await tester.pump(frame);
       expect(await redAt(tester, 200), 0, reason: '先是「之前」那張');
       await tester.pump(duration ~/ 2);
-      expect(await redAt(tester, 5), greaterThan(200), reason: '左邊先換好');
-      expect(await redAt(tester, 395), lessThan(50), reason: '右邊還沒換');
+      expect(
+        await redAt(tester, 5),
+        inExclusiveRange(200, 235),
+        reason: '左邊尚未換完',
+      );
+      expect(
+        await redAt(tester, 395),
+        inExclusiveRange(20, 55),
+        reason: '右邊已開始換',
+      );
       await tester.pumpAndSettle();
       expect(done, isTrue);
       expect(controller.playing, isFalse);

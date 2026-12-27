@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/core/models/recommendation/recommendation_models.dart';
 import 'package:night_reader/core/models/recommendation/taste_profile.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -264,7 +265,7 @@ class _LoadingState extends StatelessWidget {
       padding: const EdgeInsets.only(top: 120),
       child: Column(
         children: [
-          const CircularProgressIndicator(),
+          LoadingSpinner(),
           const SizedBox(height: AppSpacing.lg),
           UiText(
             '正在整理你的閱讀偏好…',
@@ -393,7 +394,7 @@ class _RefreshingRow extends StatelessWidget {
           const SizedBox(
             width: 16,
             height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: LoadingSpinner(strokeWidth: 2),
           ),
           const SizedBox(width: AppSpacing.sm),
           UiText(
@@ -533,11 +534,13 @@ class _EmptyState extends StatelessWidget {
       description: provider.offline
           ? '目前離線，連上網路後再試；偏好仍保留在本機。'
           : '按重新整理找找看，或先標記幾本看完的書讓偏好更準。',
-      primaryAction: AppStateAction(
-        label: '重新整理',
-        icon: Icons.refresh_rounded,
-        onPressed: provider.canRefresh ? () => _refresh(context) : null,
-      ),
+      actions: [
+        AppStateAction(
+          label: '重新整理',
+          icon: Icons.refresh_rounded,
+          onPressed: provider.canRefresh ? () => _refresh(context) : null,
+        ),
+      ],
     );
   }
 }

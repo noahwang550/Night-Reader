@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -11,6 +13,7 @@ import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/text_view/progress/reader_chapter_shares.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/use_cases/coordinators/reader_chapter_navigation_resolver.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import 'reader_location.dart';
 import 'reader_operation_token.dart';
@@ -25,6 +28,14 @@ typedef ReaderVisibleLocationCapture = ReaderLocation? Function();
 /// 交給頁面顯示的提示；某一章取不到時 [chapterIndex] 是那一章。
 typedef ReaderUserNotice = ({String message, int? chapterIndex});
 typedef ReaderViewportRestore = Future<bool> Function(ReaderLocation location);
+
+/// 開書取不到正文的那一次：要開的位置，與接到的錯誤（沒有時是 null）。
+final class ReaderUnavailable {
+  const ReaderUnavailable(this.location, this.cause);
+
+  final ReaderLocation location;
+  final Object? cause;
+}
 
 class ReaderRuntime extends ChangeNotifier {
   factory ReaderRuntime({
@@ -322,6 +333,34 @@ class ReaderRuntime extends ChangeNotifier {
     return refresh;
   }
 
+  /// 先在背景讀開書位置那一章的正文，見 [prefetchChapter]。停在付費章節時
+  /// 讀開書會改到的那一章（[_skipLockedChapter]）。
+  void prefetchOpening() =>
+      _prefetch(() => _skipLockedChapter(_initialLocation).chapterIndex);
+
+  /// 先在背景讀第 [chapterIndex] 章的正文（讀資料庫、下載、轉換都不佔主
+  /// 執行緒），換頁還在播、紙還在蓋時就開始，排版時直接拿到
+  /// （[ReaderOpening.prefetchOnTap]，ADR 0097）。讀不到的由排版那時照常
+  /// 處理；本地書開書前可能要重新分章，不先讀；付費章節不抓（ADR 0057）。
+  /// 同一章正在讀時共用那一次（`ReaderChapterRepository.loadContent`）。
+  void prefetchChapter(int chapterIndex) => _prefetch(() => chapterIndex);
+
+  /// 目錄讀好之後才決定讀哪一章、是不是付費章節：還沒有目錄的書（同步來的）
+  /// 點下去時還不知道。
+  void _prefetch(int Function() chapterIndex) {
+    if (disposed || book.isLocal) return;
+    Future<void> read() async {
+      await repository.ensureChapters();
+      if (disposed) return;
+      final index = chapterIndex();
+      final chapter = repository.chapterAt(index);
+      if (chapter == null || chapter.isLocked) return;
+      await repository.loadContent(index);
+    }
+
+    unawaited(read().then<void>((_) {}, onError: (Object _) {}));
+  }
+
   /// 開書，停在建立時給的位置；給了 [at]（開書前才從資料庫讀到的較新位置，
   /// 例如剛同步來的）就改停在那裡，之後跳章失敗也回到這裡。開書前使用者
   /// 已經跳章（例如在換頁動畫期間開了目錄），開在跳去的地方。給了
@@ -380,6 +419,25 @@ class ReaderRuntime extends ChangeNotifier {
     } on ReaderContentUnavailableException catch (error) {
       await _finishContentUnavailable(token, error);
     } catch (error, stackTrace) {
+      // 漏接的錯誤（例如規則等網站逾時）：還沒有排好的正文時只放下這次操作，
+      // 開書會停在骨架、沒有說明也沒有重試；改成取不到正文，給重試與換源。
+      // 取消照舊只放下這次操作；程式錯誤（Error）照舊拋出去讓它被回報，換源
+      // 修不好。
+      final cancelled = error is DioException && CancelToken.isCancel(error);
+      if (error is Exception &&
+          !cancelled &&
+          !state.hasStableWorld &&
+          isCurrentOperationToken(token)) {
+        AppLog.e('開書失敗', error: error, stackTrace: stackTrace);
+        await _finishContentUnavailable(
+          token,
+          ReaderContentUnavailableException(
+            '開書失敗: ${userErrorReason(error)}',
+            cause: error,
+          ),
+        );
+        return;
+      }
       _rethrowOperationFailure(token, error, stackTrace);
     }
   }
@@ -459,7 +517,11 @@ class ReaderRuntime extends ChangeNotifier {
   /// 重新整理目前這一章並停在原位。[refetch] 先向書源重抓（見
   /// [ReaderChapterRepository.reloadContent]）；抓不到時保留原本的正文，
   /// 並把原因交給頁面顯示。
-  Future<bool> reloadContentPreservingLocation({bool refetch = false}) async {
+  Future<bool> reloadContentPreservingLocation({
+    bool refetch = false,
+    void Function(ReaderContentUnavailableException error, int chapterIndex)?
+    onUnavailable,
+  }) async {
     final location =
         pendingLocation ??
         viewportBridge.captureVisibleLocation() ??
@@ -478,7 +540,11 @@ class ReaderRuntime extends ChangeNotifier {
       await _positionViewport(location: remappedLocation, token: token);
       return true;
     } on ReaderContentUnavailableException catch (error) {
-      await _finishContentUnavailable(token, error);
+      await _finishContentUnavailable(
+        token,
+        error,
+        onUnavailable: onUnavailable,
+      );
       return false;
     } catch (error, stackTrace) {
       _rethrowOperationFailure(token, error, stackTrace);
@@ -560,8 +626,10 @@ class ReaderRuntime extends ChangeNotifier {
 
   Future<void> _finishContentUnavailable(
     ReaderOperationToken token,
-    ReaderContentUnavailableException error,
-  ) async {
+    ReaderContentUnavailableException error, {
+    void Function(ReaderContentUnavailableException error, int chapterIndex)?
+    onUnavailable,
+  }) async {
     if (!isCurrentOperationToken(token)) return;
     // 取不到的那一章：頁面給登入或前往驗證的路時，回來重抓的是它。
     final notice = (
@@ -582,11 +650,16 @@ class ReaderRuntime extends ChangeNotifier {
     }
     if (state.hasStableWorld) {
       if (!stateMachine.abandonOperation(token)) return;
-      _pendingUserNotice = notice;
+      if (onUnavailable == null) {
+        _pendingUserNotice = notice;
+      } else {
+        onUnavailable(error, notice.chapterIndex);
+      }
     } else {
       if (!stateMachine.markUnavailable(token, error)) return;
-      _unavailableLocation = token.targetLocation.normalized(
-        chapterCount: repository.chapterCount,
+      _unavailable = ReaderUnavailable(
+        token.targetLocation.normalized(chapterCount: repository.chapterCount),
+        error.cause,
       );
     }
     notifyListeners();
@@ -595,8 +668,20 @@ class ReaderRuntime extends ChangeNotifier {
   /// 開書取不到正文（[ReaderLifecycle.unavailable]）時要開的位置：失敗頁的
   /// 「單章借源」借的是這一章，借好在這裡重開（ADR 0080）。開書時位置會照
   /// 章名、付費章節改過，不一定是建立時給的。
-  ReaderLocation? get unavailableLocation => _unavailableLocation;
-  ReaderLocation? _unavailableLocation;
+  ReaderLocation? get unavailableLocation => _unavailable?.location;
+
+  /// 最近一次開書取不到正文；每失敗一次是新的一個。
+  ReaderUnavailable? get unavailable => _unavailable;
+  ReaderUnavailable? _unavailable;
+
+  /// 讀者在這本書讀到的位置：開書取不到正文時是要開的那一處
+  /// （[unavailableLocation]），否則是畫面上的位置。開書取不到時畫面上的
+  /// 位置還是建立閱讀器時給的，開書前才拿到的較新位置（例如剛同步來的）
+  /// 只在要開的那一處；失敗頁的重試、換源照這裡，不退回舊的位置。
+  ReaderLocation get readingLocation =>
+      state.lifecycle == ReaderLifecycle.unavailable
+      ? unavailableLocation ?? state.visibleLocation
+      : state.visibleLocation;
 
   bool _targetsAnotherChapterThanOpen(ReaderOperationToken token) {
     final count = repository.chapterCount;
@@ -640,24 +725,8 @@ class ReaderRuntime extends ChangeNotifier {
     stateMachine.commitLocation(location);
   }
 
-  void notifySessionChanged() {
-    if (disposed) return;
-    notifyListeners();
-  }
-
   Future<void> ensureChapters() {
     return repository.ensureChapters();
-  }
-
-  Future<String> textFromVisibleLocation() async {
-    final location = state.visibleLocation.normalized(
-      chapterCount: repository.chapterCount,
-    );
-    final content = await loadContentForTts(location);
-    final safeOffset = location.charOffset
-        .clamp(0, content.displayText.length)
-        .toInt();
-    return content.displayText.substring(safeOffset).trim();
   }
 
   Future<ReaderContent> loadContentForTts(ReaderLocation location) {
@@ -731,6 +800,9 @@ class ReaderRuntime extends ChangeNotifier {
       'Reader jump operation id=${token.id} '
       'target=${location.chapterIndex}',
     );
+    if (AppMotion.readerOpening.prefetchOnTap) {
+      prefetchChapter(location.chapterIndex);
+    }
     if (!_openStarted) return _jumpWithOpen(location, immediateSave);
     try {
       if (settled != null) {
@@ -748,7 +820,7 @@ class ReaderRuntime extends ChangeNotifier {
       );
       if (!positioned) return false;
       if (immediateSave) {
-        await viewportBridge.saveProgressLocation(state.visibleLocation);
+        await viewportBridge.saveProgress(location: state.visibleLocation);
       }
       return true;
     } on ReaderContentUnavailableException catch (error) {
@@ -775,7 +847,7 @@ class ReaderRuntime extends ChangeNotifier {
             .normalized(chapterCount: repository.chapterCount);
     if (state.visibleLocation.chapterIndex != target.chapterIndex) return false;
     if (immediateSave) {
-      await viewportBridge.saveProgressLocation(state.visibleLocation);
+      await viewportBridge.saveProgress(location: state.visibleLocation);
     }
     return true;
   }

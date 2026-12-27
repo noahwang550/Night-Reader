@@ -240,7 +240,7 @@ abstract final class SourceIo {
 }
 
 /// 送一次 [task] 給自己，看它連同捕捉的變數能不能跨 isolate；不能時丟出
-/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立（`CODING_STANDARDS.md`）。
+/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立。
 bool _sendable(Object task) {
   final port = RawReceivePort();
   try {
@@ -249,7 +249,7 @@ bool _sendable(Object task) {
   } on ArgumentError catch (e) {
     throw ArgumentError(
       '送進書源 isolate 的工作捕捉了不能跨 isolate 的東西，要在只捕捉資料的'
-      '頂層函式裡建立（CODING_STANDARDS.md 背景執行）：$e',
+      '頂層函式裡建立：$e',
     );
   } finally {
     port.close();
@@ -297,6 +297,10 @@ final class SourceWorker {
   final ReceivePort _errors;
   int _nextTaskId = 0;
   bool _killed = false;
+
+  /// 結束了（被 [kill]、看門狗換掉或自己當掉）：再 [run] 只會失敗，要用就
+  /// 另開一個。
+  bool get exited => _killed;
 
   /// 停住的 worker 從這裡拿回結果。由主 isolate 建立與擁有：worker 被結束
   /// 時網路 isolate 可能還在做它的事，信箱的記憶體不能跟著 worker 釋放。
@@ -393,6 +397,9 @@ final class SourceWorker {
 
   /// 等名額的；有 worker 真的結束時全部叫醒，各自再看一次。
   static final Set<Completer<void>> _placeWaiters = {};
+
+  @visibleForTesting
+  static int get waitingForPlace => _placeWaiters.length;
 
   static Future<void> _takePlace(CancelToken? cancelToken) async {
     while (_temporaryAlive >= maxTemporaryWorkers) {
@@ -565,6 +572,7 @@ final class SourceWorker {
     CancelToken? cancelToken,
     void Function(Object entry)? onProgress,
   }) async {
+    if (cancelToken?.cancelError case final error?) throw error;
     final id = _nextTaskId++;
     // 在草稿裡送出的工作，到了 worker 也在同一份草稿裡跑（AI 修書源的試抓、
     // 解析、校驗，[BaseSource.inDraftVariables]）。
@@ -587,18 +595,10 @@ final class SourceWorker {
     } on ArgumentError catch (e) {
       throw _TaskNotSendable(e);
     }
-    if (_bound(onProgress) case final progress?) _progress[id] = progress;
-    unawaited(
-      cancelToken?.whenCancel.then((_) {
-        if (_killed) return;
-        _channel.notify(_CancelTask(id));
-        // 停住的 worker 收不到取消，替它把等的那一次也取消；它醒來後同一個
-        // 工作再發的也直接以取消結束（[_serveBlock]）。
-        _cancelledTasks.add(id);
-        final blocked = _blocked;
-        if (blocked != null && blocked.taskId == id) blocked.cancel();
-      }),
-    );
+    _running[id] = (token: cancelToken, progress: _bound(onProgress));
+    final cancellation = cancelToken == null
+        ? null
+        : _listenForCancel(id, cancelToken);
     try {
       return await result as R;
     } on SourceWorkerExited {
@@ -607,8 +607,8 @@ final class SourceWorker {
       }
       rethrow;
     } finally {
-      _cancelledTasks.remove(id);
-      _progress.remove(id);
+      _running.remove(id);
+      unawaited(cancellation?.cancel());
     }
   }
 
@@ -620,20 +620,39 @@ final class SourceWorker {
     final watch = _watch;
     if (watch == null || _killed) return;
     final stopBy = watch.stopBy;
-    if (stopBy == null) return;
+    // worker 同時在寫：讀的途中規則剛好跑完時讀到 0，是沒在跑，不是早就過了
+    // 時間。
+    if (stopBy == null || stopBy == 0) return;
     final now = DateTime.now().microsecondsSinceEpoch;
     if (now < stopBy + watchdogGrace.inMicroseconds) return;
-    _overrunTask = watch.owner - 1;
+    final owner = watch.owner;
+    // 剛好停下、換成下一件的不算：再讀一次還是同一個時間，才是這一件卡住。
+    if (watch.stopBy != stopBy) return;
+    _overrunTask = owner - 1;
     AppLog.w('書源程式執行太久、停不下來，換掉這條書源 isolate');
     kill(SourceWorkerExited('書源程式執行太久，書源 isolate 已換掉'));
   }
 
-  /// 還在跑、要一邊交回紀錄的工作的 `onProgress`。
-  final Map<int, void Function(Object entry)> _progress = {};
+  /// 工作完成就移除。停在同步呼叫裡的 worker 收不到取消通知，主 isolate
+  /// 直接看這一輪的 token，醒來後再發的請求也不會送出。
+  final _running =
+      <int, ({CancelToken? token, void Function(Object)? progress})>{};
 
-  /// 已經取消、還沒跑完的工作。worker 從停住醒來時還沒收到取消的通知
-  /// （它在停住時排在後面），接著同步再發的要等的呼叫由這裡擋下。
-  final Set<int> _cancelledTasks = {};
+  // 搜尋會把同一個取消訊號交給很多工作。每個訊號只等一次 Future，
+  // 各工作只在執行中訂閱，才不會把已結束的工作一路留到搜尋取消。
+  final _cancellations = Expando<Stream<DioException>>();
+
+  StreamSubscription<DioException> _listenForCancel(int id, CancelToken token) {
+    final events = _cancellations[token] ??= token.whenCancel
+        .asStream()
+        .asBroadcastStream();
+    return events.listen((_) {
+      if (_killed) return;
+      _channel.notify(_CancelTask(id));
+      final blocked = _blocked;
+      if (blocked != null && blocked.taskId == id) blocked.cancel();
+    });
+  }
 
   /// 結束 worker：還在等的工作立刻以 [error] 結束，isolate 等它手上這段
   /// 同步的程式（規則 JS）跑完才真的結束。
@@ -659,7 +678,7 @@ final class SourceWorker {
     }
     _tickets.clear();
     _blocked?.cancel();
-    _progress.clear();
+    _running.clear();
     // 停在原生的等待裡時 isolate 結束不了；關掉信箱叫醒它。
     _replies.close();
     _channel.close(error);
@@ -690,10 +709,13 @@ final class SourceWorker {
           });
     Uint8List outcome;
     try {
-      if (_cancelledTasks.contains(block.taskId)) throw _cancelled();
+      final running = _running[block.taskId];
+      if (running?.token?.isCancelled ?? false) throw _cancelled();
       final io = await SourceIo.worker;
       // 開網路 isolate 的這段時間裡被取消了。
-      if (call.cancelled) throw _cancelled();
+      if (call.cancelled || (running?.token?.isCancelled ?? false)) {
+        throw _cancelled();
+      }
       call.io = io;
       final reply = await io._channel.request(
         _Perform(
@@ -702,8 +724,7 @@ final class SourceWorker {
           netPolicy: block.netPolicy,
           requestLog: block.requestLog,
           progress:
-              (block.requestLog?.live ?? false) &&
-              _progress.containsKey(block.taskId),
+              (block.requestLog?.live ?? false) && running?.progress != null,
         ),
       );
       outcome = (reply as TransferableTypedData).materialize().asUint8List();
@@ -788,8 +809,8 @@ final class SourceWorker {
         return webView.getStrResponse();
       case _Clearance(:final uri, :final policy):
         return CloudflareClearance.clear(uri, policy: policy);
-      case _ClearanceRejected(:final uri):
-        await CloudflareClearance.markRejected(uri);
+      case _ClearanceRejected(:final uri, :final policy):
+        await CloudflareClearance.markRejected(uri, policy);
         return null;
       case final SourceInteractionRequest interaction:
         return SourceInteraction.serve(interaction);
@@ -832,13 +853,13 @@ final class SourceWorker {
       case final _Block block:
         unawaited(from._serveBlock(block));
       case _Progress(:final taskId, :final entry):
-        from._progress[taskId]?.call(entry);
+        from._running[taskId]?.progress?.call(entry);
       case _PerformProgress(:final callId, :final entry):
         // 網路 isolate 替停住的 worker 做事時記下的：交給停住的那個工作。
         for (final worker in _live) {
           final blocked = worker._blocked;
           if (blocked == null || blocked.id != callId) continue;
-          worker._progress[blocked.taskId]?.call(entry);
+          worker._running[blocked.taskId]?.progress?.call(entry);
           return;
         }
       case _Log(
@@ -960,6 +981,7 @@ Future<R> _runCancellable<R>(
   void Function(Object entry)? progress,
 }) {
   final token = cancelToken ?? currentSourceCancelToken ?? CancelToken();
+  if (token.cancelError case final error?) throw error;
   return runZoned(
     () => task(token),
     zoneValues: {
@@ -1114,8 +1136,8 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
       (await channel.request(request) as Map).cast<String, dynamic>();
   CloudflareClearance.delegate = (uri, policy) async =>
       await channel.request(_Clearance(uri, policy)) as ClearanceResult;
-  CloudflareClearance.rejectedDelegate = (uri) =>
-      channel.request(_ClearanceRejected(uri));
+  CloudflareClearance.rejectedDelegate = (uri, policy) =>
+      channel.request(_ClearanceRejected(uri, policy));
   // 登入頁的書源要使用者操作：書源 isolate 停住，網路 isolate 把請求轉給
   // 主 isolate 的登入頁；訊息不用等，書源 isolate 直接送過去。
   SourceInteraction.delegate = channel.request;
@@ -1394,9 +1416,10 @@ final class _Clearance {
 }
 
 final class _ClearanceRejected {
-  const _ClearanceRejected(this.uri);
+  const _ClearanceRejected(this.uri, this.policy);
 
   final Uri uri;
+  final SourceNetPolicy policy;
 }
 
 final class _CookieJarLoad {

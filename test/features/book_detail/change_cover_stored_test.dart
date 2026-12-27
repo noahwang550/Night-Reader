@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -11,9 +10,10 @@ import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/book_detail/change_cover_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 const _source = 'https://cover.example';
 const _disabled = 'https://disabled.example';
@@ -71,12 +71,7 @@ SearchBook _found(String name, String? author, String cover) => SearchBook(
 void main() {
   late AppDatabase db;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -155,9 +150,9 @@ void main() {
   });
 
   test('a cover stored under the other script of the name is found', () async {
-    await store('劍來', '烽火戲諸侯', 'traditional.jpg');
+    await store('長歌', '青燈說書人', 'traditional.jpg');
 
-    expect(await storedCovers('剑来', '烽火戏诸侯'), ['traditional.jpg']);
+    expect(await storedCovers('长歌', '青灯说书人'), ['traditional.jpg']);
   });
 
   group('covers found by searching', () {

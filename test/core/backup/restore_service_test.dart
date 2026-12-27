@@ -4,6 +4,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -43,13 +45,62 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
+import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/archive_fixtures.dart';
+import '../../support/settle_io.dart';
+
+/// 書源一寫進資料庫就執行一次 [run]，下一個檔還沒開始讀。
+class _AfterSourceInsert extends QueryInterceptor {
+  void Function()? run;
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final id = await executor.runInsert(statement, args);
+    if (statement.contains('INTO "book_sources"')) {
+      final callback = run;
+      run = null;
+      callback?.call();
+    }
+    return id;
+  }
+}
+
+/// 備份檔裡一章下載好的正文；沒給 [bookUrl] 時是 `[origin]/b`。
+Map<String, Object> _downloaded(
+  String origin,
+  String content, {
+  String? bookUrl,
+  String chapterUrl = 'c1',
+}) => {
+  'contentKey': ReaderChapterContentDao.contentKey(
+    origin: origin,
+    bookUrl: bookUrl ?? '$origin/b',
+    chapterUrl: chapterUrl,
+  ),
+  'origin': origin,
+  'bookUrl': bookUrl ?? '$origin/b',
+  'chapterUrl': chapterUrl,
+  'chapterIndex': 0,
+  'status': 1,
+  'content': content,
+  'updatedAt': 1,
+};
 
 void main() {
+  final afterSourceInsert = _AfterSourceInsert();
   late AppDatabase db;
   late Directory tempDir;
 
@@ -57,7 +108,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final getIt = GetIt.instance;
     await getIt.reset();
-    db = AppDatabase.forTesting(NativeDatabase.memory());
+    db = AppDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(afterSourceInsert),
+    );
     getIt
       ..registerSingleton<AppDatabase>(db)
       ..registerSingleton<BookDao>(BookDao(db))
@@ -98,14 +151,6 @@ void main() {
     final encoded = Uint8List.fromList(ZipEncoder().encode(archive));
     await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file;
-  }
-
-  Future<void> until(bool Function() condition) async {
-    for (var i = 0; i < 500; i += 1) {
-      if (condition()) return;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    fail('等不到條件成立');
   }
 
   // 書源網址不是 `http://` 這類寫法時，書源變數要靠這份備份裡的書源認出；
@@ -159,16 +204,7 @@ void main() {
           {'bookSourceUrl': 'https://limit.example', 'bookSourceName': '甲'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'big',
-            'origin': 'https://limit.example',
-            'bookUrl': 'https://limit.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://limit.example', 'x' * 5000),
         ]),
       });
 
@@ -193,16 +229,7 @@ void main() {
       {
         'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'total',
-            'origin': 'https://total.example',
-            'bookUrl': 'https://total.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 3000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://total.example', 'x' * 3000),
         ]),
         'bookSources.json': jsonEncode([
           {'bookSourceUrl': 'https://total.example', 'bookSourceName': '丁'},
@@ -238,16 +265,7 @@ void main() {
         },
       ]),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'declared-total',
-          'origin': 'https://declared-total.example',
-          'bookUrl': 'https://declared-total.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': 'x' * 3000,
-          'updatedAt': 1,
-        },
+        _downloaded('https://declared-total.example', 'x' * 3000),
       ]),
     });
 
@@ -274,16 +292,7 @@ void main() {
           {'bookSourceUrl': 'https://lying.example', 'bookSourceName': '乙'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'lying',
-            'origin': 'https://lying.example',
-            'bookUrl': 'https://lying.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://lying.example', 'x' * 5000),
         ]),
       },
       patch: (bytes) => patchZipEntry(
@@ -315,16 +324,7 @@ void main() {
           {'bookSourceUrl': 'https://link.example', 'bookSourceName': '丙'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'link',
-            'origin': 'https://link.example',
-            'bookUrl': 'https://link.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://link.example', 'x' * 5000),
         ]),
       },
       patch: (bytes) => patchZipEntry(
@@ -349,16 +349,7 @@ void main() {
     final zip = await writeZip('ratio.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'ratio',
-          'origin': 'https://ratio.example',
-          'bookUrl': 'https://ratio.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': 'x' * 200000,
-          'updatedAt': 1,
-        },
+        _downloaded('https://ratio.example', 'x' * 200000),
       ]),
     });
 
@@ -395,16 +386,7 @@ void main() {
         },
       ]),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'large',
-          'origin': 'https://large.example',
-          'bookUrl': 'https://large.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': content,
-          'updatedAt': 1,
-        },
+        _downloaded('https://large.example', content),
       ]),
     });
 
@@ -543,7 +525,7 @@ void main() {
         {
           'id': 1,
           'time': 1758000000000,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 2,
           'chapterPos': 88,
@@ -555,7 +537,7 @@ void main() {
         // 現在的欄位。
         {
           'id': 1790000000000,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 4,
           'chapterTitle': '第五章',
@@ -632,7 +614,7 @@ void main() {
       'highlight.json': jsonEncode([
         {
           'id': 1790000000000123,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 4,
           'chapterTitle': '第五章',
@@ -643,7 +625,7 @@ void main() {
           'note': '窗外的雨',
         },
         // 沒有畫到字的不還原。
-        {'id': 2, 'bookName': '夜雨聽書', 'quote': ''},
+        {'id': 2, 'bookName': '夜雨書館', 'quote': ''},
       ]),
     });
 
@@ -731,20 +713,8 @@ void main() {
       'name': url,
       'isInBookshelf': onShelf ? 1 : 0,
     };
-    Map<String, Object> content(String bookUrl) => {
-      'contentKey': ReaderChapterContentDao.contentKey(
-        origin: origin,
-        bookUrl: bookUrl,
-        chapterUrl: 'c1',
-      ),
-      'origin': origin,
-      'bookUrl': bookUrl,
-      'chapterUrl': 'c1',
-      'chapterIndex': 0,
-      'status': 1,
-      'content': '正文',
-      'updatedAt': 1,
-    };
+    Map<String, Object> content(String bookUrl) =>
+        _downloaded(origin, '正文', bookUrl: bookUrl);
     final zip = await writeZip('old_backup.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       // 正文與下載任務排在書前面：結果不該受 ZIP 裡的檔案順序影響。
@@ -922,20 +892,12 @@ void main() {
       name: '有圖',
       isInBookshelf: true,
     );
-    Map<String, Object> content(String chapterUrl, String text) => {
-      'contentKey': ReaderChapterContentDao.contentKey(
-        origin: origin,
-        bookUrl: book.bookUrl,
-        chapterUrl: chapterUrl,
-      ),
-      'origin': origin,
-      'bookUrl': book.bookUrl,
-      'chapterUrl': chapterUrl,
-      'chapterIndex': 0,
-      'status': 1,
-      'content': text,
-      'updatedAt': 1,
-    };
+    Map<String, Object> content(String chapterUrl, String text) => _downloaded(
+      origin,
+      text,
+      bookUrl: book.bookUrl,
+      chapterUrl: chapterUrl,
+    );
     final zip = await writeZip('illustrated_backup.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       'bookshelf.json': jsonEncode([book.toJson()]),
@@ -993,8 +955,8 @@ void main() {
         {
           'bookUrl': 'https://lg.example/b/1',
           'origin': 'https://lg.example',
-          'name': '雪中悍刀行',
-          'author': '烽火戏诸侯',
+          'name': '雪夜行舟',
+          'author': '青灯说书人',
           'type': 8,
           'durChapterIndex': 12,
           'durChapterPos': 345,
@@ -1014,8 +976,8 @@ void main() {
       'bookmark.json': jsonEncode([
         {
           'time': 1700000000123,
-          'bookName': '雪中悍刀行',
-          'bookAuthor': '烽火戏诸侯',
+          'bookName': '雪夜行舟',
+          'bookAuthor': '青灯说书人',
           'chapterIndex': 3,
           'chapterPos': 20,
           'chapterName': '第四章',
@@ -1024,8 +986,8 @@ void main() {
         },
         {
           'time': 1700000000456,
-          'bookName': '雪中悍刀行',
-          'bookAuthor': '烽火戏诸侯',
+          'bookName': '雪夜行舟',
+          'bookAuthor': '青灯说书人',
           'chapterIndex': 5,
           'chapterPos': 0,
           'chapterName': '第六章',
@@ -1036,13 +998,13 @@ void main() {
       'readRecord.json': jsonEncode([
         {
           'deviceId': 'phone',
-          'bookName': '雪中悍刀行',
+          'bookName': '雪夜行舟',
           'readTime': 3600000,
           'lastRead': 1700000000000,
         },
         {
           'deviceId': 'tablet',
-          'bookName': '雪中悍刀行',
+          'bookName': '雪夜行舟',
           'readTime': 1800000,
           'lastRead': 1700000500000,
         },
@@ -1079,15 +1041,15 @@ void main() {
       await RestoreService().restoreFromZip(await legadoZip('legado-mark.zip'));
       final bookmarks = (await BookmarkDao(
         db,
-      ).getAll()).where((b) => b.bookName == '雪中悍刀行').toList();
+      ).getAll()).where((b) => b.bookName == '雪夜行舟').toList();
       expect(bookmarks.map((b) => b.excerpt), ['開頭']);
       expect(bookmarks.single.chapterTitle, '第六章');
       // Legado 書籤的附註（`content`）在夜讀是標註的備忘（ADR 0044）。
       final noted = (await HighlightDao(
         db,
-      ).getAll()).where((h) => h.bookName == '雪中悍刀行').single;
+      ).getAll()).where((h) => h.bookName == '雪夜行舟').single;
       expect(noted.id, 1700000000123 * 1000);
-      expect(noted.bookAuthor, '烽火戏诸侯');
+      expect(noted.bookAuthor, '青灯说书人');
       expect(noted.chapterIndex, 3);
       expect(noted.chapterTitle, '第四章');
       expect(noted.charOffset, 20);
@@ -1097,11 +1059,23 @@ void main() {
 
     test('閱讀時長從毫秒換成秒，同一本書各台的時間加起來', () async {
       await RestoreService().restoreFromZip(await legadoZip('legado-time.zip'));
-      final record = await ReadRecordDao(db).getByBookName('雪中悍刀行');
+      final record = await ReadRecordDao(db).getByBookName('雪夜行舟');
       expect(record?.readTime, 5400);
       expect(record?.lastRead, 1700000500000);
     });
   });
+
+  Future<void> putOnShelf(String url, String name, {ReadConfig? config}) =>
+      BookDao(db).upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://here.example',
+          name: name,
+          author: '作者',
+          isInBookshelf: true,
+          readConfig: config,
+        ),
+      );
 
   group('目錄反轉過的書', () {
     // 舊到新的目錄；兩個「番外」同名，只能靠序號分。
@@ -1121,16 +1095,7 @@ void main() {
     }
 
     Future<void> shelveReversed(String bookUrl, String name) async {
-      await BookDao(db).upsert(
-        Book(
-          bookUrl: bookUrl,
-          origin: 'https://here.example',
-          name: name,
-          author: '作者',
-          isInBookshelf: true,
-          readConfig: ReadConfig(reverseToc: true),
-        ),
-      );
+      await putOnShelf(bookUrl, name, config: ReadConfig(reverseToc: true));
       await ChapterDao(db)
           .replaceByBook(bookUrl, tocOf(bookUrl, reversed: true));
     }
@@ -1259,6 +1224,143 @@ void main() {
     });
   });
 
+  group('這台存著的目錄編號和備份那台不同', () {
+    Future<void> shelve(String bookUrl, List<String> titles) async {
+      await putOnShelf(bookUrl, bookUrl);
+      await ChapterDao(db).replaceByBook(bookUrl, [
+        for (final (i, title) in titles.indexed)
+          BookChapter(
+            url: '$bookUrl/c/$i',
+            title: title,
+            bookUrl: bookUrl,
+            index: i,
+          ),
+      ]);
+    }
+
+    Future<File> backupOf(
+      String name,
+      String bookUrl, {
+      required int chapterIndex,
+      required String title,
+    }) {
+      final book = Book(
+        bookUrl: bookUrl,
+        origin: 'https://here.example',
+        name: bookUrl,
+        author: '作者',
+        isInBookshelf: true,
+        chapterIndex: chapterIndex,
+        charOffset: 120,
+        durChapterTitle: title,
+        readerAnchorJson: jsonEncode({
+          'chapterIndex': chapterIndex,
+          'charOffset': 120,
+        }),
+      );
+      return writeZip(name, {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookshelf.json': jsonEncode([book.toJson()]),
+      });
+    }
+
+    Future<ReaderProgressController> openReader(String url) async {
+      final book = (await db.bookDao.getByUrl(url))!;
+      final held = BooksInUse.hold(url);
+      addTearDown(held.release);
+      final repo = ReaderChapterRepository(
+        book: book,
+        inUse: held,
+        initialChapters: await db.chapterDao.getByBook(url),
+      );
+      addTearDown(repo.dispose);
+      final writer = ReaderProgressController(
+        book: book,
+        repository: repo,
+        bookDao: db.bookDao,
+      );
+      addTearDown(writer.dispose);
+      return writer;
+    }
+
+    test('還原書籍寫入失敗，原閱讀器仍能繼續存進度', () async {
+      const url = 'https://here.example/b/failed';
+      await shelve(url, ['第1章', '第2章']);
+      final reader = await openReader(url);
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON books
+        BEGIN SELECT RAISE(ABORT, 'fail_restore'); END
+      ''');
+      addTearDown(() => db.customStatement('DROP TRIGGER fail_restore'));
+      final result = await RestoreService().restoreFromZip(
+        await backupOf('failed.zip', url, chapterIndex: 1, title: '第2章'),
+      );
+      expect(result.failedFiles, contains('bookshelf.json'));
+      expect(await reader.repository.inUse!.replacement(db.bookDao), isNull);
+      await reader.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 52),
+      );
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 52);
+    });
+
+    test('開著書還原後，舊閱讀器收尾不會蓋掉還原的進度，重開可以繼續存', () async {
+      const url = 'https://here.example/b/open';
+      await shelve(url, ['第1章', '第2章', '第3章']);
+      final old = await openReader(url);
+      expect(await old.repository.inUse!.replacement(db.bookDao), isNull);
+      await old.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 2),
+      );
+      await RestoreService().restoreFromZip(
+        await backupOf('open.zip', url, chapterIndex: 2, title: '第3章'),
+      );
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 120);
+      final reopened = await old.repository.inUse!.replacement(db.bookDao);
+      expect((reopened!.chapterIndex, reopened.charOffset), (2, 120));
+      await old.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 2),
+      );
+      final restored = (await db.bookDao.getByUrl(url))!;
+      expect((restored.chapterIndex, restored.charOffset), (2, 120));
+      final fresh = await openReader(url);
+      await fresh.saveImmediately(
+        const ReaderLocation(chapterIndex: 2, charOffset: 128),
+      );
+      await old.flush();
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 128);
+    });
+
+    test('進度照章名對到這台目錄裡的同一章，章內位置不變', () async {
+      const url = 'https://here.example/b/shifted';
+      // 這台的目錄前面多一章「序章」，備份那台的第 2 章是這台的第 3 章。
+      await shelve(url, ['序章', '第1章', '第2章', '第3章']);
+
+      await RestoreService().restoreFromZip(
+        await backupOf('shifted.zip', url, chapterIndex: 2, title: '第3章'),
+      );
+
+      final book = (await BookDao(db).getByUrl(url))!;
+      expect(book.chapterIndex, 3);
+      expect(book.durChapterTitle, '第3章');
+      expect(book.charOffset, 120);
+      expect(book.readerAnchorJson, isNull);
+    });
+
+    test('章名對不到時序號照備份的', () async {
+      const url = 'https://here.example/b/unknown';
+      await shelve(url, ['序章', '第1章', '第2章']);
+
+      await RestoreService().restoreFromZip(
+        await backupOf('unknown.zip', url, chapterIndex: 5, title: '第9章'),
+      );
+
+      final book = (await BookDao(db).getByUrl(url))!;
+      expect(book.chapterIndex, 5);
+      expect(book.durChapterTitle, '第9章');
+      expect(book.charOffset, 120);
+    });
+  });
+
   group('設定也還原：不勾時設定保留這台的，資料照樣還原', () {
     /// 另一台手機的備份：設定與各種資料都有。[tag] 讓每個測試的資料各自
     /// 分得開（整個檔共用一個資料庫）。
@@ -1373,6 +1475,53 @@ void main() {
       // 同步空間只屬於這台手機：舊備份帶著也不寫進來。
       expect(prefs.getString('sync.webdav.url'), 'https://mine.example/dav');
       await expectDataRestored('withset');
+    });
+
+    test('舊備份裡的時間開關照備份的值', () async {
+      final prefs = await thisPhoneSettings();
+      final settings = await writeZip('old-clock.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'config.json': jsonEncode({PreferKey.readerUse24HourClock: false}),
+      });
+
+      await RestoreService().restoreFromZip(settings);
+
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.hour12,
+      );
+    });
+
+    test('備份的時間是跟隨手機：這台原本固定的也改成跟隨手機', () async {
+      final prefs = await thisPhoneSettings();
+      await prefs.setBool(PreferKey.readerUse24HourClock, false);
+
+      final result = await RestoreService().restoreFromZip(
+        await writeZip('phone-clock.zip', {
+          'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+          'config.json': jsonEncode({PreferKey.readerUse24HourClock: null}),
+        }),
+      );
+
+      expect(result.failedFiles, isEmpty);
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.phone,
+      );
+    });
+
+    test('更舊的備份沒有時間這一項：保留這台固定的', () async {
+      final prefs = await thisPhoneSettings();
+      await prefs.setBool(PreferKey.readerUse24HourClock, false);
+
+      await RestoreService().restoreFromZip(
+        await otherPhoneZip('no-clock.zip', tag: 'noclock'),
+      );
+
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.hour12,
+      );
     });
 
     test('不勾時設定保留這台的', () async {
@@ -1656,13 +1805,39 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     // 下載任務檔先讀、正在下載的書先停下；這時把備份檔移走。
-    await until(() => service.isTaskRetiring(bookUrl));
+    await waitUntil(() => service.isTaskRetiring(bookUrl));
     await zip.delete();
     service.completeTaskActivity(bookUrl);
 
     await restoring;
     expect(service.isTaskRetiring(bookUrl), isFalse);
     expect(await BookSourceDao(db).getByUrl('https://gone.example'), isNull);
+  });
+
+  test('還原一部分後備份檔才被移走：留著已還原的，回報中止', () async {
+    const origin = 'https://half.example';
+    const ruleId = 1790000000888;
+    final zip = await writeZip('half.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookSources.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '一半'},
+      ]),
+      'replaceRules.json': jsonEncode([
+        {'id': ruleId, 'name': '後面', 'pattern': '廣告', 'replacement': ''},
+      ]),
+    });
+    addTearDown(() => BookSourceDao(db).deleteByUrl(origin));
+    afterSourceInsert.run = zip.deleteSync;
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.restoredAny, isTrue);
+    expect(result.interrupted, isTrue);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    expect(
+      (await ReplaceRuleDao(db).getAll()).map((rule) => rule.id),
+      isNot(contains(ruleId)),
+    );
   });
 
   test('還原閱讀狀態與推薦回饋：較新的本機編輯不被舊備份蓋掉', () async {

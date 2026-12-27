@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +10,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -17,12 +19,16 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/chapter_content_preparation_pipeline.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
-import 'package:night_reader/core/storage/app_storage_paths.dart';
 
 import '../../test_helper.dart';
+import '../../support/temp_roots.dart';
 
-/// 網站把這本書改成付費：正文頁只回付費提示。
-class _PaywalledSite extends BookSourceService {
+/// 正文由 [reply] 決定的書源。
+class _RepliesWith extends BookSourceService {
+  _RepliesWith(this.reply);
+
+  final FutureOr<String> Function() reply;
+
   @override
   Future<String> getContent(
     BookSource source,
@@ -31,7 +37,7 @@ class _PaywalledSite extends BookSourceService {
     String? nextChapterUrl,
     int? pageConcurrency,
     CancelToken? cancelToken,
-  }) async => '本章為付費章節，請訂閱後閱讀';
+  }) async => reply();
 }
 
 /// 插圖在這裡直接抓（不經書源 isolate），記下被叫了幾次。
@@ -64,16 +70,9 @@ class _IllustratedSite extends BookSourceService {
 }
 
 /// 正文抓得到，裡面的圖連不上。
-class _UnreachableImages extends BookSourceService {
-  @override
-  Future<String> getContent(
-    BookSource source,
-    Book book,
-    BookChapter chapter, {
-    String? nextChapterUrl,
-    int? pageConcurrency,
-    CancelToken? cancelToken,
-  }) async => '前文\n<img src="https://s.example/1.png">\n後文';
+class _UnreachableImages extends _RepliesWith {
+  _UnreachableImages()
+    : super(() => '前文\n<img src="https://s.example/1.png">\n後文');
 
   @override
   Future<int> fetchIllustrations(
@@ -89,26 +88,16 @@ class _UnreachableImages extends BookSourceService {
 
 /// 抓的期間使用者從別的書源借來這一章（ADR 0080）：[onFetch] 在主書源回覆
 /// 前寫進去，主書源回 [reply]，[fail] 時回錯誤。
-class _BorrowedMeanwhile extends BookSourceService {
-  _BorrowedMeanwhile(this.onFetch, {this.reply = '主書源的防盜章', this.fail = false});
-
-  final Future<void> Function() onFetch;
-  final String reply;
-  final bool fail;
-
-  @override
-  Future<String> getContent(
-    BookSource source,
-    Book book,
-    BookChapter chapter, {
-    String? nextChapterUrl,
-    int? pageConcurrency,
-    CancelToken? cancelToken,
-  }) async {
-    await onFetch();
-    if (fail) throw DioException(requestOptions: RequestOptions());
-    return reply;
-  }
+class _BorrowedMeanwhile extends _RepliesWith {
+  _BorrowedMeanwhile(
+    Future<void> Function() onFetch, {
+    String reply = '主書源的防盜章',
+    bool fail = false,
+  }) : super(() async {
+         await onFetch();
+         if (fail) throw DioException(requestOptions: RequestOptions());
+         return reply;
+       });
 }
 
 /// 記下被要了幾次正文；拿假網址去抓時網站回一般頁面的字。
@@ -157,18 +146,27 @@ void main() {
     isVip: true,
   );
 
+  /// 用 [service] 抓這本書正文的流程。
+  ChapterContentPreparationPipeline pipelineFor(
+    BookSourceService service, {
+    BookSource? from,
+  }) => ChapterContentPreparationPipeline(
+    book: book,
+    contentStore: store,
+    sourceDao: BookSourceDao(db),
+    service: service,
+    getSource: () => from ?? source,
+  );
+
   setUp(() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     store = ReaderChapterContentStore(
       chapterDao: ChapterDao(db),
       contentDao: ReaderChapterContentDao(db),
     );
-    pipeline = ChapterContentPreparationPipeline(
-      book: book,
-      contentStore: store,
-      sourceDao: BookSourceDao(db),
-      service: _PaywalledSite(),
-      getSource: () => source,
+    pipeline = pipelineFor(
+      // 網站把這本書改成付費：正文頁只回付費提示。
+      _RepliesWith(() => '本章為付費章節，請訂閱後閱讀'),
     );
   });
 
@@ -176,13 +174,7 @@ void main() {
 
   /// 真的書源服務：付費章節在送進書源 isolate 前就擋下（ADR 0057）。
   ChapterContentPreparationPipeline realService() =>
-      ChapterContentPreparationPipeline(
-        book: book,
-        contentStore: store,
-        sourceDao: BookSourceDao(db),
-        service: BookSourceService(),
-        getSource: () => source,
-      );
+      pipelineFor(BookSourceService());
 
   // 同 Legado（WebBook.getContentAwait）：目錄給卷名的假網址（卷名＋序號）
   // 的分卷標題不向書源抓，正文是空的也不算失敗，那一章只有卷名。
@@ -196,17 +188,61 @@ void main() {
       isVolume: true,
     );
 
-    final result = await ChapterContentPreparationPipeline(
-      book: book,
-      contentStore: store,
-      sourceDao: BookSourceDao(db),
-      service: site,
-      getSource: () => source,
-    ).prepare(chapterIndex: 0, chapter: volume);
+    final result = await pipelineFor(site)
+        .prepare(chapterIndex: 0, chapter: volume);
 
     expect(result.isReady, isTrue);
     expect(result.content, isEmpty);
     expect(site.fetches, 0);
+  });
+
+  group('有網址的網路分卷', () {
+    final volume = BookChapter(
+      url: 'https://s.example/intro',
+      title: '第一卷',
+      bookUrl: book.bookUrl,
+      isVolume: true,
+    );
+    final configured = BookSource.fromJson({
+      'bookSourceName': '測試',
+      'bookSourceUrl': book.origin,
+      'ruleContent': {'content': 'class.text@text'},
+    });
+
+    Future<ChapterContentPreparationResult> readEmpty(
+      BookChapter chapter, {
+      bool configuredRule = true,
+      bool refresh = false,
+    }) => pipelineFor(
+      _BorrowedMeanwhile(() async {}, reply: '  '),
+      from: configuredRule ? configured : null,
+    ).prepare(chapterIndex: 0, chapter: chapter, forceRefresh: refresh);
+
+    test('成功讀到空卷首可以翻過，且不把空白存成已下載', () async {
+      final result = await readEmpty(volume);
+      expect(result.isReady, isTrue);
+      expect(result.content, isEmpty);
+      expect(await store.getContentEntry(book: book, chapter: volume), isNull);
+    });
+
+    test('重抓空卷首不蓋掉已儲存的卷首語', () async {
+      await store.saveRawContent(book: book, chapter: volume, content: '原文');
+      await readEmpty(volume, refresh: true);
+      expect(
+        (await store.getContentEntry(book: book, chapter: volume))?.content,
+        '原文',
+      );
+    });
+
+    test('缺規則或普通章節仍回報空正文', () async {
+      expect((await readEmpty(volume, configuredRule: false)).isReady, isFalse);
+      final chapter = BookChapter(
+        url: 'https://s.example/c',
+        title: '一',
+        bookUrl: book.bookUrl,
+      );
+      expect((await readEmpty(chapter)).isReady, isFalse);
+    });
   });
 
   group('an automatic fetch that arrives after the reader borrowed the '
@@ -223,28 +259,22 @@ void main() {
       content: '借來的正文',
       replaceStored: true,
     );
-    ChapterContentPreparationPipeline site(BookSourceService service) =>
-        ChapterContentPreparationPipeline(
-          book: book,
-          contentStore: store,
-          sourceDao: BookSourceDao(db),
-          service: service,
-          getSource: () => source,
-        );
-
     setUp(() => ChapterDao(db).insertChapters([chapter]));
 
     test('when the main source answers', () async {
-      final result = await site(_BorrowedMeanwhile(borrow))
+      final result = await pipelineFor(_BorrowedMeanwhile(borrow))
           .prepare(chapterIndex: 1, chapter: chapter);
 
       expect(result.isReady, isTrue);
       expect(result.content, '借來的正文');
-      expect(await store.getRawContent(book: book, chapter: chapter), '借來的正文');
+      expect(
+        (await store.getContentEntry(book: book, chapter: chapter))?.content,
+        '借來的正文',
+      );
     });
 
     test('when the main source fails', () async {
-      final result = await site(_BorrowedMeanwhile(borrow, fail: true))
+      final result = await pipelineFor(_BorrowedMeanwhile(borrow, fail: true))
           .prepare(chapterIndex: 1, chapter: chapter);
 
       expect(result.isReady, isTrue);
@@ -252,15 +282,38 @@ void main() {
     });
 
     test('but refetching the chapter replaces it', () async {
-      final result = await site(_BorrowedMeanwhile(borrow, reply: '主書源修好的正文'))
-          .prepare(chapterIndex: 1, chapter: chapter, forceRefresh: true);
+      final result = await pipelineFor(
+        _BorrowedMeanwhile(borrow, reply: '主書源修好的正文'),
+      ).prepare(chapterIndex: 1, chapter: chapter, forceRefresh: true);
 
       expect(result.content, '主書源修好的正文');
       expect(
-        await store.getRawContent(book: book, chapter: chapter),
+        (await store.getContentEntry(book: book, chapter: chapter))?.content,
         '主書源修好的正文',
       );
     });
+  });
+
+  // 逾時不是 AppException：漏接的話一路丟到閱讀器開書，停在骨架沒有說明。
+  test('a site too slow for the rule is a failed chapter like a connection '
+      'timeout', () async {
+    final chapter = BookChapter(
+      url: 'https://s.example/c/3.html',
+      title: '第三章',
+      bookUrl: book.bookUrl,
+      index: 2,
+    );
+    await ChapterDao(db).insertChapters([chapter]);
+    final result = await pipelineFor(
+      _RepliesWith(
+        // 規則等網站等過這一段的時限。
+        () => throw RuleJsStageTimeoutException(),
+      ),
+    ).prepare(chapterIndex: 2, chapter: chapter);
+
+    expect(result.isFailed, isTrue);
+    expect(result.failureMessage, '加載章節失敗: 連線逾時');
+    expect(result.failureCause, isA<TimeoutException>());
   });
 
   test('a paid chapter not bought yet is not fetched nor stored', () async {
@@ -309,20 +362,8 @@ void main() {
 
   test('a fresh chapter whose illustrations could not be reached is ready, '
       'and the book is marked for the shelf download to fetch them', () async {
-    final root = await Directory.systemTemp.createTemp('pipeline_unreachable');
-    addTearDown(() => root.delete(recursive: true));
-    AppStoragePaths.useRoots((
-      documents: root.path,
-      support: root.path,
-      temporary: root.path,
-    ));
-    final offline = ChapterContentPreparationPipeline(
-      book: book,
-      contentStore: store,
-      sourceDao: BookSourceDao(db),
-      service: _UnreachableImages(),
-      getSource: () => source,
-    );
+    await useTempRoots();
+    final offline = pipelineFor(_UnreachableImages());
     final chapter = BookChapter(
       url: 'https://s.example/c/3.html',
       title: '第三章',
@@ -338,21 +379,9 @@ void main() {
 
   test('stored text whose illustrations are not on this phone (restored from '
       'a backup) fetches them once before it is ready', () async {
-    final root = await Directory.systemTemp.createTemp('pipeline_images');
-    addTearDown(() => root.delete(recursive: true));
-    AppStoragePaths.useRoots((
-      documents: root.path,
-      support: root.path,
-      temporary: root.path,
-    ));
+    await useTempRoots();
     final site = _IllustratedSite();
-    final illustrated = ChapterContentPreparationPipeline(
-      book: book,
-      contentStore: store,
-      sourceDao: BookSourceDao(db),
-      service: site,
-      getSource: () => source,
-    );
+    final illustrated = pipelineFor(site);
     final good = 'data:image/png;base64,${base64Encode(_png)}';
     final bad = 'data:image/png;base64,${base64Encode(utf8.encode('404'))}';
     final chapter = BookChapter(
@@ -380,13 +409,7 @@ void main() {
   });
 
   test('匯入書架檔帶回的正文：補抓插圖當成外來的，不帶書源的登入資料', () async {
-    final root = await Directory.systemTemp.createTemp('pipeline_imported');
-    addTearDown(() => root.delete(recursive: true));
-    AppStoragePaths.useRoots((
-      documents: root.path,
-      support: root.path,
-      temporary: root.path,
-    ));
+    await useTempRoots();
     final site = _IllustratedSite();
     final good = 'data:image/png;base64,${base64Encode(_png)}';
     final chapter = BookChapter(
@@ -401,13 +424,7 @@ void main() {
     );
     await BookIllustrationStorage.markUnfetched(book, fromSource: false);
 
-    await ChapterContentPreparationPipeline(
-      book: book,
-      contentStore: store,
-      sourceDao: BookSourceDao(db),
-      service: site,
-      getSource: () => source,
-    ).prepare(chapterIndex: 0, chapter: chapter);
+    await pipelineFor(site).prepare(chapterIndex: 0, chapter: chapter);
 
     expect(site.externalContents, [true]);
   });

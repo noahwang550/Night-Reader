@@ -3,6 +3,7 @@ import 'package:night_reader/features/book_detail/source/book_detail_change_sour
 import 'package:night_reader/shared/widgets/lists/group_filter_bar.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 /// 換源面板的篩選列：書源分組篩選列，下方是結果內篩選框。
 class BookDetailChangeSourceFilterBar extends StatelessWidget {
@@ -17,38 +18,59 @@ class BookDetailChangeSourceFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+    // 分組列（34 高）與篩選框（36 高）的點擊範圍各補到 44：上面用頁首鈕底下
+    // 的空白，下面用進度條那一條，剩下的分中間的間隔。左右的外距包在兩列
+    // 外面，分組列最右的鈕才能往外補。
+    const margin = EdgeInsets.symmetric(horizontal: AppGrouped.margin);
+    const above = (AppGlass.sheetHeaderHeight - AppGlass.buttonSize) / 2;
+    const groupsBelow = AppGlass.buttonSize - GroupFilterBar.height - above;
+    const filterAbove = AppSpacing.sm - groupsBelow;
+    const filterBelow = AppGlass.buttonSize - SearchField.height - filterAbove;
+    return HitSlop(
+      inflate: const EdgeInsets.only(top: above, bottom: filterBelow),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 一直在，沒有分組時只有「全部」（ADR 0059）。
-          ...[
-            GroupFilterBar<String?>(
-              all: GroupFilterOption(
-                null,
-                '全部',
-                count: provider.enabledSourceCount,
+          HitSlop(
+            inflate: const EdgeInsets.only(top: above, bottom: groupsBelow),
+            child: Padding(
+              padding: margin,
+              child: GroupFilterBar<String?>(
+                all: GroupFilterOption(
+                  null,
+                  '全部',
+                  count: provider.enabledSourceCount,
+                ),
+                groups: [
+                  for (final group in provider.groups)
+                    GroupFilterOption(
+                      group,
+                      group,
+                      count: provider.groupCounts[group],
+                      translate: false,
+                    ),
+                ],
+                selected: provider.selectedGroup,
+                onChanged: provider.updateSelectedGroup,
               ),
-              groups: [
-                for (final group in provider.groups)
-                  GroupFilterOption(
-                    group,
-                    group,
-                    count: provider.groupCounts[group],
-                    translate: false,
-                  ),
-              ],
-              selected: provider.selectedGroup,
-              onChanged: provider.updateSelectedGroup,
             ),
-            const SizedBox(height: AppSpacing.sm),
-          ],
-          SearchField(
-            controller: filterController,
-            hintText: '篩選',
-            textInputAction: TextInputAction.done,
-            onChanged: provider.applyFilter,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          HitSlop(
+            inflate: const EdgeInsets.only(
+              top: filterAbove,
+              bottom: filterBelow,
+            ),
+            child: Padding(
+              padding: margin,
+              child: SearchField(
+                controller: filterController,
+                hintText: '篩選',
+                textInputAction: TextInputAction.done,
+                onChanged: provider.applyFilter,
+              ),
+            ),
           ),
         ],
       ),

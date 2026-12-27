@@ -44,24 +44,25 @@ final class VisualLineBreakPolicy {
   int? preferredWordBreak({
     required String text,
     required ShapedGrapheme overflowing,
+    required ParagraphProbe probe,
     required int lineStart,
-    required Set<int> graphemeStarts,
+    required Map<int, int> graphemeIndexByStart,
   }) {
-    final wordStart = overflowing.wordStart;
-    final wordEnd = overflowing.wordEnd;
+    final range = probe.wordAt(overflowing.start);
+    final wordStart = range.start.clamp(0, text.length);
+    final wordEnd = range.end.clamp(0, text.length);
     if (wordStart <= lineStart ||
         wordStart >= overflowing.end ||
         wordEnd <= wordStart ||
         wordEnd > text.length) {
       return null;
     }
-    if (!graphemeStarts.contains(wordStart)) return null;
+    if (!graphemeIndexByStart.containsKey(wordStart)) return null;
     if (!_isLatinWordSpan(text, wordStart, wordEnd)) return null;
     return wordStart;
   }
 
   bool _isLatinWordSpan(String text, int start, int end) {
-    if (start < 0 || end > text.length || start >= end) return false;
     var sawLetterOrDigit = false;
     for (final rune in text.substring(start, end).runes) {
       if (_isLatinLetter(rune) || _isAsciiDigit(rune)) {
@@ -144,7 +145,9 @@ final class VisualLineLayoutEngine {
   /// 量出來只有浮點誤差。
   static const double _cellTolerance = 0.05;
 
-  VisualLineBlockPlan planBlock({
+  /// 量字中途以 null 交還時間。同一視窗已確定的行依序分批交出。
+  Iterable<VisualLineBlockPlan?> planBlockSteps({
+    required ParagraphProbe probe,
     required String text,
     required int start,
     required int maxBlockChars,
@@ -152,15 +155,16 @@ final class VisualLineLayoutEngine {
     required double contentWidth,
     required double? cellWidth,
     required int indentChars,
-  }) {
+  }) sync* {
     if (start < 0 || start > text.length) {
       throw RangeError.range(start, 0, text.length, 'start');
     }
     if (start == text.length) {
-      return VisualLineBlockPlan(
+      yield VisualLineBlockPlan(
         end: start,
         visualLineBreakOffsets: const <int>[],
       );
+      return;
     }
     if (!contentWidth.isFinite || contentWidth <= 0) {
       throw StateError('Visual line width must be finite and positive.');
@@ -196,14 +200,6 @@ final class VisualLineLayoutEngine {
         );
       }
 
-      final shaped = paragraphLayout.shapeGraphemes(
-        text: window,
-        textStyle: textStyle,
-      );
-      if (shaped.isEmpty) {
-        throw StateError('Native shaping produced no graphemes.');
-      }
-
       final indent = paragraphLayout.indentWidth(
         indentChars: indentChars,
         fontSize: textStyle.fontSize,
@@ -212,75 +208,86 @@ final class VisualLineLayoutEngine {
       if (indent >= contentWidth - _fitEpsilon) {
         throw StateError('Paragraph indent consumes the content width.');
       }
-
-      final lines = _breakLines(
-        shaped,
-        text: window,
-        windowLength: window.length,
-        contentWidth: contentWidth,
-        firstLineIndent: indent,
-        cell: cell,
+      final lines = <_LineRange>[];
+      probe.begin(
+        paragraphLayout.layoutProbe(text: window, textStyle: textStyle),
       );
-
-      if (probeEnd == text.length && window.length <= targetRelative) {
-        return _planFor(lines, end: text.length - start, start: start);
-      }
-
-      final complete = probeEnd == text.length
-          ? lines
-          : lines.length <= 1
-          ? const <_LineRange>[]
-          : lines.sublist(0, lines.length - 1);
-      _LineRange? chosen;
-      for (final line in complete) {
-        if (line.end <= targetRelative) {
-          chosen = line;
-        } else {
-          break;
+      try {
+        while (!probe.advance(window.length)) {
+          yield null;
         }
-      }
-      chosen ??= complete.isEmpty ? null : complete.first;
-      if (chosen != null) {
-        return _planFor(
-          [
-            for (final line in complete)
-              if (line.start < chosen.end) line,
-          ],
-          end: chosen.end,
-          start: start,
+        yield* _breakLines(
+          probe,
+          lines: lines,
+          text: window,
+          windowLength: window.length,
+          contentWidth: contentWidth,
+          firstLineIndent: indent,
+          cell: cell,
         );
+      } finally {
+        probe.dispose();
       }
 
-      lookahead *= 2;
+      final atEnd = probeEnd == text.length;
+      final complete = atEnd ? lines.length : lines.length - 1;
+      if (complete <= 0) {
+        lookahead *= 2;
+        continue;
+      }
+      var first = 0;
+      while (first < complete) {
+        final offset = lines[first].start;
+        final limit =
+            _safeBoundary(
+              text,
+              math.min(
+                text.length,
+                start + offset + math.max(1, maxBlockChars),
+              ),
+            ) -
+            start;
+        // 未量到段尾時，最後一行還可能因下個字、單字或標點而改變。
+        // 留下不夠下一批的尾段，避免視窗邊界改變分批位置。
+        if (!atEnd && first > 0 && limit > lines[complete].start) return;
+        var end = first + 1;
+        while (end < complete && lines[end].end <= limit) {
+          end++;
+        }
+        yield VisualLineBlockPlan(
+          end: start + lines[end - 1].end,
+          visualLineBreakOffsets: [
+            for (var i = first + 1; i < end; i++) lines[i].start - offset,
+          ],
+          spacers: [
+            for (var i = first; i < end; i++)
+              for (final spacer in lines[i].spacers)
+                if (offset == 0)
+                  spacer
+                else
+                  LineSpacer(spacer.offset - offset, spacer.width),
+          ],
+        );
+        first = end;
+      }
+      return;
     }
   }
 
-  VisualLineBlockPlan _planFor(
-    List<_LineRange> lines, {
-    required int end,
-    required int start,
-  }) {
-    return VisualLineBlockPlan(
-      end: start + end,
-      visualLineBreakOffsets: <int>[
-        for (final line in lines.skip(1)) line.start,
-      ],
-      spacers: <LineSpacer>[for (final line in lines) ...line.spacers],
-    );
-  }
-
-  List<_LineRange> _breakLines(
-    List<ShapedGrapheme> shaped, {
+  Iterable<VisualLineBlockPlan?> _breakLines(
+    ParagraphProbe probe, {
+    required List<_LineRange> lines,
     required String text,
     required int windowLength,
     required double contentWidth,
     required double firstLineIndent,
     required double cell,
-  }) {
-    final graphemeIndexByStart = <int, int>{
+  }) sync* {
+    final shaped = probe.glyphs;
+    // 只有跨行的非整格字段需要查回字形，整格正文不必建立索引。
+    late final graphemeIndexByStart = <int, int>{
       for (var i = 0; i < shaped.length; i += 1) shaped[i].start: i,
     };
-    final graphemeStarts = graphemeIndexByStart.keys.toSet();
     final half = cell / 2;
     final minimumGap = cell / 8;
     bool isCell(int index) {
@@ -311,7 +318,6 @@ final class VisualLineLayoutEngine {
           : (padding / 2).clamp(gapLeft, upper).toDouble();
     }
 
-    final lines = <_LineRange>[];
     var lineStart = shaped.first.start;
     var lineStartIndex = 0;
     var spacers = <LineSpacer>[];
@@ -427,6 +433,11 @@ final class VisualLineLayoutEngine {
     }
 
     while (index < shaped.length) {
+      if (index > 0 &&
+          index == lineStartIndex &&
+          (probe.shouldYield?.call() ?? false)) {
+        yield null;
+      }
       final grapheme = shaped[index];
       if (isCell(index)) {
         final advance = grapheme.right - grapheme.left;
@@ -503,8 +514,9 @@ final class VisualLineLayoutEngine {
             breakPolicy.preferredWordBreak(
               text: text,
               overflowing: overflowing,
+              probe: probe,
               lineStart: lineStart,
-              graphemeStarts: graphemeStarts,
+              graphemeIndexByStart: graphemeIndexByStart,
             ) ??
             overflowing.start;
         if (breakOffset <= runStart) {
@@ -554,7 +566,6 @@ final class VisualLineLayoutEngine {
       }
       lines.add(_LineRange(lineStart, windowLength, spacers));
     }
-    return lines;
   }
 
   /// [from, to) 這段字的寬度；行尾的空白不算。

@@ -1,8 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -31,9 +31,11 @@ class GlassMenuItem<T> extends GlassMenuEntry<T> {
     this.checked,
     this.enabled = true,
     this.submenu = false,
+    this.shortcuts,
     this.translate = true,
     this.toggle = false,
   }) : assert(!submenu || (icon == null && swatch == null)),
+       assert(shortcuts == null || submenu),
        assert(!toggle || checked != null);
 
   final T value;
@@ -52,8 +54,8 @@ class GlassMenuItem<T> extends GlassMenuEntry<T> {
   final String? subtitle;
   final bool destructive;
 
-  /// 左側的勾號：切換類選項給 true 或 false，一般項目不給（null）。
-  /// 選單裡有切換類選項時，每一列都留勾號欄，切換時字不會左右移。
+  /// 切換類選項給 true 或 false，一般項目不給（null）。
+  /// 有捷徑列的選單把勾號放在字後，其餘選單保留左側勾號欄。
   final bool? checked;
   final bool enabled;
 
@@ -64,12 +66,32 @@ class GlassMenuItem<T> extends GlassMenuEntry<T> {
   /// 點了在同一處開出第二層：右側畫「›」，不另給圖示（使用者 2026-11-11
   /// 選的，會展開的一眼分得出來）。
   final bool submenu;
+
+  /// 子選單標題下可直接點選的一排選項，與標題分開接收點擊。
+  final Widget? shortcuts;
 }
 
 /// 群組之間的粗分隔。
 class GlassMenuDivider<T> extends GlassMenuEntry<T> {
   const GlassMenuDivider();
 }
+
+/// 清單第 [index] 項（共 [count] 項）的「上移」「下移」，值是 `up`、`down`；
+/// 已經在頭尾的那一個不能按。
+List<GlassMenuItem<String>> moveMenuItems(int index, int count) => [
+  GlassMenuItem(
+    value: 'up',
+    label: '上移',
+    icon: Icons.arrow_upward_rounded,
+    enabled: index > 0,
+  ),
+  GlassMenuItem(
+    value: 'down',
+    label: '下移',
+    icon: Icons.arrow_downward_rounded,
+    enabled: index < count - 1,
+  ),
+];
 
 /// 從 [anchor]（全域座標）旁邊彈出玻璃選單，取代 [PopupMenuButton]。
 Future<T?> showGlassMenu<T>({
@@ -102,8 +124,10 @@ Future<T?> showContextPreviewMenu<T>({
   required Widget preview,
   required List<GlassMenuEntry<T>> entries,
   BorderRadius previewRadius = AppRadius.cardLg,
+  // 自訂排序時長按放開會接著開選單，拿起那一刻已經震過。
+  bool alreadyLifted = false,
 }) {
-  AppHaptics.lift();
+  if (!alreadyLifted) AppHaptics.lift();
   final origin = PopupOrigin.of(context);
   return Navigator.of(origin.context, rootNavigator: true).push<T>(
     _GlassMenuRoute<T>(
@@ -186,10 +210,6 @@ class GlassMenuButton<T> extends StatelessWidget {
   }
 }
 
-/// 玻璃選單收起所需的時間（比開起短）：選單選了項目後，畫面要等它收完
-/// 才做會重建內容的工作，工作不疊在收起動畫上（ADR 0037 策略一）。
-const Duration glassMenuExitDuration = Duration(milliseconds: 160);
-
 class _GlassMenuRoute<T> extends PopupRoute<T> {
   _GlassMenuRoute({
     required this.anchor,
@@ -197,7 +217,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     required PopupOrigin origin,
     this.preview,
     this.previewRadius = AppRadius.cardLg,
-  }) : _origin = origin,
+  }) : barrierLabel = UiLanguageText.convert(origin.context, '關閉選單'),
+       _origin = origin,
        capturedThemes = InheritedTheme.capture(
          from: origin.context,
          to: Navigator.of(origin.context, rootNavigator: true).context,
@@ -220,13 +241,13 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  String? get barrierLabel => '關閉選單';
+  final String barrierLabel;
 
   @override
   Duration get transitionDuration => AppMotion.menu;
 
   @override
-  Duration get reverseTransitionDuration => glassMenuExitDuration;
+  Duration get reverseTransitionDuration => AppMotion.glassMenuExit;
 
   @override
   Widget buildPage(
@@ -290,12 +311,6 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       );
       menuTop = previewRect.bottom + AppSpacing.md;
       menuBelow = true;
-      // 預覽很高（例如橫向）時下方放不下整個選單：選單高度只取剩下的空間、
-      // 改成可捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
-      menuMaxHeight = math.max(
-        screen.height - safe.bottom - edge - menuTop,
-        AppGlass.menuRowHeight,
-      );
     } else {
       final spaceBelow = screen.height - safe.bottom - edge - anchor.bottom;
       menuBelow =
@@ -311,40 +326,37 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           screen.height - safe.bottom - edge - clampedMenuHeight,
         ),
       );
-      // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），
-      // 選單的上限要照放好的位置剩下的空間，放不下的捲動。
-      if (menuBelow) {
-        menuMaxHeight = math.max(
-          screen.height - safe.bottom - edge - menuTop,
-          AppGlass.menuRowHeight,
-        );
-      } else {
-        final bottom = menuTop + clampedMenuHeight;
-        menuBottom = screen.height - bottom;
-        menuMaxHeight = math.max(
-          bottom - safe.top - edge,
-          AppGlass.menuRowHeight,
-        );
-      }
+    }
+    // 位置照估的高度算；實際的列可能比估的高（字放大後標籤換成兩行），預覽
+    // 也可能很高（例如橫向）：選單的上限要照放好的位置剩下的空間，放不下的
+    // 捲動，最後幾項才不會畫到螢幕外。至少留一列的高度。
+    if (menuBelow) {
+      menuMaxHeight = math.max(
+        screen.height - safe.bottom - edge - menuTop,
+        AppGlass.menuRowHeight,
+      );
+    } else {
+      final bottom = menuTop + clampedMenuHeight;
+      menuBottom = screen.height - bottom;
+      menuMaxHeight = math.max(
+        bottom - safe.top - edge,
+        AppGlass.menuRowHeight,
+      );
     }
 
     final curved = CurvedAnimation(
       parent: animation,
-      curve: AppMotion.springCurve,
-      reverseCurve: Curves.easeInCubic.flipped,
+      curve: AppMotion.menuCurve,
+      reverseCurve: AppMotion.exitReverseCurve,
     );
     final fade = CurvedAnimation(parent: animation, curve: AppMotion.fadeCurve);
 
     final menu = ConstrainedBox(
       constraints: BoxConstraints.tightFor(width: menuWidth)
           .copyWith(maxHeight: menuMaxHeight),
-      // 陰影不畫在玻璃上：展開的裁切會把伸出外框的陰影切掉，改由外面
-      // 沿著展開中的外框畫（[_MenuRevealShadow]）。
       child: GlassSurface(
         borderRadius: AppRadius.cardXl,
         grouped: false,
-        shadow: false,
-        floating: false,
         tint: chrome.popupTint(0.9),
         child: Material(
           type: MaterialType.transparency,
@@ -398,9 +410,9 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                 MediaQuery.devicePixelRatioOf(context),
               );
               // 陰影跟著浮起的進度長出、收回：濃淡、模糊與位移都從 0 開始，
-              // 第一幀不會整塊冒出陰影，收起的最後一幀也不會突然消失。彈簧
-              // 回彈超過 1 的那一段維持滿陰影。
+              // 第一幀不會整塊冒出陰影，收起的最後一幀也不會突然消失。
               final lift = curved.value.clamp(0.0, 1.0);
+              final shadow = AppChrome.liftShadowOf(context);
               return Positioned.fromRect(
                 rect: rect,
                 child: DecoratedBox(
@@ -408,9 +420,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                     borderRadius: route.previewRadius,
                     boxShadow: [
                       BoxShadow(
-                        color: chrome.glassShadow.withValues(
-                          alpha: chrome.glassShadow.a * lift,
-                        ),
+                        color: shadow.withValues(alpha: shadow.a * lift),
                         blurRadius: 30 * lift,
                         offset: Offset(0, 10 * lift),
                       ),
@@ -431,8 +441,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           bottom: menuBottom,
           // 從靠錨點的那個角展開，不淡（ADR 0022）：選單是玻璃，淡入時模糊
           // 到最後一幀才突然糊上去。選單一開始就是最終大小，只有圓角的
-          // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。陰影沿著
-          // 同一個外框畫、跟著展開的進度長出，展開完就是玻璃的陰影。
+          // 裁切框由小長大，字不縮放，不必每一幀重建字的貼圖。
           child: AnimatedBuilder(
             animation: curved,
             builder: (context, child) {
@@ -442,17 +451,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                 alignment: Alignment(alignRight ? 1 : -1, menuBelow ? -1 : 1),
                 radius: AppRadius.cardXl.topLeft,
               );
-              return CustomPaint(
-                painter: _MenuRevealShadow(
-                  clipper: clipper,
-                  shadows: GlassSurface.shadows(
-                    chrome,
-                    dark: Theme.of(context).brightness == Brightness.dark,
-                    shown: progress,
-                  ),
-                ),
-                child: ClipRRect(clipper: clipper, child: child),
-              );
+              return ClipRRect(clipper: clipper, child: child);
             },
             child: menu,
           ),
@@ -478,10 +477,11 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
       switch (entry) {
         case GlassMenuDivider<T>():
           height += AppSpacing.sm;
-        case GlassMenuItem<T>(:final subtitle):
+        case GlassMenuItem<T>(:final subtitle, :final shortcuts):
           height += subtitle == null
               ? AppGlass.menuRowHeight
               : AppGrouped.rowTallMinHeight;
+          if (shortcuts != null) height += AppGlass.menuShortcutHeight;
       }
     }
     return height;
@@ -492,9 +492,12 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
     final danger = Theme.of(context).brightness == Brightness.dark
         ? AppPalette.rustDark
         : AppPalette.rust;
-    final hasChecks = route.entries.any(
-      (e) => e is GlassMenuItem<T> && e.checked != null,
+    final hasShortcuts = route.entries.any(
+      (e) => e is GlassMenuItem<T> && e.shortcuts != null,
     );
+    final hasChecks =
+        !hasShortcuts &&
+        route.entries.any((e) => e is GlassMenuItem<T> && e.checked != null);
     final widgets = <Widget>[];
     GlassMenuEntry<T>? previous;
     for (final entry in route.entries) {
@@ -521,6 +524,20 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
           final color = entry.destructive && entry.enabled
               ? danger
               : scheme.onSurface;
+          final label = DragOverflowText(
+            child: UiText(
+              entry.label,
+              translate: entry.translate,
+              maxLines: 2,
+              style: AppTextStyles.bodyBase.copyWith(
+                height: 1.25,
+                color: color,
+              ),
+            ),
+          );
+          final check = entry.checked == true
+              ? Icon(Icons.check_rounded, size: 18, color: color)
+              : null;
           widgets.add(
             // 讀屏要知道哪一項已勾選（單選群組或獨立的開關）、哪一項停用；
             // 畫面上只靠勾號與透明度表示。沒有勾號的一般動作照按鈕念，
@@ -530,7 +547,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               enabled: entry.enabled,
               checked: entry.checked,
               inMutuallyExclusiveGroup: entry.checked != null && !entry.toggle,
-              child: InkWell(
+              child: PressInk(
                 onTap: entry.enabled
                     ? () => Navigator.of(context).pop(entry.value)
                     : null,
@@ -543,38 +560,30 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                           : AppGrouped.rowTallMinHeight,
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppGrouped.rowPadding,
+                      padding: EdgeInsetsDirectional.only(
+                        start: hasShortcuts
+                            ? AppGlass.menuShortcutInset
+                            : AppGrouped.rowPadding,
+                        end: AppGrouped.rowPadding,
                       ),
                       child: Row(
                         children: [
-                          if (hasChecks)
-                            SizedBox(
-                              width: 26,
-                              child: entry.checked == true
-                                  ? Icon(
-                                      Icons.check_rounded,
-                                      size: 18,
-                                      color: color,
-                                    )
-                                  : null,
-                            ),
+                          if (hasChecks) SizedBox(width: 26, child: check),
                           Expanded(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                DragOverflowText(
-                                  child: UiText(
-                                    entry.label,
-                                    translate: entry.translate,
-                                    maxLines: 2,
-                                    style: AppTextStyles.bodyBase.copyWith(
-                                      height: 1.25,
-                                      color: color,
-                                    ),
-                                  ),
-                                ),
+                                if (hasShortcuts && check != null)
+                                  Row(
+                                    children: [
+                                      Flexible(child: label),
+                                      const SizedBox(width: AppSpacing.sm),
+                                      check,
+                                    ],
+                                  )
+                                else
+                                  label,
                                 if (entry.subtitle != null)
                                   DragOverflowText(
                                     child: UiText(
@@ -619,6 +628,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               ),
             ),
           );
+          if (entry.shortcuts case final shortcuts?) widgets.add(shortcuts);
       }
       previous = entry;
     }
@@ -657,29 +667,4 @@ class _MenuRevealClipper extends CustomClipper<RRect> {
       old.progress != progress ||
       old.alignment != alignment ||
       old.radius != radius;
-}
-
-/// 沿著 [clipper] 當下的外框畫玻璃的陰影（和 [BoxDecoration] 畫陰影的方式
-/// 一樣），畫在選單底下。
-class _MenuRevealShadow extends CustomPainter {
-  const _MenuRevealShadow({required this.clipper, required this.shadows});
-
-  final _MenuRevealClipper clipper;
-  final List<BoxShadow> shadows;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final frame = clipper.getClip(size);
-    if (frame.height <= 0) return;
-    for (final shadow in shadows) {
-      canvas.drawRRect(
-        frame.shift(shadow.offset).inflate(shadow.spreadRadius),
-        shadow.toPaint(),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MenuRevealShadow old) =>
-      clipper.shouldReclip(old.clipper) || !listEquals(old.shadows, shadows);
 }

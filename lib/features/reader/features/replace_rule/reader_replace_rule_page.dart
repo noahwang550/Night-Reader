@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -24,6 +27,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
@@ -54,6 +58,11 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   final Set<int> _selectedIds = {};
 
   bool get _editing => _editMode && _rules.isNotEmpty;
+
+  /// 分隔線從文字起點開始；多選時讓出前面的勾選圈。
+  double get _separatorIndent => _editing
+      ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
+      : AppGrouped.rowPadding;
 
   @override
   void initState() {
@@ -146,6 +155,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   void _enterEditMode(ReplaceRule rule) {
+    AppHaptics.select();
     setState(() {
       _editMode = true;
       _selectedIds.add(rule.id);
@@ -161,6 +171,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   void _toggleSelected(ReplaceRule rule) {
+    AppHaptics.select();
     setState(() {
       if (!_selectedIds.remove(rule.id)) _selectedIds.add(rule.id);
     });
@@ -170,6 +181,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   void _toggleSelectAll() {
     final visible = _visibleRules;
     if (visible.isEmpty) return;
+    AppHaptics.select();
     final allSelected = visible.every((rule) => _selectedIds.contains(rule.id));
     setState(() {
       if (allSelected) {
@@ -199,56 +211,64 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     try {
       await _replaceDao.deleteById(rule.id);
       await _refreshRules();
+      if (!mounted) return;
+      AppNotice.of(context).show('已刪除規則');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除規則', error))));
+      AppNotice.of(context).show(failureMessage('刪除規則', error));
     }
   }
 
-  Future<void> _toggleEnabled(ReplaceRule rule, bool enabled) async {
+  /// 寫入後重讀清單；沒寫成時說「[action]失敗」。
+  Future<void> _writeAndRefresh(
+    String action,
+    Future<void> Function() write,
+  ) async {
     try {
-      await _replaceDao.updateEnabled(rule.id, enabled);
+      await write();
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: UiText(failureMessage('更新規則狀態', error))),
+      AppNotice.of(context).show(failureMessage(action, error));
+    }
+  }
+
+  Future<void> _toggleEnabled(ReplaceRule rule, bool enabled) =>
+      _writeAndRefresh(
+        '更新規則狀態',
+        () => _replaceDao.updateEnabled(rule.id, enabled),
       );
-    }
-  }
 
-  Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) async {
+  Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) =>
+      _writeAndRefresh(
+        '移動規則',
+        () => toTop
+            ? _replaceDao.moveToTop(rule.id)
+            : _replaceDao.moveToBottom(rule.id),
+      );
+
+  /// 拖動一條規則：以整份規則存順序，搜尋中沒列出來的留在原位。先換好清單
+  /// 再寫，寫完重讀；沒寫成時重讀會換回原本的順序。
+  Future<void> _reorder(ReorderMove move) async {
+    final arranged = move.applyTo(_rules, (rule) => rule.id);
+    setState(() => _rules = arranged);
     try {
-      if (toTop) {
-        await _replaceDao.moveToTop(rule.id);
-      } else {
-        await _replaceDao.moveToBottom(rule.id);
-      }
-      await _refreshRules();
+      await _replaceDao.updateOrders([for (final rule in arranged) rule.id]);
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('移動規則', error))));
+      if (mounted) {
+        AppNotice.of(context).show(failureMessage('移動規則', error));
+      }
     }
+    if (mounted) await _refreshRules();
   }
 
   Future<void> _setSelectedEnabled(bool enabled) async {
     final ids = _selectedIds.toList(growable: false);
     if (ids.isEmpty) return;
-    try {
-      await _replaceDao.updateEnabledByIds(ids, enabled);
-      await _refreshRules();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(failureMessage(enabled ? '啟用規則' : '停用規則', error)),
-        ),
-      );
-    }
+    await _writeAndRefresh(
+      enabled ? '啟用規則' : '停用規則',
+      () => _replaceDao.updateEnabledByIds(ids, enabled),
+    );
   }
 
   /// 選中的規則，照套用的順序。
@@ -262,26 +282,22 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _exportSelected() async {
     final rules = _selectedRules;
     if (rules.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final json = encodeReplaceRules(rules);
     try {
       // Android Binder IPC 上限約 1 MB；超過時改走檔案分享。
       if (utf8.encode(json).length > 512 * 1024) {
         await _shareJson(json, rules);
         if (!mounted) return;
-        messenger.showSnackBar(
-          const SnackBar(content: UiText('規則過多，已改用分享方式匯出')),
-        );
+        notices.show('規則過多，已改用分享方式匯出');
         return;
       }
       await Clipboard.setData(ClipboardData(text: json));
       if (!mounted) return;
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製至剪貼簿')));
+      notices.show('已複製替換規則');
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('匯出規則', error))),
-      );
+      notices.show(failureMessage('匯出規則', error));
     }
   }
 
@@ -289,14 +305,12 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _shareSelected() async {
     final rules = _selectedRules;
     if (rules.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       await _shareJson(encodeReplaceRules(rules), rules);
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('分享規則', error))),
-      );
+      notices.show(failureMessage('分享規則', error));
     }
   }
 
@@ -354,17 +368,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     return AnimatedSwitcher(
       duration: duration,
       switchInCurve: AppMotion.menuCurve,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (context, child) => GlassSlide(
-          shown: animation.value,
-          edge: AxisDirection.down,
-          gap: gap,
-          child: child!,
-        ),
-      ),
+      switchOutCurve: AppMotion.exitCurve,
+      transitionBuilder: GlassSlide.fromBottom(gap),
       child: _editing
           ? ReaderReplaceRuleSelectBar(
               key: const ValueKey('replace-rule-select-bar'),
@@ -399,7 +404,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         onChanged: _setSearchQuery,
       ),
     );
-    final bottomHeight = SearchField.height + AppGlass.headerGap;
+    final bottomHeight = SearchField.heightOf(context) + AppGlass.headerGap;
     if (editing) {
       final visible = _visibleRules;
       final allSelected =
@@ -408,7 +413,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       return GlassNavHeader(
         morph: true,
         title: _selectedIds.isEmpty ? '選取規則' : '已選 ${_selectedIds.length} 項',
-        // 同書源管理的多選：左全選、右完成（docs/design/components.md）。
+        // 同書源管理的多選：左全選、右完成。
         leading: GlassTextButton(
           label: allSelected ? '全不選' : '全選',
           onPressed: visible.isEmpty ? null : _toggleSelectAll,
@@ -454,79 +459,80 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       ),
       child: _loadError != null
           ? AppStateView(
-              icon: Icons.error_outline,
+              icon: Icons.error_outline_rounded,
               title: '替換規則載入失敗',
               description: '無法讀取現有規則，請稍後再試。',
               tone: AppStateTone.error,
-              primaryAction: AppStateAction(
-                label: '重試',
-                icon: Icons.refresh,
-                onPressed: _loadRules,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '重試',
+                  icon: Icons.refresh_rounded,
+                  onPressed: _loadRules,
+                ),
+              ],
             )
           : !_loading && _rules.isEmpty
           ? AppStateView(
               icon: Icons.rule_rounded,
               title: '還沒有替換規則',
-              primaryAction: AppStateAction(
-                label: '新增規則',
-                icon: Icons.add,
-                onPressed: _openEditor,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '新增規則',
+                  icon: Icons.add_rounded,
+                  onPressed: _openEditor,
+                ),
+              ],
             )
           : noResults
           ? AppStateView(
               icon: Icons.search_off,
               title: '找不到符合條件的規則',
-              primaryAction: AppStateAction(
-                label: '清除搜尋',
-                icon: Icons.clear,
-                onPressed: _clearSearch,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '清除搜尋',
+                  icon: Icons.clear_rounded,
+                  onPressed: _clearSearch,
+                ),
+              ],
             )
-          // 推入時只畫骨架（照幾條規則的樣子），讀到了先照真正的規則變一次
-          // 形狀再換場（[GroupedListView.ready]）。
+          // 推入時還不知道有哪些規則：載入中留白，讀到了直接換場成內容
+          // （[GroupedListView.ready]）。
           : SwipeActionsGroup(
-              child: GroupedListView(
-                ready: !_loading,
-                loadingLabel: '正在載入替換規則',
-                // 多選時工具列浮在清單下緣，最後一條要留在它上面；和平常
-                // 一樣再加上組間距。
-                bottomPadding: _editing
-                    ? AppGlass.tabBarBottomGap +
-                          ReaderReplaceRuleSelectBar.height +
-                          AppGrouped.sectionGap
-                    : AppGrouped.sectionGap,
-                children: [
-                  GroupedSection(
-                    separatorIndent: _editing
-                        ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
-                        : null,
-                    children: [
-                      if (_loading)
-                        for (final rule in _placeholderRules)
-                          _buildRuleRow(context, rule)
-                      else
-                        for (final rule in visible)
-                          _buildRuleRow(context, rule),
-                    ],
-                  ),
-                ],
+              child: DragReorder(
+                ids: [for (final rule in visible) rule.id],
+                holdToDrag: !_editing,
+                onReorder: _reorder,
+                look: DragReorderLook.slices(separatorIndent: _separatorIndent),
+                child: GroupedListView(
+                  ready: !_loading,
+                  loadingLabel: '正在載入替換規則',
+                  // 多選時工具列浮在清單下緣，最後一條要留在它上面；和平常
+                  // 一樣再加上組間距。
+                  bottomPadding: _editing
+                      ? AppGlass.tabBarBottomGap +
+                            ReaderReplaceRuleSelectBar.height +
+                            AppGrouped.sectionGap
+                      : AppGrouped.sectionGap,
+                  children: [
+                    if (!_loading)
+                      GroupedSection(
+                        sliced: true,
+                        separatorIndent: _separatorIndent,
+                        children: [
+                          for (final rule in visible)
+                            _buildRuleRow(context, rule),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
     );
   }
 
-  /// 載入中骨架照的幾條規則：只給骨架量形狀，不會顯示出來。
-  static final List<ReplaceRule> _placeholderRules = [
-    for (final (i, pattern) in const ['廣告文字', '本章未完', '最新章節網址'].indexed)
-      ReplaceRule(id: -1 - i, name: '替換規則名稱', pattern: pattern),
-  ];
-
   Widget _buildRuleRow(BuildContext context, ReplaceRule rule) {
     final editing = _editing;
-    return SwipeActions(
-      key: ValueKey(rule.id),
+    final row = SwipeActions(
       enabled: !editing,
       trailing: [
         SwipeAction(
@@ -542,16 +548,37 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         editing: editing,
         isSelected: _selectedIds.contains(rule.id),
         onTap: () => editing ? _toggleSelected(rule) : _openEditor(rule: rule),
-        onMenu: (rowContext) => _showRuleMenu(rowContext, rule),
+        onMenu: (rect) => _showRuleMenu(rule, rect),
         onToggle: (value) => _toggleEnabled(rule, value),
       ),
     );
+    return DragReorderItem(
+      key: ValueKey(rule.id),
+      id: rule.id,
+      onHold: (rect) => _showRuleMenu(rule, rect, alreadyLifted: true),
+      child: row,
+    );
   }
 
-  Future<void> _showRuleMenu(BuildContext rowContext, ReplaceRule rule) async {
-    final action = await showGlassMenu<String>(
-      context: rowContext,
-      anchor: globalRectOf(rowContext),
+  /// 長按規則：列浮起預覽，旁邊列出這條規則的動作。
+  Future<void> _showRuleMenu(
+    ReplaceRule rule,
+    Rect sourceRect, {
+    bool alreadyLifted = false,
+  }) async {
+    final action = await showContextPreviewMenu<String>(
+      context: context,
+      sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
+      // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
+      preview: _RuleRow(
+        rule: rule,
+        editing: false,
+        isSelected: false,
+        onTap: () {},
+        onMenu: (_) {},
+        onToggle: (_) {},
+      ),
       // 編輯（點一下那一列）與啟用、停用（列尾的開關）列上就有；這裡放
       // 置頂、置底、選取與刪除，同書源的長按選單。
       entries: const [
@@ -597,7 +624,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       context: context,
       title: '刪除規則「${rule.name.isEmpty ? rule.pattern : rule.name}」？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (confirmed) {
@@ -608,12 +634,11 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _confirmDeleteSelected() async {
     final count = _selectedIds.length;
     if (count == 0) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final confirmed = await showAppConfirm(
       context: context,
       title: '刪除 $count 個規則？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
@@ -625,12 +650,10 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       setState(() => _selectedIds.clear());
       await _refreshRules();
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: UiText('已刪除 $count 個規則')));
+      notices.show('已刪除 $count 個規則');
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('刪除規則', error))),
-      );
+      notices.show(failureMessage('刪除規則', error));
     }
   }
 }
@@ -651,7 +674,9 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
   final bool editing;
   final bool isSelected;
   final VoidCallback onTap;
-  final ValueChanged<BuildContext> onMenu;
+
+  /// 長按；參數是這一列在螢幕上的範圍。
+  final ValueChanged<Rect> onMenu;
   final ValueChanged<bool> onToggle;
 
   /// 多選左側勾選圈佔用的寬度（圈 22 + 間距），和書源列一樣。
@@ -768,9 +793,9 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
     return Material(
       color: chrome.groupedSurface,
       child: Builder(
-        builder: (rowContext) => InkWell(
+        builder: (rowContext) => PressInk(
           onTap: onTap,
-          onLongPress: editing ? null : () => onMenu(rowContext),
+          onLongPress: editing ? null : () => onMenu(globalRectOf(rowContext)),
           child: Semantics(
             selected: editing ? isSelected : null,
             child: ColoredBox(
@@ -779,96 +804,97 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
                   : Colors.transparent,
               child: Padding(
                 padding: _padding,
-                child: Row(
-                  children: [
-                    // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
-                    ClipRect(
-                      child: AnimatedSize(
-                        duration: AppMotion.spring,
-                        curve: AppMotion.springCurve,
-                        alignment: Alignment.centerLeft,
-                        child: SizedBox(
-                          width: editing ? checkSlotWidth : 0,
-                          child: OverflowBox(
-                            fit: OverflowBoxFit.deferToChild,
-                            alignment: Alignment.centerLeft,
-                            minWidth: checkSlotWidth,
-                            maxWidth: checkSlotWidth,
-                            child: SelectionCircle(selected: isSelected),
+                child: TrailingSwap.rowEnd(
+                  child: Row(
+                    children: [
+                      // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
+                      ClipRect(
+                        child: AnimatedSize(
+                          duration: AppMotion.spring,
+                          curve: AppMotion.springCurve,
+                          alignment: Alignment.centerLeft,
+                          child: SizedBox(
+                            width: editing ? checkSlotWidth : 0,
+                            child: OverflowBox(
+                              fit: OverflowBoxFit.deferToChild,
+                              alignment: Alignment.centerLeft,
+                              minWidth: checkSlotWidth,
+                              maxWidth: checkSlotWidth,
+                              child: SelectionCircle(selected: isSelected),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          DragOverflowText(
-                            child: UiText(
-                              rule.name.isEmpty ? context.ui(_name) : _name,
-                              translate: false,
-                              maxLines: 1,
-                              style: _nameStyle.copyWith(
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: _patternGap),
-                          DragOverflowText(
-                            child: UiText(
-                              _pattern,
-                              translate: false,
-                              maxLines: 2,
-                              style: _patternStyle.copyWith(
-                                color: chrome.sectionText,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: _chipGap),
-                          Wrap(
-                            spacing: _chipGap,
-                            runSpacing: _chipGap,
-                            children: [
-                              for (final label in _chips)
-                                Container(
-                                  padding: _chipPadding,
-                                  decoration: BoxDecoration(
-                                    color: chrome.sectionText.withValues(
-                                      alpha: 0.1,
-                                    ),
-                                    borderRadius: AppRadius.cardXs,
-                                  ),
-                                  child: UiText(
-                                    label,
-                                    style: _chipStyle.copyWith(
-                                      color: chrome.sectionText,
-                                    ),
-                                  ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DragOverflowText(
+                              child: UiText(
+                                rule.name.isEmpty ? context.ui(_name) : _name,
+                                translate: false,
+                                maxLines: 1,
+                                style: _nameStyle.copyWith(
+                                  color: scheme.onSurface,
                                 ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    TrailingSwap(
-                      child: editing
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              key: const ValueKey('enabled'),
-                              padding: const EdgeInsets.only(
-                                left: AppSpacing.md,
                               ),
-                              child: Semantics(
-                                label: '${context.ui('啟用')} ${rule.name}',
+                            ),
+                            const SizedBox(height: _patternGap),
+                            DragOverflowText(
+                              child: UiText(
+                                _pattern,
+                                translate: false,
+                                maxLines: 2,
+                                style: _patternStyle.copyWith(
+                                  color: chrome.sectionText,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: _chipGap),
+                            Wrap(
+                              spacing: _chipGap,
+                              runSpacing: _chipGap,
+                              children: [
+                                for (final label in _chips)
+                                  Container(
+                                    padding: _chipPadding,
+                                    decoration: BoxDecoration(
+                                      color: chrome.sectionText.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: AppRadius.cardXs,
+                                    ),
+                                    child: UiText(
+                                      label,
+                                      style: _chipStyle.copyWith(
+                                        color: chrome.sectionText,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      TrailingSwap(
+                        child: editing
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                key: const ValueKey('enabled'),
+                                padding: const EdgeInsets.only(
+                                  left: AppSpacing.md,
+                                ),
                                 child: GroupedSwitch(
                                   value: rule.isEnabled,
                                   onChanged: onToggle,
+                                  semanticLabel:
+                                      '${context.ui('啟用')} ${rule.name}',
                                 ),
                               ),
-                            ),
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

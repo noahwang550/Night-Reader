@@ -17,6 +17,8 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/background_jobs.dart';
+
 /// 每個書源的網站：搜得到《夜雨》，目錄是第 1 到 10 章。[searches] 記下
 /// 搜了哪些書源；[gate] 給了就等它完成才回搜尋結果（模擬搜很久）。
 class _Sites extends BookSourceService {
@@ -98,17 +100,6 @@ class _Lease implements SourceSwitchOperationLease {
   void rolledBack() => didRollBack = true;
 }
 
-class _OtherJob implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
-}
-
 Book _book(String origin, {String name = '夜雨', bool shelf = true}) => Book(
   bookUrl: '$origin/$name',
   origin: origin,
@@ -148,10 +139,10 @@ void main() {
       switcher: SourceSwitchService(
         service: sites,
         sourceDao: db.bookSourceDao,
+        keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
       ),
       booksInUse: () => inUse,
       releasedBooks: released.stream,
-      keepDownloaded: (bookUrl) async => downloads.add(bookUrl),
     )..listen();
     await db.bookSourceDao.upsertAll([
       BookSource(bookSourceUrl: 'old', bookSourceName: 'old'),
@@ -261,6 +252,23 @@ void main() {
     expect((await shelf()).single.origin, 'new');
   });
 
+  test('等關書時已移出又用同網址加回，舊的換源要求到此為止', () async {
+    await launched();
+    final book = _book('old');
+    await shelve(book);
+    inUse = {book.bookUrl};
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    await db.bookDao.deleteByUrl(book.bookUrl);
+    await shelve(book);
+    inUse = {};
+    released.add(book.bookUrl);
+    await settled();
+    expect((await shelf()).single.origin, 'old');
+    expect(sites.searches, isEmpty);
+    expect(downloads, isEmpty);
+  });
+
   /// 換源收尾要先等舊的下載收尾（可能等很久）：[duringWait] 是這段時間
   /// 發生的事，只在第一次等的時候發生。
   _Lease waitWith(Future<void> Function(Book oldBook) duringWait) {
@@ -283,10 +291,10 @@ void main() {
           }
           return _Lease();
         },
+        keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
       ),
       booksInUse: () => inUse,
       releasedBooks: released.stream,
-      keepDownloaded: (bookUrl) async => downloads.add(bookUrl),
     )..listen();
     return lease;
   }
@@ -339,7 +347,7 @@ void main() {
     () async {
       await launched();
       await shelve(_book('old'));
-      final other = _OtherJob();
+      final other = IdleBackgroundJob();
       work.begin(other, const BackgroundWorkStatus(title: '校驗書源', text: ''));
 
       await db.bookSourceDao.deleteByUrl('old');

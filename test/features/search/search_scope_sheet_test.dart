@@ -7,7 +7,16 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/widgets/search_scope_sheet.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
+
+import '../../support/opener.dart';
 
 /// 讀書源要等測試放行（[load]）。
 class _HeldSourceDao extends Fake implements BookSourceDao {
@@ -49,7 +58,7 @@ void main() {
     await tester.pump();
 
     dao.load.complete([
-      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '書海閣'),
+      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '範例文庫'),
       BookSource(
         bookSourceUrl: 'https://b.example',
         bookSourceName: '雨夜小說網',
@@ -63,6 +72,130 @@ void main() {
 
     expect(find.byType(SkeletonShapes), findsNothing);
     expect(find.text('雨夜小說網'), findsOneWidget);
-    expect(find.text('書海閣'), findsNothing);
+    expect(find.text('範例文庫'), findsNothing);
+  });
+
+  Future<List<String>> showScope(WidgetTester tester) async {
+    final dao = _HeldSourceDao();
+    dao.load.complete([
+      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '範例文庫'),
+    ]);
+    getIt.registerSingleton<BookSourceDao>(dao);
+    addTearDown(() => getIt.unregister<BookSourceDao>());
+    final applied = <String>[];
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpOpener(
+      tester,
+      (context) => SearchScopeSheet.show(
+        context,
+        currentScope: SearchScope('小說'),
+        groups: const ['小說', '常用'],
+        onScopeChanged: (scope) => applied.add(scope.toString()),
+      ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    );
+    await tester.tap(find.text('開'));
+    await tester.pumpAndSettle();
+    return applied;
+  }
+
+  testWidgets('分組有改就問，取消後保留選取，改回原樣點外面直接離開', (tester) async {
+    final applied = await showScope(tester);
+    expect(
+      tester.widget<AppBottomSheet>(find.byType(AppBottomSheet)).showDragHandle,
+      isTrue,
+    );
+    expect(find.byType(DraggableScrollableSheet), findsNothing);
+    await tester.tap(find.text('常用'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(20, 40));
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsNWidgets(2));
+    await tester.tap(find.text('常用'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(20, 40));
+    await tester.pumpAndSettle();
+    expect(find.byType(SearchScopeSheet), findsNothing);
+    expect(applied, isEmpty);
+  });
+
+  testWidgets('搜尋書源的輸入欄上下間隔相同，開鍵盤也維持頁首間距', (tester) async {
+    await showScope(tester);
+    await tester.tap(find.text('書源'));
+    await tester.pumpAndSettle();
+    void checkGaps() {
+      final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+      final field = tester.getRect(find.byType(SearchField));
+      final first = tester.getRect(find.byType(GroupedSliceItem).first);
+      expect(field.top - tester.getBottomLeft(tabs).dy, AppGlass.headerGap);
+      expect(first.top - field.bottom, AppGlass.headerGap);
+    }
+
+    checkGaps();
+    await tester.showKeyboard(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    checkGaps();
+  });
+
+  testWidgets('鍵盤只避讓一次，選取書源後下拉先問，取消後確定才套用', (tester) async {
+    final applied = await showScope(tester);
+    await tester.tap(find.text('書源'));
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final rect = tester.getRect(find.byType(AppBottomSheet));
+    expect(rect.bottom, closeTo(532, 1));
+    expect(rect.height, closeTo(532 * .75, 1));
+    await tester.tap(find.text('範例文庫'));
+    tester.view.resetViewInsets();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.fling(find.text('搜尋範圍'), const Offset(0, 430), 1250);
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    expect(applied, isEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(applied, ['範例文庫::https://a.example']);
+    expect(find.byType(SearchScopeSheet), findsNothing);
+  });
+
+  testWidgets('橫向鍵盤升起仍能輸入並點到篩選結果', (tester) async {
+    final applied = await showScope(tester);
+    tester.view.physicalSize = const Size(852, 393);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('書源'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '範例文');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.ensureVisible(find.byType(TextField));
+    await tester.pump();
+    expect(
+      tester.getBottomLeft(find.byType(TextField)).dy,
+      lessThanOrEqualTo(193),
+    );
+    await tester.ensureVisible(find.text('範例文庫'));
+    await tester.pump();
+    await tester.tap(find.text('範例文庫'));
+    await tester.pump();
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(applied, ['範例文庫::https://a.example']);
   });
 }

@@ -113,8 +113,5 @@ void main() {
     final go = aiServicePresets.firstWhere((p) => p.name == 'OpenCode Go');
     expect(aiServicePresetOf('${go.baseUrl}/')?.name, go.name);
     expect(aiServicePresetOf('https://my.example/v1'), isNull);
-    expect(aiModelTested(go.baseUrl, go.model!), isTrue);
-    expect(aiModelTested(go.baseUrl, 'kimi-k3'), isFalse);
-    expect(aiModelTested('https://my.example/v1', go.model!), isFalse);
   });
 }

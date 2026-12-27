@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'app_layers.dart';
 import 'app_tokens.dart';
 
+/// 底部提示的底色、字色與按鈕色。
+typedef NoticeColors = ({Color background, Color foreground, Color action});
+
 /// 分組清單與玻璃元件使用的衍生色。
 ///
 /// 全部由 App 主題的既有語意色推導，不新增可序列化欄位；閱讀器面板等
@@ -17,7 +20,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required this.sectionText,
     required this.pressedHighlight,
     required this.glassTint,
-    required this.glassShadow,
     required this.selectionLens,
     required this.popupSurface,
     required this.popupSeparator,
@@ -47,15 +49,12 @@ class AppChrome extends ThemeExtension<AppChrome> {
   /// 玻璃材質的紙／墨色調（已含透明度）。
   final Color glassTint;
 
-  /// 浮動玻璃元件的漫射陰影。
-  final Color glassShadow;
-
   /// 分頁列的選取膠囊。
   final Color selectionLens;
 
   /// 彈出層（彈出選單、提示框、動作表）的底色，不含透明度；畫的時候用
   /// [popupTint]。淺色和卡片同色，靠遮罩把底下壓暗來分開；深色用玻璃那
-  /// 一階，比卡片亮（docs/design/appearance.md「層次」）。
+  /// 一階，比卡片亮。
   final Color popupSurface;
 
   /// 彈出層裡的髮絲分隔線：和 [separator] 對卡片的深淺差一樣，照
@@ -69,10 +68,17 @@ class AppChrome extends ThemeExtension<AppChrome> {
   /// 深色 27%，[barrier] 是 18%、40%）。
   final Color menuBarrier;
 
-  /// 提示訊息（toast）。
+  /// 底部提示（[NoticeColors]）：淺色比頁面暗一階，深色比卡片亮。
   final Color toastBackground;
   final Color toastForeground;
   final Color toastAction;
+
+  /// 底部提示浮在 App 頁面上的配色。
+  NoticeColors get notice => (
+    background: toastBackground,
+    foreground: toastForeground,
+    action: toastAction,
+  );
 
   /// 使用者選擇的玻璃強度；[glassTint] 已套用它的不透明度。
   final GlassStrength glassStrength;
@@ -86,7 +92,9 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required Color textPrimary,
     required Color textSecondary,
     required Color border,
-    required Color inversePrimary,
+    Color? selectedPill,
+    Color? noticeTone,
+    double contrast = 1,
     GlassStrength glassStrength = GlassStrength.unspecified,
   }) {
     final isLight = brightness == Brightness.light;
@@ -115,30 +123,37 @@ class AppChrome extends ThemeExtension<AppChrome> {
       sectionText: textSecondary,
       pressedHighlight: textPrimary.withValues(alpha: isLight ? 0.06 : 0.08),
       glassTint: bar.withValues(alpha: glassStrength.opacity(dark: !isLight)),
-      glassShadow: isLight
-          ? textPrimary.withValues(alpha: 0.1)
-          : const Color(0x59000000),
-      selectionLens: Color.alphaBlend(
-        primary.withValues(alpha: isLight ? 0.12 : 0.18),
-        surface.withValues(alpha: 0.6),
-      ),
+      selectionLens:
+          selectedPill ??
+          Color.alphaBlend(
+            primary.withValues(alpha: isLight ? 0.12 : 0.18),
+            surface.withValues(alpha: 0.6),
+          ),
       popupSurface: popupSurface,
       popupSeparator: popupBorder.withValues(alpha: separatorAlpha),
       barrier: barrier,
       menuBarrier: isLight
           ? textPrimary.withValues(alpha: 0.12)
           : const Color(0x45000000),
-      // 淺色時是墨色底配紙色字；深色時比卡片再亮一階。提示訊息沒有模糊，
-      // 底色完全不透明。
+      // 淺色用風格給的定色 [noticeTone]，沒給就比頁面暗一階（同頁面到卡片
+      // 的差距乘對比）；深色比卡片再亮一階。
+      // 提示沒有模糊，底色完全不透明。
       toastBackground: isLight
-          ? textPrimary
+          ? noticeTone ??
+                AppLayers.step(
+                  background,
+                  textPrimary,
+                  AppLayers.cardGapLight * contrast,
+                )
           : Color.alphaBlend(textPrimary.withValues(alpha: 0.1), surface),
-      toastForeground: isLight ? background : textPrimary,
+      toastForeground: textPrimary,
       // 深色浮層比卡片亮一階，主色直接用對比不夠（紙墨深色只有 3.8:1），
       // 往文字色靠一些。
-      toastAction: isLight
-          ? inversePrimary
-          : Color.lerp(primary, textPrimary, 0.3)!,
+      toastAction: !isLight
+          ? Color.lerp(primary, textPrimary, 0.3)!
+          : noticeTone == null
+          ? primary
+          : AppLayers.noticeAction(primary, textPrimary, noticeTone),
     );
   }
 
@@ -147,9 +162,20 @@ class AppChrome extends ThemeExtension<AppChrome> {
   Color popupTint(double blurred) =>
       popupSurface.withValues(alpha: glassStrength.overBlur(blurred));
 
-  /// 讀取目前主題的衍生色；主題沒有掛擴充時依 [ColorScheme] 推導。
-  static AppChrome of(BuildContext context) {
+  /// 被拿起來的東西（長按預覽、拖曳排序中的列）底下的陰影色。玻璃不畫陰影，
+  /// 這兩處的陰影是「拿起來了」的回饋，不屬於玻璃。
+  static Color liftShadowOf(BuildContext context) {
     final theme = Theme.of(context);
+    return theme.brightness == Brightness.light
+        ? theme.colorScheme.onSurface.withValues(alpha: 0.1)
+        : const Color(0x59000000);
+  }
+
+  /// 讀取目前主題的衍生色；主題沒有掛擴充時依 [ColorScheme] 推導。
+  static AppChrome of(BuildContext context) => ofTheme(Theme.of(context));
+
+  /// [theme] 掛的衍生色；沒掛時依 [ColorScheme] 推導。
+  static AppChrome ofTheme(ThemeData theme) {
     final ext = theme.extension<AppChrome>();
     if (ext != null) return ext;
     final scheme = theme.colorScheme;
@@ -162,7 +188,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       textPrimary: scheme.onSurface,
       textSecondary: scheme.onSurfaceVariant,
       border: scheme.outline,
-      inversePrimary: scheme.inversePrimary,
     );
   }
 
@@ -174,7 +199,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     Color? sectionText,
     Color? pressedHighlight,
     Color? glassTint,
-    Color? glassShadow,
     Color? selectionLens,
     Color? popupSurface,
     Color? popupSeparator,
@@ -192,7 +216,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       sectionText: sectionText ?? this.sectionText,
       pressedHighlight: pressedHighlight ?? this.pressedHighlight,
       glassTint: glassTint ?? this.glassTint,
-      glassShadow: glassShadow ?? this.glassShadow,
       selectionLens: selectionLens ?? this.selectionLens,
       popupSurface: popupSurface ?? this.popupSurface,
       popupSeparator: popupSeparator ?? this.popupSeparator,
@@ -217,7 +240,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       other.sectionText == sectionText &&
       other.pressedHighlight == pressedHighlight &&
       other.glassTint == glassTint &&
-      other.glassShadow == glassShadow &&
       other.selectionLens == selectionLens &&
       other.popupSurface == popupSurface &&
       other.popupSeparator == popupSeparator &&
@@ -236,7 +258,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     sectionText,
     pressedHighlight,
     glassTint,
-    glassShadow,
     selectionLens,
     popupSurface,
     popupSeparator,
@@ -266,7 +287,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
         t,
       )!,
       glassTint: Color.lerp(glassTint, other.glassTint, t)!,
-      glassShadow: Color.lerp(glassShadow, other.glassShadow, t)!,
       selectionLens: Color.lerp(selectionLens, other.selectionLens, t)!,
       popupSurface: Color.lerp(popupSurface, other.popupSurface, t)!,
       popupSeparator: Color.lerp(popupSeparator, other.popupSeparator, t)!,
@@ -280,7 +300,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
   }
 }
 
-/// 列首上色圖示方塊的顏料色；淺深色模式都用飽和的原色，圖示一律紙白。
 /// 玻璃材質強度（外觀設定中由使用者選擇）：模糊越強、色調越透明，
 /// 背後內容透出越多，繪製成本也越高。
 enum GlassStrength {
@@ -327,6 +346,7 @@ enum GlassStrength {
       .firstWhere((s) => s.name == value, orElse: () => defaultStrength);
 }
 
+/// 列首上色圖示方塊的顏料色；淺深色模式都用飽和的原色，圖示一律紙白。
 enum AppTint {
   cinnabar(AppPalette.cinnabar),
   azurite(AppPalette.azurite),

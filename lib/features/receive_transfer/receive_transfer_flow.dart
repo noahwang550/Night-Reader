@@ -265,8 +265,7 @@ Future<bool> _showReceiveError(
     message: receiveTransferErrorMessage(error),
     actions: [
       AppAlertAction<bool>(label: allowRetry ? '關閉' : '確定', value: false),
-      if (allowRetry)
-        const AppAlertAction<bool>(label: '重試', value: true, isDefault: true),
+      if (allowRetry) const AppAlertAction<bool>(label: '重試', value: true),
     ],
   );
   return retry == true;

@@ -6,16 +6,15 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/content_quality_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
-import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/reader_layout_cache.dart';
-import 'package:path/path.dart' as p;
 
 class BookStorageService {
   BookStorageService({
@@ -47,17 +46,87 @@ class BookStorageService {
   final DownloadService? _downloadService;
   final BookCoverStorageService _coverStorage;
 
-  Future<void> discardBook(Book book) async {
-    await _retireDownload(book.bookUrl);
-    await _contentDao?.deleteByBook(book.origin, book.bookUrl);
-    final contentDao = _contentDao;
-    if (contentDao != null) {
-      await ContentQualityDao(contentDao.attachedDatabase)
-          .deleteQualityByBook(book.origin, book.bookUrl);
+  /// 使用者確認移出書架的那本書。確認框開著、或等下載停下的這段時間書可能
+  /// 換了網址（本地書換到新檔案、換源），[currentUrl] 是它現在的網址，照它
+  /// 移出。書早就不在書架上時什麼都不做；書還在卻移不掉時丟出
+  /// [BookNotRemovedException]，不能當成移出了。
+  Future<void> removeFromShelf(String Function() currentUrl) async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      // 本地書換到新檔案和這筆紀錄一起寫進資料庫，不必等通知送到。
+      final url = await _bookDao.currentUrlOf(currentUrl());
+      final book = await _bookDao.getByUrl(url);
+      if (book != null) {
+        if (await discardBook(book)) return;
+        continue;
+      }
+      // 換源的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
+      await Future<void>.delayed(Duration.zero);
+      if (await _bookDao.currentUrlOf(currentUrl()) == url) return;
     }
-    await _chapterDao.deleteByBook(book.bookUrl);
-    await _bookDao.deleteByUrl(book.bookUrl);
+    throw BookNotRemovedException();
+  }
+
+  /// 刪掉 [book] 與它的目錄、正文、下載任務和檔案。資料庫裡已經沒有這本、
+  /// 或等的途中換了一本時傳回 false。
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async {
+    final done = LocalBookService.markDiscarding([book]);
+    try {
+      return await _discardBook(book, keepIf);
+    } finally {
+      done();
+    }
+  }
+
+  Future<bool> _discardBook(
+    Book book,
+    bool Function(Book stored)? keepIf,
+  ) async {
+    final url = book.bookUrl;
+    final revision = await _bookDao.revisionOf(url);
+    // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
+    final lease = await _downloadService?.quiesceForSourceSwitch(book);
+    var found = false;
+    try {
+      final removed = await _bookDao.writeIfCurrent(revision, () async {
+        final stored = await _bookDao.getByUrl(url);
+        if (stored != null &&
+            (stored.origin != book.origin ||
+                stored.isInBookshelf && !book.isInBookshelf ||
+                (keepIf?.call(stored) ?? false))) {
+          return false;
+        }
+        found = stored != null;
+        if (lease != null) {
+          await lease.retireInTransaction(_bookDao.appDatabase);
+        } else {
+          await _downloadDao?.deleteByUrl(url);
+        }
+        await _contentDao?.deleteByBook(book.origin, url);
+        final contentDao = _contentDao;
+        if (contentDao != null) {
+          await ContentQualityDao(contentDao.attachedDatabase)
+              .deleteQualityByBook(book.origin, url);
+        }
+        await _chapterDao.deleteByBook(url);
+        await _bookDao.deleteByUrl(url);
+        return true;
+      });
+      if (removed != true) {
+        lease?.rolledBack();
+        return false;
+      }
+      lease?.committed();
+    } catch (_) {
+      lease?.rolledBack();
+      rethrow;
+    }
+    // 書早就不在了、別的匯入正要放進同一個位置：那裡的檔案是它的。
+    if (!found && LocalBookService.isPlaceClaimed(book)) return false;
     await _discardFiles(book);
+    return found;
   }
 
   /// 書架以外的書只在打開它的詳情或閱讀器時暫存，離開時就刪；沒刪到的
@@ -75,6 +144,18 @@ class BookStorageService {
       }
       await _retireDownload(task.bookUrl);
     }
+    void Function()? done;
+    try {
+      await _discardUnshelved((books) {
+        done = LocalBookService.markDiscarding(books);
+      });
+    } finally {
+      done?.call();
+    }
+  }
+
+  /// 決定好要刪哪些、還沒動資料庫時呼叫 [onChosen]。
+  Future<void> _discardUnshelved(void Function(List<Book>) onChosen) async {
     // 刪哪些照交易裡讀到的：清理途中加入書架、或剛打開的書都留著。
     final discarded = await _bookDao.appDatabase.transaction(() async {
       final inUse = BooksInUse.bookUrls;
@@ -82,6 +163,7 @@ class BookStorageService {
         for (final book in await _bookDao.getAll())
           if (!book.isInBookshelf && !inUse.contains(book.bookUrl)) book,
       ];
+      onChosen(books);
       for (final book in books) {
         await _bookDao.deleteByUrl(book.bookUrl);
       }
@@ -108,33 +190,28 @@ class BookStorageService {
     }
   }
 
+  /// 書已經從資料庫刪掉，檔案刪不動（正被占用、刪的途中又寫進新檔）只記
+  /// 日誌：不能說成沒移出，也不擋接下來要刪的檔案與別本書。
   Future<void> _discardFiles(Book book) async {
-    await _coverStorage.deleteBookAssets(book);
-    await ReaderLayoutCache.deleteBook(book.bookUrl);
-    if (book.isLocal) await _deleteLocalOriginal(book);
-  }
-
-  /// 本地書移出書架後，App 資料夾裡那份原檔沒有別的書用就跟著刪掉；不在
-  /// App 資料夾裡的（很舊的版本直接指著選檔器給的檔）不動。本地漫畫的原檔
-  /// 是一個資料夾（一話一個 CBZ，ADR 0052），整個刪掉。
-  Future<void> _deleteLocalOriginal(Book book) async {
-    final path = LocalBookService.filePathOf(book);
-    try {
-      final dir = await AppStoragePaths.localBooksDir();
-      if (!p.isWithin(dir.path, path)) return;
-      // 還原的舊資料可能有兩本書指著同一個檔。
-      for (final other in await _bookDao.getAll()) {
-        if (other.isLocal &&
-            p.equals(LocalBookService.filePathOf(other), path)) {
-          return;
-        }
+    for (final step in [
+      () => _coverStorage.deleteBookAssets(book),
+      () => ReaderLayoutCache.deleteBook(book.bookUrl),
+      if (book.isLocal)
+        () => LocalBookService.deleteUnusedOriginal(
+          LocalBookService.filePathOf(book),
+          _bookDao,
+        ),
+    ]) {
+      try {
+        await step();
+      } on FileSystemException catch (error, stackTrace) {
+        AppLog.e('移出書架後刪檔失敗', error: error, stackTrace: stackTrace);
       }
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-      final folder = Directory(path);
-      if (await folder.exists()) await folder.delete(recursive: true);
-    } on FileSystemException catch (error) {
-      AppLog.e('刪除本地書原檔失敗', error: error);
     }
   }
+}
+
+/// 書還在書架上，這次沒能移出（[BookStorageService.removeFromShelf]）。
+class BookNotRemovedException extends AppException {
+  BookNotRemovedException() : super('這本書正在更新，請再試一次');
 }

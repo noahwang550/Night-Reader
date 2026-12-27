@@ -10,17 +10,18 @@ import 'skeleton.dart';
 import 'skeleton_reveal.dart';
 
 /// 清單（sliver）版的 [SkeletonSwitcher]：載入中是一段 [skeleton]（一般
-/// box）；資料到了那一幀只換上呼叫端給的新骨架（照到了的資料排），下一幀
-/// 起把 [builder] 給的 slivers 在骨架底下排好（全透明，一幀建一個），全部
-/// 建好的下一幀才照骨架換場（[SkeletonReveal] 的方式與時長）
-/// 讓內容淡入、骨架淡出，兩者疊在同一個位置、跟著捲動。換場只改透明度，
-/// 結束後骨架移出畫面、內容不留圖層。系統關閉動畫時直接換成內容。
+/// box）；資料到了的下一幀起把 [builder] 給的 slivers 在骨架底下排好（全
+/// 透明，一幀建一個），全部建好的下一幀才照骨架換場（[SkeletonReveal] 的
+/// 方式與時長）讓內容淡入、骨架淡出，兩者疊在同一個位置、跟著捲動。換場只
+/// 改透明度，結束後骨架移出畫面、內容不留圖層。系統關閉動畫時直接換成內容。
 ///
-/// 骨架照內容的形狀畫（呼叫端用已知的資料排），換場時版面不跳。資料到了
-/// 之後骨架只疊在內容上、不佔捲動範圍；內容還沒建完時補一段空白，捲動
-/// 範圍至少還是骨架的長度，全部建好後就是內容的。
-/// [builder] 只在載入完成後才呼叫；載入完成後再回到載入中時直接換回骨架
-/// （目前沒有這種用法）。
+/// 骨架只畫有依據的部分（呼叫端用已知的資料排），不知道的留白；資料到了之
+/// 後不變形，載入中最後那一份骨架一直用到換場播完，資料到了那一刻呼叫端給
+/// 的新骨架不換上去。資料到了之後
+/// 骨架只疊在內容上、不佔捲動範圍；內容還沒建完時補一段空白，捲動範圍至少
+/// 還是骨架的長度，全部建好後就是內容的。
+/// [builder] 只在載入完成後才呼叫；載入完成後再回到載入中時直接換回呼叫端
+/// 當時給的骨架。
 class SliverSkeletonSwitcher extends StatefulWidget {
   const SliverSkeletonSwitcher({
     super.key,
@@ -60,6 +61,9 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   /// 骨架在清單裡的位置與高度，建內容期間撐住捲動範圍（[_SliverHold]）。
   final _SkeletonExtent _extent = _SkeletonExtent();
 
+  /// 資料到了之後畫的骨架：載入中最後那一份，重新載入時放掉。
+  Widget? _held;
+
   void _onStatus(AnimationStatus status) {
     // 換場播完，骨架移出畫面（呼吸跟著停）。
     if (status.isCompleted && mounted) setState(() {});
@@ -73,8 +77,10 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     final round = ++_round;
     if (widget.loading) {
       _built = null;
+      _held = null;
       return;
     }
+    _held = oldWidget.skeleton;
     if (MediaQuery.disableAnimationsOf(context)) {
       _built = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -82,10 +88,10 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
       });
       return;
     }
-    // 資料到的這一幀只讓骨架照新資料變形（呼叫端給的 [skeleton]），下一幀
-    // 起內容在骨架底下一幀建一個 sliver，全部建好下一幀才開始換場：原本一幀
-    // 建完整頁內容（書籍詳情在電腦 debug 模式約 50–100ms），骨架的呼吸在那
-    // 一幀頓住；建內容也不和骨架變形、換場的第一段擠在同一幀（ADR 0018）。
+    // 資料到的這一幀什麼都不換，下一幀起內容在骨架底下一幀建一個 sliver，
+    // 全部建好下一幀才開始換場：原本一幀建完整頁內容（書籍詳情在電腦 debug
+    // 模式約 50–100ms），骨架的呼吸在那一幀頓住；建內容也不和換場的第一段
+    // 擠在同一幀（ADR 0018）。
     _built = 0;
     _buildNext(round);
   }
@@ -119,7 +125,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     presence: _skeleton,
     side: SkeletonRevealSide.skeleton,
     sweep: _sweep,
-    child: ExcludeSemantics(child: Skeleton(child: widget.skeleton)),
+    child: ExcludeSemantics(child: Skeleton(child: _held ?? widget.skeleton)),
   );
 
   Widget? _builtContent;
@@ -421,17 +427,7 @@ class _RenderSliverRevealLayer extends RenderProxySliver
   bool get revealSweep => _sweep;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _presence.addListener(revealChanged);
-    syncRevealPartial();
-  }
-
-  @override
-  void detach() {
-    _presence.removeListener(revealChanged);
-    super.detach();
-  }
+  Animation<double> get revealPresence => _presence;
 
   @override
   bool get alwaysNeedsCompositing => child != null && revealPartial;

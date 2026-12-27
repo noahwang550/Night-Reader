@@ -1,9 +1,10 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -12,9 +13,13 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 
+import '../../../support/source_daos.dart';
+
 /// 網站先回擋爬蟲頁，之後恢復正常，或整個連不上。
 class _Site extends BookSourceService {
   String? body;
+  int fetches = 0;
+  Future<void> Function()? onFetch;
 
   @override
   Future<String> getContent(
@@ -25,6 +30,8 @@ class _Site extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) async {
+    fetches++;
+    await onFetch?.call();
     final text = body;
     if (text == null) {
       throw DioException(
@@ -39,15 +46,6 @@ class _Site extends BookSourceService {
   }
 }
 
-class _SourceDao extends Fake implements BookSourceDao {
-  _SourceDao(this.source);
-
-  final BookSource source;
-
-  @override
-  Future<BookSource?> getByUrl(String url) async => source;
-}
-
 void main() {
   late AppDatabase db;
   late _Site site;
@@ -55,6 +53,7 @@ void main() {
 
   final source = BookSource.fromJson({
     'bookSourceName': '測試',
+    'ruleContent': {'content': 'class.text@text'},
     'bookSourceUrl': 'https://s.example',
   });
   final book = Book(
@@ -68,9 +67,7 @@ void main() {
     bookUrl: book.bookUrl,
   );
 
-  setUp(() async {
-    db = AppDatabase.forTesting(NativeDatabase.memory());
-    site = _Site();
+  Future<void> openChapter(BookChapter chapter) async {
     final chapterDao = ChapterDao(db);
     await chapterDao.insertChapters([chapter]);
     repository = ReaderChapterRepository(
@@ -78,13 +75,57 @@ void main() {
       initialChapters: [chapter],
       bookDao: BookDao(db),
       chapterDao: chapterDao,
-      sourceDao: _SourceDao(source),
+      sourceDao: SingleSourceDao(source),
       contentDao: ReaderChapterContentDao(db),
       service: site,
     );
+  }
+
+  setUp(() async {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    site = _Site();
+    await openChapter(chapter);
   });
 
   tearDown(() => db.close());
+
+  test('手動重抓有網址的空卷首只請求一次，不存空白正文', () async {
+    final volume = BookChapter(
+      url: chapter.url,
+      title: '第一卷',
+      bookUrl: book.bookUrl,
+      isVolume: true,
+    );
+    await openChapter(volume);
+    site.body = '';
+
+    final shown = await repository.reloadContent(0, refetch: true);
+
+    expect(repository.cachedContent(0), same(shown));
+    expect(await db.select(db.readerChapterContents).get(), isEmpty);
+    expect(site.fetches, 1);
+  });
+
+  test('重抓期間讀取同一章共用結果，不回傳舊快取', () async {
+    site.body = '舊正文';
+    await repository.loadContent(0);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    site.body = '新正文';
+    site.onFetch = () {
+      if (!started.isCompleted) started.complete();
+      return release.future;
+    };
+    final refresh = repository.reloadContent(0, refetch: true);
+    await started.future;
+    final reading = repository.loadContent(0);
+    release.complete();
+
+    final shown = await refresh;
+    expect(await reading, same(shown));
+    expect(shown.plainText, contains('新正文'));
+    expect(site.fetches, 2);
+  });
 
   test('refetching replaces a stored anti-bot page', () async {
     site.body = '訪問過於頻繁，請稍後再試';

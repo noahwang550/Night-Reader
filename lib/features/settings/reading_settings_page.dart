@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 
 import 'settings_provider.dart';
@@ -24,7 +24,11 @@ class ReadingSettingsPage extends StatefulWidget {
 
 class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
   final ReaderSettingsController _settings = ReaderSettingsController();
-  late final ReaderSettingsGroups _groups = ReaderSettingsGroups(_settings);
+  final UndoNotice _undoNotice = UndoNotice();
+  late final ReaderSettingsGroups _groups = ReaderSettingsGroups(
+    _settings,
+    undoNotice: _undoNotice,
+  );
   late final StreamSubscription<String> _saveFailures;
 
   @override
@@ -35,14 +39,14 @@ class _ReadingSettingsPageState extends State<ReadingSettingsPage> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   @override
   void dispose() {
     unawaited(_saveFailures.cancel());
+    // 「恢復預設」的提示留著的話，「復原」要寫的設定控制器已經釋放了。
+    _undoNotice.dismiss();
     // 還沒提交的步進先提交，再釋放控制器。
     _groups.dispose();
     _settings.dispose();

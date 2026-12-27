@@ -5,22 +5,17 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 
+import '../../support/opener.dart';
+
 void main() {
   /// 開確認框，回傳等結果的 Future。
   Future<Future<({bool restoreSettings})?>> open(WidgetTester tester) async {
     late Future<({bool restoreSettings})?> result;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => result = confirmRestore(context),
-              child: const Text('開'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) => result = confirmRestore(context),
+      label: '開',
+      theme: buildAppTheme(AppStyle.kraft, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();
@@ -39,6 +34,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await result, (restoreSettings: true));
+  });
+
+  testWidgets('標示無法復原', (tester) async {
+    await open(tester);
+    expect(find.text('無法復原'), findsOneWidget);
   });
 
   testWidgets('關掉開關再開始，設定不還原', (tester) async {

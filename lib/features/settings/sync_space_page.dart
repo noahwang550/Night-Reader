@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
@@ -13,6 +13,7 @@ import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 選這台手機的同步空間（ADR 0039）：Google 雲端硬碟或 WebDAV，每台自己選。
 /// Google 雲端硬碟只在 Android：iOS 版是使用者自己重新簽章安裝的，Google
@@ -53,7 +54,10 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   }
 
   void _onSyncStatus() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // WebDAV 頁連線中先返回、之後才連上：這裡跟著換成新的空間。
+    if (_sync.status.value.space != _space) unawaited(_load());
+    setState(() {});
   }
 
   Future<void> _load() async {
@@ -73,22 +77,32 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
+  }
+
+  /// 剛選好同步空間：開進度框全面同步一次（ADR 0046）。連線要等，等的時候
+  /// 使用者可能已經離開這一頁（返回的動畫還在播也算），那就不跳框，等下次按
+  /// 「立即全面同步」。上面還開著 WebDAV 那一頁或確認框時，這一頁還在。
+  Future<void> _syncAfterPicked() async {
+    if (!mounted || !(ModalRoute.of(context)?.isActive ?? false)) return;
+    await runFullSync(context, _sync);
   }
 
   Future<void> _useGoogleDrive() async {
     setState(() => _connecting = true);
     try {
-      await _sync.useGoogleDrive();
+      final picked = await _sync.useGoogleDrive();
       await _load();
-      if (!mounted) return;
+      if (!picked || !mounted) return;
       // 登入好了就收起「登入中…」，接著開進度框全面同步。
       setState(() => _connecting = false);
-      await runFullSync(context, _sync);
-    } on SyncStoreException catch (error) {
-      if (mounted) _say(error.message);
+      await _syncAfterPicked();
+    } catch (error, stackTrace) {
+      final message =
+          error is SyncStoreException && error.message == '沒有登入 Google 帳號'
+          ? error.message
+          : failureMessage('連線同步空間', error, stackTrace);
+      if (mounted) _say(message);
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
@@ -98,7 +112,11 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => WebDavSettingsPage(settings: _settings, sync: _sync),
+        builder: (_) => WebDavSettingsPage(
+          settings: _settings,
+          sync: _sync,
+          onConnected: _syncAfterPicked,
+        ),
       ),
     );
     await _load();
@@ -108,13 +126,18 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
     final confirmed = await showAppConfirm(
       context: context,
       title: '停用同步？',
-      message: '已經在這台的書、進度、書源與設定都留著。',
+      message: '這台的書、進度、書源與設定都留著。',
       confirmLabel: '停用',
     );
     if (!confirmed || !mounted) return;
-    await _sync.disable();
+    var message = '已停用同步';
+    try {
+      await _sync.disable();
+    } catch (error, stackTrace) {
+      message = failureMessage('停用同步', error, stackTrace);
+    }
     await _load();
-    if (mounted) _say('已停用同步');
+    if (mounted) _say(message);
   }
 
   @override
@@ -123,7 +146,7 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: '同步空間'),
       body: GroupedListView(
-        // 等原有設定讀回後，骨架才照最後的文字與區塊換成內容。
+        // 原有設定讀回前留白，讀回後直接換場成內容。
         ready: _loaded,
         children: [
           GroupedSection(

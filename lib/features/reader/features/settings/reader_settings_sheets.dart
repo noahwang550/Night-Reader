@@ -4,15 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/reader/features/settings/swatch_row_shape.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -119,44 +120,21 @@ class _ReaderStyleSelector extends StatelessWidget
     ];
     // 每一格和 Row 裡的 Column 一樣寬：色票與名稱取較寬的（字級放大時
     // 「牛皮紙」比色票寬），色票與名稱在格裡置中；格與格之間照
-    // spaceBetween 平分剩下的寬度，至少隔 md。
+    // spaceBetween 平分剩下的寬度，至少隔 sm。
     final columns = [
       for (final label in labels) math.max(_swatchSize, label.width!),
     ];
     final content = columns.fold<double>(0, (sum, column) => sum + column);
     final rowWidth = math.max(
       width,
-      content + (columns.length - 1) * AppSpacing.md,
+      content + (columns.length - 1) * AppSpacing.sm,
     );
     final gap = (rowWidth - content) / (columns.length - 1);
-    final marks = <SkeletonShape>[];
-    var left = 0.0;
-    for (var i = 0; i < labels.length; i++) {
-      final column = columns[i];
-      marks.add(
-        SkeletonShape(
-          Rect.fromLTWH(
-            left + (column - _swatchSize) / 2,
-            0,
-            _swatchSize,
-            _swatchSize,
-          ),
-          radius: AppRadius.pillShape,
-        ),
-      );
-      marks.addAll(
-        labels[i].marksAt(
-          Offset(
-            left + (column - labels[i].width!) / 2,
-            _swatchSize + AppSpacing.xs,
-          ),
-        ),
-      );
-      left += column + gap;
-    }
-    return GroupedItemShape(
-      _swatchSize + AppSpacing.xs + labels.first.height,
-      marks: marks,
+    return swatchRowShape(
+      labels: labels,
+      columns: columns,
+      gap: gap,
+      swatchSize: _swatchSize,
     );
   }
 
@@ -173,7 +151,7 @@ class _ReaderStyleSelector extends StatelessWidget
           constraints: BoxConstraints(minWidth: constraints.maxWidth),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            spacing: AppSpacing.md,
+            spacing: AppSpacing.sm,
             children: [
               for (final style in AppStyle.values)
                 _swatch(
@@ -222,7 +200,7 @@ class _ReaderStyleSelector extends StatelessWidget
       // excludeSemantics 也排除了子樹手勢的點擊動作，要在這裡補上。
       onTap: onTap,
       excludeSemantics: true,
-      child: GestureDetector(
+      child: PressScale(
         onTap: onTap,
         child: Column(
           mainAxisSize: MainAxisSize.min,

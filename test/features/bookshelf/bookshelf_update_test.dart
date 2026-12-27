@@ -17,8 +17,10 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/waiting_book_source_dao.dart';
 import '../../test_helper.dart';
 
 void main() {
@@ -141,7 +143,7 @@ void main() {
 
       // 放下的那一刻剛好有一次書架重讀在跑（例如某本書下載完成）。
       final reloading = provider.loadBooks();
-      await provider.reorderBooks(1, 0);
+      await provider.moveBook(ReorderMove(before[1], next: before[0]));
       await reloading;
 
       expect([
@@ -216,10 +218,50 @@ void main() {
     test('an explicit check still covers a book out of updates', () async {
       await bookDao.upsert(shelfBook('https://a.example/2', canUpdate: false));
 
-      final results = await provider.batchCheckUpdate({'https://a.example/2'});
+      final result = await provider.batchCheckUpdate({'https://a.example/2'});
 
-      expect(results, hasLength(1));
+      expect(result.results, hasLength(1));
+      expect(result.ended, isFalse);
       expect(await lastCheckTimeOf('https://a.example/2'), greaterThan(0));
+    });
+
+    test('多選檢查按結束：正在查的那本查完就停，單本檢查照跑，結束後馬上能再查', () async {
+      const urls = {
+        'https://a.example/1',
+        'https://a.example/2',
+        'https://a.example/3',
+      };
+      await bookDao.upsertAll([
+        for (final url in urls) shelfBook(url),
+        shelfBook('https://a.example/single'),
+      ]);
+      final sources = WaitingBookSourceDao.install(db);
+
+      var ending = false;
+      final batch = provider.batchCheckUpdate(urls, ending: () => ending);
+      await sources.began.future;
+      final single = provider.checkBookUpdate(
+        shelfBook('https://a.example/single'),
+      );
+      expect(provider.updatingCount, 3);
+      ending = true;
+      sources.finish.complete();
+
+      final result = await batch;
+      expect(result.ended, isTrue);
+      expect(result.results.map((r) => r.bookUrl), ['https://a.example/1']);
+      expect(provider.updatingCount, 0);
+      expect(await lastCheckTimeOf('https://a.example/1'), greaterThan(0));
+      expect(await lastCheckTimeOf('https://a.example/2'), 0);
+      expect(await lastCheckTimeOf('https://a.example/3'), 0);
+
+      expect((await single).bookUrl, 'https://a.example/single');
+      expect(await lastCheckTimeOf('https://a.example/single'), greaterThan(0));
+      expect(provider.updatingCount, 0);
+
+      final again = await provider.batchCheckUpdate(urls);
+      expect(again.ended, isFalse);
+      expect(again.results, hasLength(3));
     });
 
     test('pulling down while a refresh runs joins it', () async {
@@ -372,11 +414,13 @@ void main() {
 
       final launch = shelf.onAppLaunch();
       await Future<void>.delayed(Duration.zero);
+      expect(shelf.launchWorkFinished, isFalse);
       shelf.dispose();
       downloading.complete();
 
       // 不寫已釋放的訊號，也不開始檢查。
       await expectLater(launch, completes);
+      expect(shelf.launchWorkFinished, isTrue);
       expect(await lastCheckTimeOf('https://a.example/1'), 0);
     });
   });
@@ -454,8 +498,11 @@ void main() {
 
       await shelf.refreshBookshelf();
 
-      expect(shelf.updateBadgeOf('https://a.example/new')?.newChapterCount, 2);
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(
+        shelf.updateBadges.value['https://a.example/new']?.newChapterCount,
+        2,
+      );
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('pulling down during the launch check shows failures too', () async {
@@ -469,11 +516,14 @@ void main() {
       final pull = shelf.refreshBookshelf(userInitiated: true);
       await Future.wait([launch, pull]);
 
-      expect(shelf.updateBadgeOf('https://a.example/broken')?.failed, isTrue);
+      expect(
+        shelf.updateBadges.value['https://a.example/broken']?.failed,
+        isTrue,
+      );
 
       // 下一次自動檢查不再沿用這次的手動標記。
       await shelf.refreshBookshelf();
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('a pull-down shows new chapters and failures, then clears after '
@@ -501,9 +551,15 @@ void main() {
 
       await shelf.refreshBookshelf(userInitiated: true);
 
-      expect(shelf.updateBadgeOf('https://a.example/new')?.newChapterCount, 3);
-      expect(shelf.updateBadgeOf('https://a.example/broken')?.failed, isTrue);
-      expect(shelf.updateBadgeOf('https://a.example/same'), isNull);
+      expect(
+        shelf.updateBadges.value['https://a.example/new']?.newChapterCount,
+        3,
+      );
+      expect(
+        shelf.updateBadges.value['https://a.example/broken']?.failed,
+        isTrue,
+      );
+      expect(shelf.updateBadges.value['https://a.example/same'], isNull);
       expect(timers.single.$1, const Duration(seconds: 5));
 
       // 角標消失只通知角標，不讓整個書架重建。
@@ -515,8 +571,8 @@ void main() {
 
       expect(badgesNotified, isTrue);
       expect(shelfNotified, isFalse);
-      expect(shelf.updateBadgeOf('https://a.example/new'), isNull);
-      expect(shelf.updateBadgeOf('https://a.example/broken'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/new'], isNull);
+      expect(shelf.updateBadges.value['https://a.example/broken'], isNull);
     });
 
     test('a check with nothing to show starts no timer', () async {
@@ -530,7 +586,7 @@ void main() {
 
       await shelf.refreshBookshelf();
 
-      expect(shelf.updateBadgeOf('https://a.example/same'), isNull);
+      expect(shelf.updateBadges.value['https://a.example/same'], isNull);
       expect(timers, isEmpty);
     });
   });
@@ -883,6 +939,46 @@ void main() {
       expect(saved.totalChapterNum, 3);
       expect(saved.latestChapterTitle, '第三章');
     });
+
+    test('等目錄時編輯書名、封面和閱讀進度，更新仍可補章且保留三者', () async {
+      final book = onlineBook();
+      await bookDao.upsert(book);
+      final sources = WaitingBookSourceDao.install(db);
+      final run = provider.checkBookUpdate(book);
+      await sources.began.future;
+      await bookDao.upsertEditedBookInfo(
+        book,
+        book.copyWith(name: '剛改的書名', customCoverUrl: 'new.jpg'),
+      );
+      await bookDao.updateProgress(book.bookUrl, 1, '第二章', 36);
+      sources.finish.complete();
+      await run;
+      final saved = (await bookDao.getByUrl(book.bookUrl))!;
+      expect(saved.name, '剛改的書名');
+      expect(saved.customCoverUrl, 'new.jpg');
+      expect((saved.chapterIndex, saved.charOffset), (1, 36));
+      expect(await db.chapterDao.getByBook(book.bookUrl), hasLength(3));
+    });
+
+    for (final fail in [false, true]) {
+      test('檢查中刪掉又加回同網址的書，晚到的${fail ? '失敗' : '目錄'}不更新新書', () async {
+        final stale = onlineBook();
+        if (fail) stale.origin = missingOrigin;
+        await bookDao.upsert(stale);
+        final sources = WaitingBookSourceDao.install(db);
+        final run = provider.checkBookUpdate(stale);
+        await sources.began.future;
+        await bookDao.deleteByUrl(stale.bookUrl);
+        await bookDao.upsert(stale.copyWith(name: '新加入的書'));
+        sources.finish.complete();
+        await run;
+        final saved = (await bookDao.getByUrl(stale.bookUrl))!;
+        expect(saved.lastCheckTime, 0);
+        expect(saved.name, '新加入的書');
+        expect(await db.chapterDao.getByBook(stale.bookUrl), isEmpty);
+        expect(downloads, isEmpty);
+      });
+    }
 
     test('does not bring back a book removed during the check', () async {
       final stale = onlineBook();

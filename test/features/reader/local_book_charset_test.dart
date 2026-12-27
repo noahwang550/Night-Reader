@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -14,6 +16,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_menu.dart';
 
 const _bookName = '本地測試';
 
@@ -56,14 +59,6 @@ Future<Book> _seedWrongCharsetBook(WidgetTester tester) async {
   return book;
 }
 
-Future<void> _openMore(WidgetTester tester) async {
-  final more = find.byTooltip('更多');
-  await tester.tap(
-    more.evaluate().isNotEmpty ? more.last : find.bySemanticsLabel('更多').last,
-  );
-  await settle(tester, const Duration(milliseconds: 600));
-}
-
 void main() {
   setUpAll(() async {
     _dir = await Directory.systemTemp.createTemp('reader_local_charset');
@@ -91,7 +86,7 @@ void main() {
     await openReader(tester, _bookName);
     await showReaderMenu(tester);
 
-    await _openMore(tester);
+    await openReaderMore(tester);
     expect(find.text('設定編碼'), findsOneWidget);
     await tester.tap(find.text('設定編碼'));
     await settle(tester, const Duration(milliseconds: 600));
@@ -109,21 +104,21 @@ void main() {
 
     await tester.tap(find.text('Big5'));
     await settle(tester, const Duration(milliseconds: 900));
-    await waitForText(tester);
 
-    // 換編碼在背景解碼、分章，好了才會重開閱讀器；機器忙時比假時鐘慢。
+    // 換編碼在背景解碼、分章，好了才會重開閱讀器；機器忙時比假時鐘慢。不先等
+    // 紙掀開：那時可能還是舊的閱讀器，重開的紙隨後才蓋上。
     Book? saved;
     for (var i = 0; i < 200; i++) {
       saved = await tester.runAsync<Book?>(
         () => getIt<BookDao>().getByUrl(book.bookUrl),
       );
       if (saved?.charset == 'Big5') break;
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(saved!.charset, 'Big5');
     final titleFinder = find.textContaining('第一章 開始');
     for (var i = 0; i < 200 && titleFinder.evaluate().isEmpty; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(titleFinder, findsWidgets);
     final chapters = await tester.runAsync(
@@ -135,7 +130,7 @@ void main() {
     // 閱讀器還在換頁中，等畫面上只剩重開的那一個。
     final textView = find.byType(ReaderTextView);
     for (var i = 0; i < 200 && textView.evaluate().length != 1; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     final runtime = tester.widget<ReaderTextView>(textView).runtime;
     // 不在 runAsync 裡等：閱讀器自己這一章還在載時，這裡拿到的是同一份
@@ -143,7 +138,7 @@ void main() {
     ReaderContent? content;
     unawaited(runtime.loadContentAt(0).then((loaded) => content = loaded));
     for (var i = 0; i < 200 && content == null; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(content!.displayText, contains('甲正文內容'));
 
@@ -157,7 +152,7 @@ void main() {
           afterDispose?.readerAnchorJson == null) {
         break;
       }
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(afterDispose!.durChapterTitle, '第一章 開始');
     expect(afterDispose.charOffset, 0);
@@ -167,7 +162,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('網路書的「更多」沒有設定編碼', (tester) async {
+  testWidgets('網路書的「更多」：設定編碼留在原位灰著，按了沒反應', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -177,8 +172,24 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
 
-    await _openMore(tester);
-    expect(find.text('設定編碼'), findsNothing);
+    await openReaderMore(tester);
+    final row = find.text('設定編碼');
+    await tester.scrollUntilVisible(
+      row,
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(
+      tester
+          .widget<GroupedRow>(
+            find.ancestor(of: row, matching: find.byType(GroupedRow)).first,
+          )
+          .enabled,
+      isFalse,
+    );
+    await tester.tap(row);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(row, findsOneWidget, reason: '灰著的列不收起選單');
 
     // 關掉 App，讓它留下的資料庫串流與計時器在測試裡收乾淨。
     await tearDownApp(tester);

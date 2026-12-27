@@ -21,6 +21,7 @@ import 'package:uuid/uuid.dart';
 
 import 'ai_find_library.dart';
 import 'ai_find_prompt.dart';
+import '../models/json_read.dart';
 
 /// 完整紀錄裡統計那一行的開頭，後面接 JSON（同 AI 修復的評估表）。
 const String aiFindStatsMarker = 'NR-AI-FIND-STATS ';
@@ -108,7 +109,7 @@ class AiFindSession extends ChangeNotifier {
       .._resume = switch (AgentCheckpoint.fromJson(
         read<Map<String, Object?>>('loop'),
       )) {
-        // 暫停後換了服務或模型：舊服務專用的思考資料不送給新的（Codex 審查）。
+        // 暫停後換了服務或模型：舊服務專用的思考資料不送給新的（程式審查）。
         final resume when json['serviceLabel'] != serviceLabel =>
           resume.withoutServiceData(),
         final resume => resume,
@@ -238,14 +239,7 @@ class AiFindSession extends ChangeNotifier {
   /// 使用者按繼續或結束）、做完（[outcome] 有值）。
   WorkPhase get phase => _phase;
 
-  bool get isRunning => _phase.active;
   bool get isFinished => _phase == WorkPhase.finished;
-
-  /// 按了結束、還沒停好（正在暫停時按的也算：結束蓋過暫停）。
-  bool get isStopped => _phase == WorkPhase.ending;
-
-  /// 按了暫停、正在等進行中的搜尋停下。
-  bool get isPausing => _phase == WorkPhase.pausing;
 
   bool get isPaused => _phase == WorkPhase.paused;
 
@@ -866,7 +860,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
           _cancel,
         );
         // 只給完全相符與部分相符（使用者 2026-11-15）：其他結果多半是不理
-        // 關鍵字、回固定書單的書源給的，「咒術迴戰」682 本裡有 458 本。
+        // 關鍵字、回固定書單的書源給的，搜一部熱門作品時 682 本裡有 458 本。
         final books = <SearchBook>[];
         final tiers = <int>[];
         final others = <SearchBook>[];
@@ -1188,12 +1182,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   /// 同一本（同類、同名、同作者，或同一個書源的同一個網址）拿同一個編號，
   /// 之後看過的詳情也算數。再遇到時把這次的書源補進去、簡介取長的：書架先
-  /// 登記的那本只有一個書源，搜尋到的同一本常有幾十個（Codex 審查）。主要
+  /// 登記的那本只有一個書源，搜尋到的同一本常有幾十個（程式審查）。主要
   /// 書源不換，點開推薦還是先登記的那本（書架上的就是書架那本）。
   _Found _register(SearchBook book) {
     // 書名、作者照搜尋頁合併同一本的寫法正規化（繁簡、全半形、空白、大小寫）：
     // 不同搜尋各挑的代表來源寫法不一樣時，同一本才不會拿兩個編號、被推薦兩次
-    // （Codex 審查）。書架的書有時沒寫作者，再照網址認。
+    // （程式審查）。書架的書有時沒寫作者，再照網址認。
     final existing = _idByIdentity[_identity(book)] ?? _idByUrl[_urlKey(book)];
     if (existing != null) {
       final found = _books[existing]!;
@@ -1224,12 +1218,10 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       if (card.origins.contains(origin)) continue;
       card.addOrigin(origin, name: labels[i] == origin ? null : labels[i]);
     }
-    String? filled(String? value) =>
-        (value ?? '').trim().isEmpty ? null : value;
-    card.author = filled(card.author) ?? other.author;
-    card.kind = filled(card.kind) ?? other.kind;
-    card.wordCount = filled(card.wordCount) ?? other.wordCount;
-    card.coverUrl = filled(card.coverUrl) ?? other.coverUrl;
+    card.author = filledOrNull(card.author) ?? other.author;
+    card.kind = filledOrNull(card.kind) ?? other.kind;
+    card.wordCount = filledOrNull(card.wordCount) ?? other.wordCount;
+    card.coverUrl = filledOrNull(card.coverUrl) ?? other.coverUrl;
     if ((other.intro ?? '').trim().length > (card.intro ?? '').trim().length) {
       card.intro = other.intro;
     }

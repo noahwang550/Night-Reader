@@ -1,9 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 
 import '../import_content.dart';
@@ -12,6 +10,7 @@ import 'association_base.dart';
 
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_rule_import_sheet.dart';
 import 'package:night_reader/core/backup/bookshelf_exchange_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -25,6 +24,7 @@ import 'package:night_reader/features/source_manager/source_manager_provider.dar
 import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// AssociationHandlerService 的對話框與 UI 邏輯擴展
 mixin AssociationDialogHelper on AssociationBase {
@@ -83,14 +83,10 @@ mixin AssociationDialogHelper on AssociationBase {
     await dialog.closed;
     if (!context.mounted) return;
     if (book == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(switch (failure) {
-            BookAlreadyOnShelfException(:final message) => message,
-            _ => failureMessage('加入書架', failure!, failureStack),
-          }),
-        ),
-      );
+      AppNotice.of(context).show(switch (failure) {
+        BookAlreadyOnShelfException(:final message) => message,
+        _ => failureMessage('加入書架', failure!, failureStack),
+      });
       return;
     }
     // 同 Legado：直接開書籍詳情，讀者看過簡介、目錄再決定要不要加入書架。
@@ -100,18 +96,14 @@ mixin AssociationDialogHelper on AssociationBase {
   @override
   Future<void> addBookFromPaste(BuildContext context, String url) async {
     final link = url.trim();
-    final uri = Uri.tryParse(link);
-    if (uri == null ||
-        (uri.scheme.toLowerCase() != 'http' &&
-            uri.scheme.toLowerCase() != 'https') ||
-        uri.host.isEmpty) {
+    if (!isWebLink(link)) {
       _rejectAddBook(context, '書的網址格式不對');
       return;
     }
     // 外面貼進來的網址不碰本機與區域網路（ADR 0093）。只比對網址寫的主機，
     // 不查 DNS：查了就能用一個指到家裡位址的網域繞過。
     if (isLocalNetworkSourceUrl(link)) {
-      _rejectAddBook(context, '書的網址在區域網路，夜讀不從網址加入');
+      _rejectAddBook(context, '書的網址在區域網路');
       return;
     }
     await addBookFromLink(context, link, restrictToPublicNetwork: true);
@@ -121,11 +113,8 @@ mixin AssociationDialogHelper on AssociationBase {
   /// 失敗：原因」，不開進度框、不連網。
   void _rejectAddBook(BuildContext context, String reason) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: UiText(failureMessage('加入書架', BookLinkException(reason))),
-      ),
-    );
+    AppNotice.of(context)
+        .show(failureMessage('加入書架', BookLinkException(reason)));
   }
 
   @override
@@ -175,14 +164,10 @@ mixin AssociationDialogHelper on AssociationBase {
 
   @override
   Future<void> importUntypedLink(BuildContext context, String url) async {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+    if (!isWebLink(url.trim())) {
       final message = failureMessage('讀取匯入內容', FormatException('無效的匯入網址', url));
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
       return;
     }
     // 沒標類型的連結從 App 外面來：先問一次，按了才下載。
@@ -199,8 +184,7 @@ mixin AssociationDialogHelper on AssociationBase {
     } catch (error, stackTrace) {
       final message = failureMessage('讀取匯入內容', error, stackTrace);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
       return;
     }
     if (!context.mounted) return;
@@ -256,9 +240,7 @@ mixin AssociationDialogHelper on AssociationBase {
         context: context,
         title: '無法辨識',
         message: '「$label」不是夜讀能匯入的格式。',
-        actions: const [
-          AppAlertAction(label: '關閉', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       ),
     );
   }
@@ -287,13 +269,8 @@ mixin AssociationDialogHelper on AssociationBase {
         title: kind.title,
         message: '$label\n${kind.consequence}',
         actions: [
-          if (action != null)
-            AppAlertAction(label: action, value: true, isDefault: true),
-          AppAlertAction(
-            label: action == null ? '關閉' : '取消',
-            value: false,
-            isDefault: action == null,
-          ),
+          AppAlertAction(label: action == null ? '關閉' : '取消', value: false),
+          if (action != null) AppAlertAction(label: action, value: true),
         ],
       );
       if (confirmed != true || action == null || !context.mounted) return;
@@ -336,17 +313,13 @@ mixin AssociationDialogHelper on AssociationBase {
           return;
       }
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } catch (error) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage(action, error))));
+      AppNotice.of(context).show(failureMessage(action, error));
     }
   }
 }
-// AI_PORT: GAP-INTENT-01 extracted from AssociationHandlerService
 
 /// 打開 [book] 的書籍詳情。
 Future<void> openBookDetailPage(BuildContext context, Book book) =>

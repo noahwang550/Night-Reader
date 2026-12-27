@@ -5,6 +5,9 @@ import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+
+import '../../support/tap_reach.dart';
+
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
@@ -86,7 +89,9 @@ void main() {
             titleFor: (index) => chapters[index].title,
             onChapterTap: (_) {},
             bookmarks: bookmarks,
-            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onBookmarkTap: (bookmark) => tapped = bookmark,
             onBookmarkDelete: (bookmark) => deleted = bookmark,
           ),
@@ -159,7 +164,9 @@ void main() {
             onChapterTap: (_) {},
             bookmarks: ValueNotifier(const []),
             highlights: highlights,
-            highlightChapter: (highlight) => highlight.chapterIndex,
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onHighlightTap: (highlight) => tapped = highlight,
             onHighlightDelete: (highlight) => deleted = highlight,
             onExport: (items) => exported = items,
@@ -219,9 +226,13 @@ void main() {
             titleFor: (index) => chapters[index].title,
             onChapterTap: (_) {},
             bookmarks: bookmarks,
-            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             highlights: ValueNotifier(const []),
-            highlightChapter: (highlight) => highlight.chapterIndex,
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
             onExport: (items) => exported = items,
           ),
         ),
@@ -456,6 +467,18 @@ void main() {
       expect(drawer.tapped, [31]);
     });
 
+    testWidgets('搜尋框按鍵盤完成鍵：框收起、搜尋留著、結果直接露出', (tester) async {
+      await pump(tester);
+      await tester.tap(find.byTooltip('搜尋目錄'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '風起');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.text('搜尋目錄'), findsNothing);
+      expect(find.text('2/40 章'), findsOneWidget);
+    });
+
     testWidgets('搜尋字清空回到整份目錄；重新打開面板時搜尋也清掉', (tester) async {
       final drawer = await pump(tester);
       await search(tester, '風起');
@@ -471,6 +494,46 @@ void main() {
       expect(find.text('第21章 雨落'), findsOneWidget);
     });
 
+    testWidgets('搜尋後收起面板，打開的同時目錄換掉：列出整份新目錄', (tester) async {
+      final shown = ValueNotifier(true);
+      final current = ValueNotifier(0);
+      addTearDown(shown.dispose);
+      addTearDown(current.dispose);
+      Widget panel(List<BookChapter> chapters) => MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: current,
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            shown: shown,
+          ),
+        ),
+      );
+      await tester.pumpWidget(panel(chapters));
+      await tester.pumpAndSettle();
+      await search(tester, '風起');
+      expect(find.text('2/40 章'), findsOneWidget);
+      shown.value = false;
+      await tester.pumpAndSettle();
+
+      final replaced = [
+        for (var i = 0; i < 3; i++)
+          BookChapter(url: '/n/$i', title: '新${i + 1}章 風起'),
+      ];
+      shown.value = true;
+      await tester.pumpWidget(panel(replaced));
+      await tester.pumpAndSettle();
+      expect(find.text('共 3 章'), findsOneWidget);
+      for (final chapter in replaced) {
+        expect(find.text(chapter.title), findsOneWidget);
+      }
+
+      await search(tester, '新2');
+      expect(find.text('1/3 章'), findsOneWidget);
+      expect(find.text('新2章 風起'), findsOneWidget);
+    });
+
     testWidgets('沒有對得到的章：寫「找不到相符章節」，可以清除搜尋', (tester) async {
       await pump(tester);
       await search(tester, '沒有這章');
@@ -480,5 +543,92 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('共 40 章'), findsOneWidget);
     });
+  });
+
+  testWidgets('the tab switch reaches 44 tall around its 36 tall track', (
+    tester,
+  ) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([]),
+            highlights: ValueNotifier<List<Highlight>>([]),
+          ),
+        ),
+      ),
+    );
+    final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+    final track = tester.getRect(tabs);
+    expect(track.height, GlassSegmented.trackHeight);
+
+    final far = reach(tester, track, tabs, max: 12);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
+  });
+
+  testWidgets('the search and export buttons reach 44 square around their '
+      '40 square hit box', (tester) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([]),
+            bookmarkChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
+            highlights: ValueNotifier<List<Highlight>>([
+              Highlight(
+                id: 1,
+                bookName: '書',
+                chapterIndex: 0,
+                chapterTitle: '第一章',
+                quote: '畫的字',
+              ),
+            ]),
+            highlightChapters: (items) => [
+              for (final item in items) item.chapterIndex,
+            ],
+            onExport: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    void expectReach44(Finder button) {
+      final box = tester.getRect(button);
+      expect(box.size, const Size(40, 40), reason: '看得到的大小不變');
+      final far = reach(tester, box, button, max: 12);
+      expect(far.left, closeTo(2, 0.5));
+      expect(far.right, closeTo(2, 0.5));
+      expect(far.top, closeTo(2, 0.5));
+      expect(far.bottom, closeTo(2, 0.5));
+    }
+
+    // 目錄頁：「共 1 章」後面的搜尋鈕。
+    expectReach44(find.widgetWithIcon(IconButton, Icons.search_rounded));
+
+    // 書籤頁沒有書籤、標註頁有：右上只有「匯出」，前面沒有字。
+    await tester.tap(find.text('書籤'));
+    await tester.pumpAndSettle();
+    expect(find.text('沒有書籤'), findsOneWidget);
+    expectReach44(find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
+
+    // 標註頁：「1 個」後面的匯出鈕。
+    await tester.tap(find.text('標註'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 個'), findsOneWidget);
+    expectReach44(find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
   });
 }

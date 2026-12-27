@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.11`
+- Local package version: `0.8.7+nightreader.12`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -68,16 +68,6 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   callback that every new runtime overwrote, so with several runtimes in an
   isolate a message went to the last one created, even after it was disposed.
   `dispose()` now unregisters the runtime and its channels.
-
-## Patch `nightreader.4`: fetch polyfill without `rootBundle`
-
-- `extensions/fetch.dart` adds the top-level `fetchPolyfillSource`, exported
-  from `flutter_js.dart`. When it is set, `enableFetch()` evaluates that text
-  synchronously instead of loading `packages/flutter_js/assets/js/fetch.js`
-  through `rootBundle`.
-- Reason: Night Reader runs book-source rules in a background isolate, which
-  has no `ServicesBinding` and therefore no `rootBundle`. The root isolate
-  reads the asset once and hands the text over.
 
 ## Patch `nightreader.6`: throwing a value that is not an Error
 
@@ -169,6 +159,8 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   another isolate reads them even while the first is stuck inside a script and
   cannot send messages. Night Reader's main isolate uses it to replace a
   book-source worker whose JavaScriptCore script cannot be interrupted (iOS).
+  `stopBy` reads its cell once per call, so a script that ends during the read
+  is reported as not running (null), never as a stop time of 0.
 - `setTimeout` is gone. Its callbacks ran from a Dart `Timer` after the
   script that scheduled them had returned, outside any time limit, and could
   reach a runtime that had already been disposed. Legado's Rhino has no
@@ -209,3 +201,8 @@ the limits in `lib/core/engine/js/js_engine.dart` and
 Reason: on iPhone a rule with `while (true) {}` could not be interrupted
 (ADR 0087); the worker watchdog replaced the whole book-source isolate and the
 stuck isolate kept burning a CPU core until the app quit (#693).
+
+## Patch `nightreader.12` — restore upstream fetch loading
+
+- Remove the background fetch override. Book-source rules run with XHR and fetch
+  disabled. The XHR response regression test enables only the XHR extension.

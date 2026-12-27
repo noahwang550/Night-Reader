@@ -34,13 +34,9 @@ class AutoSourceSwitch implements BackgroundJob {
     this._switcher,
     Set<String> Function()? booksInUse,
     Stream<String>? releasedBooks,
-    Future<void> Function(String bookUrl)? keepDownloaded,
   }) : _work = work ?? BackgroundWork.instance,
        _booksInUse = booksInUse ?? (() => BooksInUse.bookUrls),
-       _releasedBooks = releasedBooks ?? BooksInUse.released,
-       _keepDownloaded =
-           keepDownloaded ??
-           ((bookUrl) => DownloadService().keepShelfBookDownloaded(bookUrl));
+       _releasedBooks = releasedBooks ?? BooksInUse.released;
 
   static final AutoSourceSwitch instance = AutoSourceSwitch();
 
@@ -54,7 +50,6 @@ class AutoSourceSwitch implements BackgroundJob {
   final SourceSwitchService? _switcher;
   final Set<String> Function() _booksInUse;
   final Stream<String> _releasedBooks;
-  final Future<void> Function(String bookUrl) _keepDownloaded;
 
   BookDao get _books => _bookDao ?? getIt<BookDao>();
   BookSourceDao get _sources => _sourceDao ?? getIt<BookSourceDao>();
@@ -66,6 +61,9 @@ class AutoSourceSwitch implements BackgroundJob {
         operationQuiescer: (oldBook) =>
             DownloadService().quiesceForSourceSwitch(oldBook),
         assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+        // 換好的書照新書源整本重抓（ADR 0008）。
+        keepShelfDownloaded: (bookUrl) =>
+            DownloadService().keepShelfBookDownloaded(bookUrl),
       );
 
   StreamSubscription<AppEvent>? _deletions;
@@ -75,10 +73,10 @@ class AutoSourceSwitch implements BackgroundJob {
   bool _settled = false;
 
   /// 還沒輪到的書，照記下的順序。
-  final List<String> _pending = [];
+  final List<BookRevision> _pending = [];
 
   /// 正開著、等關掉再換的書。
-  final Set<String> _heldBack = {};
+  final Map<String, BookRevision> _heldBack = {};
 
   /// 這一輪處理到第幾本、總共幾本（通知的進度條）。
   int _done = 0;
@@ -134,22 +132,20 @@ class AutoSourceSwitch implements BackgroundJob {
   }
 
   void _onReleased(String bookUrl) {
-    if (!_heldBack.remove(bookUrl)) return;
-    _add([bookUrl]);
+    final book = _heldBack.remove(bookUrl);
+    if (book == null) return;
+    _add([book]);
     _kick();
   }
 
-  Future<List<String>> _shelfWebBooks(
+  Future<List<BookRevision>> _shelfWebBooks(
     bool Function(String origin) gone,
-  ) async => [
-    for (final book in await _books.getInBookshelf())
-      if (!book.isLocal && gone(book.origin)) book.bookUrl,
-  ];
+  ) => _books.shelfRevisions((book) => !book.isLocal && gone(book.origin));
 
-  void _add(Iterable<String> bookUrls) {
-    for (final url in bookUrls) {
-      if (_pending.contains(url) || _heldBack.contains(url)) continue;
-      _pending.add(url);
+  void _add(Iterable<BookRevision> books) {
+    for (final book in books) {
+      if (_pending.contains(book) || _heldBack[book.url] == book) continue;
+      _pending.add(book);
       _total++;
     }
   }
@@ -165,12 +161,12 @@ class AutoSourceSwitch implements BackgroundJob {
     try {
       await _work.beginAfterCurrent(this, _status(null));
       while (_pending.isNotEmpty && !cancel.isCancelled) {
-        final bookUrl = _pending.removeAt(0);
+        final revision = _pending.removeAt(0);
         try {
-          await _switchOne(bookUrl, cancel);
+          await _switchOne(revision, cancel);
         } catch (error, stack) {
           AppLog.e(
-            'AutoSourceSwitch: 自動換源失敗 $bookUrl',
+            'AutoSourceSwitch: 自動換源失敗 ${revision.url}',
             error: error,
             stackTrace: stack,
           );
@@ -188,9 +184,11 @@ class AutoSourceSwitch implements BackgroundJob {
     }
   }
 
-  /// 替 [bookUrl] 找一次書源。做的時候書源可能又加回來了、使用者自己換過
+  /// 替排隊時的 [revision] 找一次書源。做的時候書源可能又加回來了、使用者自己換過
   /// 源、或打開了這本：這些都不換。
-  Future<void> _switchOne(String bookUrl, CancelToken cancel) async {
+  Future<void> _switchOne(BookRevision revision, CancelToken cancel) async {
+    final bookUrl = revision.url;
+    if (await _books.revisionOf(bookUrl) != revision) return;
     final orphaned = await _stillOrphaned(bookUrl);
     if (orphaned == null) return;
     var book = orphaned;
@@ -198,7 +196,7 @@ class AutoSourceSwitch implements BackgroundJob {
     // 改過的再找一次。
     for (var attempt = 0; attempt < 2; attempt++) {
       if (_booksInUse().contains(bookUrl)) {
-        _heldBack.add(bookUrl);
+        _heldBack[bookUrl] = revision;
         return;
       }
       _work.update(this, _status(book));
@@ -213,7 +211,7 @@ class AutoSourceSwitch implements BackgroundJob {
       final latest = await _stillOrphaned(bookUrl);
       if (latest == null) return;
       if (_booksInUse().contains(bookUrl)) {
-        _heldBack.add(bookUrl);
+        _heldBack[bookUrl] = revision;
         return;
       }
       // 寫回最新的這本：搜的時候分組、封面、閱讀設定這類可能改過。
@@ -242,6 +240,7 @@ class AutoSourceSwitch implements BackgroundJob {
         rebased,
         bookDao: _books,
         refresh: () async {
+          if (await _books.revisionOf(bookUrl) != revision) return null;
           if (_booksInUse().contains(bookUrl)) return null;
           final current = await _stillOrphaned(bookUrl);
           if (current == null || current.origin != latest.origin) return null;
@@ -255,8 +254,9 @@ class AutoSourceSwitch implements BackgroundJob {
         },
       );
       if (!switched) {
+        if (await _books.revisionOf(bookUrl) != revision) return;
         if (_booksInUse().contains(bookUrl)) {
-          _heldBack.add(bookUrl);
+          _heldBack[bookUrl] = revision;
           return;
         }
         // 讀到的那一章在新書源對不上了：照現在的進度再找一次。
@@ -265,9 +265,8 @@ class AutoSourceSwitch implements BackgroundJob {
         book = current;
         continue;
       }
+      // 書架上的書照新書源整本重抓（ADR 0008）由 commitSwitch 排。
       AppEventBus().fire(AppEventBus.upBookshelf);
-      // 書架上的書照新書源整本重抓（ADR 0008）。
-      unawaited(_keepDownloaded(target));
       return;
     }
   }

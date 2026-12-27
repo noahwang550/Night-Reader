@@ -14,6 +14,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../support/crash_logs.dart';
+import '../../support/clipboard.dart';
 
 /// 畫面上排過版的每一段字有幾個字。
 List<int> _laidOutTextLengths(WidgetTester tester) => [
@@ -121,45 +122,52 @@ void main() {
     );
   });
 
-  testWidgets('leaving while the file is being written does not share it', (
-    tester,
-  ) async {
-    await tester.runAsync(() => seedFullCrashLogs(directory, count: 3));
-    var shared = 0;
-    await openPage(tester, shareFile: (_) async => shared++);
-
-    // 選單在真實時間裡打開、點選：分享接著寫檔，寫檔才會真的跑完，看得到
-    // 寫完之後還分不分享。
-    await tester.runAsync(() => tester.tap(find.byTooltip('更多')));
-    await tester.pumpAndSettle();
-    await tester.runAsync(() => tester.tap(find.text('分享日誌檔')));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
-    await tester.pump();
-    expect(shared, 0);
-  });
+  for (final fails in [false, true]) {
+    testWidgets('leaving during export suppresses sharing (failure=$fails)', (
+      tester,
+    ) async {
+      final written = Completer<String>();
+      String? writing;
+      var shared = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: LogPage(
+            title: '崩潰日誌',
+            emptyTitle: '目前沒有崩潰日誌',
+            fileName: 'crash',
+            readLogs: () async => ['錯誤'],
+            clearLogs: () async {},
+            writeExport: (name, text) {
+              writing = text;
+              return written.future;
+            },
+            shareFile: (_) async => shared++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('分享日誌檔'));
+      await tester.pumpAndSettle();
+      expect(writing, '錯誤');
+      await tester.pumpWidget(const SizedBox.shrink());
+      if (fails) {
+        written.completeError(const FileSystemException('write failed'));
+      } else {
+        written.complete('crash.txt');
+      }
+      await tester.pump();
+      expect(shared, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('copying a selection across pieces keeps their line breaks', (
     tester,
   ) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -182,7 +190,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
     await tester.pump();
-    expect(copied, 'alpha\n\nbeta\ngamma');
+    expect(clipboard.text, 'alpha\n\nbeta\ngamma');
   });
 
   testWidgets('logs already in hand still wait for the page to finish '

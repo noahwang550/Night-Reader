@@ -35,6 +35,7 @@ class ReaderProgressSync {
     required this._runtime,
     required this._onProgressSuggestion,
     required this._bookDao,
+    this._onJumped,
     ReaderOpenTarget? openTarget,
     SyncService? sync,
   }) : _resumes =
@@ -49,8 +50,13 @@ class ReaderProgressSync {
   final ReaderRuntime? Function() _runtime;
 
   /// 正文已經在畫面上之後才抓到比這台新的進度：交給頁面問要不要跳過去，
-  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）。
-  final void Function(Future<void> Function() jump) _onProgressSuggestion;
+  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）；
+  /// `chapterTitle` 是雲端那一筆在這台目錄裡的章名，頁面寫進提示。
+  final void Function(Future<void> Function() jump, String? chapterTitle)
+  _onProgressSuggestion;
+
+  /// 按了跳過去、也真的落在那裡之後：和其他手動跳轉一樣，朗讀要跟過去。
+  final Future<void> Function()? _onJumped;
   final BookDao _bookDao;
   final SyncService _sync;
 
@@ -70,7 +76,10 @@ class ReaderProgressSync {
 
   /// 問過幾次要不要跳：換下一則之後，前一個按鈕按了也不動。
   int _suggestions = 0;
-  bool _marked = false;
+
+  /// 這個閱讀器登記成開著的那一筆（[SyncService.openBook]）；還沒登記時是
+  /// null。關掉時只放這一筆。
+  OpenBookHold? _openHold;
   bool _opened = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -140,9 +149,8 @@ class ReaderProgressSync {
 
   /// 記成開著：之後的同步不在背景改這本書，由閱讀器自己跳。
   void _markOpen() {
-    if (_marked || _disposed) return;
-    _marked = true;
-    _sync.openBook(book);
+    if (_openHold != null || _disposed) return;
+    _openHold = _sync.openBook(book);
   }
 
   /// 換頁動畫播完、開書之前呼叫：要開在哪裡。null 就照原本要開的位置。
@@ -289,7 +297,6 @@ class ReaderProgressSync {
   void _onHide() {
     _foreground = false;
     _pacer.stop();
-    if (_retired) return;
     _upload(_runtime());
   }
 
@@ -332,7 +339,7 @@ class ReaderProgressSync {
       // 換過一則提示（讀者又動了、回到前景又抓到）：前一個按鈕不再有用。
       if (suggestion != _suggestions) return;
       await _jumpIfStill(pulled, since);
-    });
+    }, runtime.titleFor(target.chapterIndex));
   }
 
   /// 按了「跳過去」：讀者從 [since] 之後沒翻過頁、還是同一筆、同一個同步
@@ -346,8 +353,10 @@ class ReaderProgressSync {
     final current = runtime!.state.visibleLocation;
     if (!_samePlace(current, since)) return;
     final target = _targetOf(pulled, runtime);
-    if (!_samePlace(target, current) && !await _jumpTo(runtime, target)) {
-      return;
+    if (!_samePlace(target, current)) {
+      // 跳轉途中閱讀器換掉了（換目錄、改編碼）：舊的朗讀不再接著念。
+      if (!await _jumpTo(runtime, target) || _disposed || _retired) return;
+      if (_onJumped case final onJumped?) unawaited(onJumped());
     }
     await _recordSynced(pulled);
   }
@@ -451,9 +460,11 @@ class ReaderProgressSync {
         ..onMoved = null;
     }
     _sync.uploadsOnHide(this, false);
-    // 換目錄（改編碼）時是由新的閱讀器接手，舊的不能再把這本書記成關掉，
-    // 否則新閱讀器開著、背景同步卻會改它。
-    if (_marked && !_retired) _sync.closeBook(book);
-    if (!_retired) _upload(_runtime());
+    // 只放這個閱讀器自己登記的那一筆：換目錄（改編碼、反轉目錄）、換源、
+    // 從詳情點章節時新的閱讀器另有一筆，照樣算開著；換到一半頁面就關掉
+    // （退休了還沒接手）也要放，不然這本書一直算開著。
+    _openHold?.release();
+    _openHold = null;
+    _upload(_runtime());
   }
 }

@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'dart:ui' show Rect;
 
 import 'package:night_reader/core/utils/illustration_markers.dart';
@@ -13,6 +12,8 @@ import 'package:night_reader/features/reader/chapter/reader_content_transformer.
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
+
+import '../../../support/picture_bytes.dart';
 
 String _m(int index) => IllustrationMarkers.placeholder(index);
 
@@ -340,13 +341,8 @@ void main() {
           'illustration_decode',
         );
         addTearDown(() => dir.delete(recursive: true));
-        final recorder = ui.PictureRecorder();
-        ui.Canvas(recorder)
-            .drawColor(const ui.Color(0xFF336699), ui.BlendMode.src);
-        final picture = await recorder.endRecording().toImage(120, 80);
-        final png = await picture.toByteData(format: ui.ImageByteFormat.png);
         final file = File('${dir.path}/a.png');
-        await file.writeAsBytes(png!.buffer.asUint8List());
+        await file.writeAsBytes(await solidPng(120, 80));
 
         final images = IllustrationImages(capacity: 2);
         addTearDown(images.clear);
@@ -377,7 +373,7 @@ void main() {
         expect(await images.load(file.path, 60), isNull);
         expect(await images.load(file.path, 60), isNull);
         // 清除正文後重抓，同一個路徑寫進好的圖。
-        await file.writeAsBytes(await _png(const ui.Color(0xFF336699)));
+        await file.writeAsBytes(await solidPng(120, 80));
         expect((await images.load(file.path, 60))?.width, 60);
       });
     });
@@ -389,21 +385,21 @@ void main() {
         );
         addTearDown(() => dir.delete(recursive: true));
         final file = File('${dir.path}/a.png');
-        await file.writeAsBytes(await _png(const ui.Color(0xFFFF0000)));
+        await file.writeAsBytes(await solidPng(120, 80));
         final images = IllustrationImages(capacity: 2);
         addTearDown(images.clear);
-        expect(await _firstPixel(await images.load(file.path, 60)), 0xFFFF0000);
-        expect(await _firstPixel(await images.load(file.path, 30)), 0xFFFF0000);
+        expect((await images.load(file.path, 60))?.height, 40);
+        expect((await images.load(file.path, 30))?.height, 20);
 
         // 重抓寫回同一個路徑。兩張純色圖可能一樣大，修改時間照實際重抓
         // （隔了一段時間）往後挪。
         final before = await file.lastModified();
-        await file.writeAsBytes(await _png(const ui.Color(0xFF0000FF)));
+        await file.writeAsBytes(await solidPng(120, 60));
         await file.setLastModified(before.add(const Duration(minutes: 1)));
-        expect(await _firstPixel(await images.load(file.path, 60)), 0xFF0000FF);
+        expect((await images.load(file.path, 60))?.height, 30);
         // 另一個寬度先前解碼留著的也作廢了。
         expect(images.peek(file.path, 30), isNull);
-        expect(await _firstPixel(await images.load(file.path, 30)), 0xFF0000FF);
+        expect((await images.load(file.path, 30))?.height, 15);
 
         // 圖檔刪了就讀不到，不拿留著的。
         await file.delete();
@@ -412,21 +408,4 @@ void main() {
       });
     });
   });
-}
-
-/// 120×80 的純色 PNG。
-Future<List<int>> _png(ui.Color color) async {
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawColor(color, ui.BlendMode.src);
-  final picture = await recorder.endRecording().toImage(120, 80);
-  final png = await picture.toByteData(format: ui.ImageByteFormat.png);
-  return png!.buffer.asUint8List();
-}
-
-/// 左上角那一點的顏色（ARGB）。
-Future<int?> _firstPixel(ui.Image? image) async {
-  if (image == null) return null;
-  final data = await image.toByteData();
-  final rgba = data!.getUint32(0);
-  return (rgba & 0xFF) << 24 | rgba >> 8;
 }

@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -48,11 +50,11 @@ class _Library implements AiFindLibrary {
     BookSourceKind kind,
     CancelToken cancelToken,
   ) async =>
-      (books: [_book('獵魔人')], tiers: [1], sources: 2, failed: 0, pending: 0);
+      (books: [_book('獵影人')], tiers: [1], sources: 2, failed: 0, pending: 0);
 
   @override
   Future<Book> detail(SearchBook book, CancelToken cancelToken) async =>
-      Book(name: book.name, author: '作者', intro: '穿越後獵魔');
+      Book(name: book.name, author: '作者', intro: '穿越後獵影');
 
   @override
   Future<AiFindChapter> chapter(
@@ -82,13 +84,13 @@ class _Library implements AiFindLibrary {
   Future<AiFindWorkNames?> workNames(
     String name,
     CancelToken cancelToken,
-  ) async => name == '鏈鋸人'
+  ) async => name == '鐵鋸人'
       ? (
-          title: '鏈鋸人',
-          names: {'台灣': '鏈鋸人', '中國大陸': '电锯人'},
-          aliases: ['電鋸人', 'Chainsaw Man'],
-          intro: '《鏈鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
-          others: ['鏈鋸人角色列表'],
+          title: '鐵鋸人',
+          names: {'台灣': '鐵鋸人', '中國大陸': '钢锯人'},
+          aliases: ['鋼鋸人', 'Sawblade Man'],
+          intro: '《鐵鋸人》是由日本漫畫家黑川樹所創作的黑暗奇幻少年漫畫。',
+          others: ['鐵鋸人角色列表'],
         )
       : null;
 
@@ -172,6 +174,9 @@ void main() {
   setUp(() {
     logs = Directory.systemTemp.createTempSync('ai-find-page');
   });
+  AiRepairLog logOf(String description) =>
+      AiRepairLog.find(description: description, directory: () async => logs);
+
   tearDown(() async {
     logs.deleteSync(recursive: true);
   });
@@ -197,6 +202,77 @@ void main() {
 
   // ADR 0060：AI 找書照搜尋頁的範圍。從「在此書源中搜尋」進來時範圍只有
   // 那一個書源（不存進設定），不能改用存著的範圍。
+  testWidgets('寫了描述、選了深度就退出：回來還在，開始找書送出後才清掉', (tester) async {
+    final settings = await prefs();
+    await show(tester, AiFindPage(prefs: settings));
+    await tester.enterText(find.byType(TextField), '爽文、穿越');
+    await tester.pump();
+    await tester.tap(find.text('深入'));
+    await tester.pumpAndSettle();
+
+    // 退出再進來（返回、被系統收掉都一樣）。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await show(tester, AiFindPage(prefs: settings));
+    expect(find.text('爽文、穿越'), findsOneWidget);
+    expect(
+      tester
+          .widget<GlassSegmented<AiFindDepth>>(
+            find.byType(GlassSegmented<AiFindDepth>),
+          )
+          .selected,
+      AiFindDepth.deep,
+    );
+
+    // 全部清空就是沒有草稿。
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindDescriptionKey), isNull);
+  });
+
+  testWidgets('開始找書送出後，描述草稿清掉；深度停在上次選的', (tester) async {
+    final settings = await prefs();
+    await show(
+      tester,
+      AiFindPage(
+        prefs: settings,
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required service,
+              required scope,
+            }) => AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': <Object>[], 'summary': '沒有'}),
+                log: logOf(description),
+              ),
+              save: (_) async {},
+              progress: _MemoryFile(),
+              work: BackgroundWork(platform: _Platform()),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pump();
+    await tester.tap(find.text('深入'));
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindDescriptionKey), '穿越');
+    expect(settings.getString(aiFindDepthKey), 'deep', reason: '一選就存');
+
+    await tester.tap(find.text('開始找書'));
+    await tester.pump();
+    await tester.pump();
+    expect(settings.getString(aiFindDescriptionKey), isNull);
+    expect(settings.getString(aiFindDepthKey), 'deep');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('starting from a page that searches one source uses that '
       'source, not the saved scope', (tester) async {
     final settings = await prefs();
@@ -223,10 +299,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async =>
                     _call('submit', {'books': <Object>[], 'summary': '沒有'}),
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               );
               return AiFindRun(
                 session,
@@ -274,7 +347,7 @@ void main() {
                 _call('read', {'book': 'b1'}),
                 _call('submit', {
                   'books': [
-                    {'book': 'b1', 'reason': '穿越後獵魔，節奏快'},
+                    {'book': 'b1', 'reason': '穿越後獵影，節奏快'},
                   ],
                   'summary': '搜了穿越，讀過第一章',
                 }),
@@ -285,10 +358,7 @@ void main() {
                 library: _Library(),
                 ask: (_, _) async => replies.removeAt(0),
                 serviceLabel: 'ai.example · m',
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               );
               return run = AiFindRun(
                 session,
@@ -306,6 +376,7 @@ void main() {
     expect(started, isNull, reason: '沒打字時按不了');
 
     await tester.enterText(find.byType(TextField), '爽文、穿越');
+    await tester.pump();
     await tester.tap(find.text('深入'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('開始找書'));
@@ -317,15 +388,15 @@ void main() {
     expect(started, (description: '爽文、穿越', depth: AiFindDepth.deep));
     expect(settings.getString(aiFindDepthKey), 'deep', reason: '下次停在深入');
     expect(find.text('推薦 · 1'), findsOneWidget);
-    expect(find.text('獵魔人'), findsOneWidget);
-    expect(find.text('穿越後獵魔，節奏快'), findsOneWidget);
+    expect(find.text('獵影人'), findsOneWidget);
+    expect(find.text('穿越後獵影，節奏快'), findsOneWidget);
     expect(find.text('搜了穿越，讀過第一章'), findsOneWidget);
     expect(find.text('深度：深入 · 12.8 萬 token'), findsOneWidget);
     expect(find.text('完成'), findsOneWidget);
 
     final record = saved.single;
     expect(record.id, session.id);
-    expect(record.picks.single.book.name, '獵魔人');
+    expect(record.picks.single.book.name, '獵影人');
     await tester.pumpWidget(const SizedBox.shrink());
     var written = false;
     unawaited(session.log.file().then((_) => written = true));
@@ -357,10 +428,7 @@ void main() {
                 ask: (_, _) async => ++asked == 1
                     ? _call('search', {'keyword': '穿越'})
                     : hold.future,
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               ),
               save: (_) async {},
               progress: _MemoryFile(),
@@ -455,10 +523,7 @@ void main() {
                   avoid: avoid,
                   library: _Library(),
                   ask: (_, _) async => replies.removeAt(0),
-                  log: AiRepairLog.find(
-                    description: description,
-                    directory: () async => logs,
-                  ),
+                  log: logOf(description),
                 ),
                 save: (_) async {},
                 progress: _MemoryFile(),
@@ -473,10 +538,12 @@ void main() {
     await tester.tap(find.text('本數'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '31');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('請輸入 1 到 30'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, '5');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('5 本'), findsOneWidget);
@@ -485,6 +552,7 @@ void main() {
       await tester.tap(find.text('新增'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
       await tester.tap(find.text('確定'));
       await tester.pumpAndSettle();
     }
@@ -502,6 +570,7 @@ void main() {
     await tester.tap(find.text('無限流'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '系統文');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(AiFindAvoid.read(settings), ['女頻', '後宮', '系統文']);
@@ -526,6 +595,8 @@ void main() {
     expect(sentCount, 5);
     expect(settings.getInt(aiFindCountKey), 5, reason: '下次停在 5 本');
     await tester.pumpWidget(const SizedBox.shrink());
+    // 點別處收起的「復原」還在合併時窗裡，等它到期。
+    await tester.pump(AppNotice.duration);
   });
 
   // 從這一頁進 AI 服務設定改了服務，返回時「送到」就是新的（頁面一關上
@@ -592,13 +663,13 @@ void main() {
       createdAt: 0,
       outcome: AiFindOutcome.found,
       summary: '搜了修仙',
-      picks: [(book: _book('凡人修仙傳'), reason: '完結的修仙')],
+      picks: [(book: _book('山野修行傳'), reason: '完結的修仙')],
       rounds: 9,
       tokens: 213000,
     );
     await show(tester, AiFindPage(prefs: await prefs(), record: shown));
     expect(find.text('深度：一般 · 21.3 萬 token'), findsOneWidget);
-    expect(find.text('凡人修仙傳'), findsOneWidget);
+    expect(find.text('山野修行傳'), findsOneWidget);
     expect(find.text('完成'), findsNothing);
 
     await show(
@@ -637,7 +708,7 @@ void main() {
           summary: '看過這些',
           passed: [
             (book: _book('誅仙'), reason: '文筆不合'),
-            (book: _book('凡人修仙傳'), reason: '節奏太慢'),
+            (book: _book('山野修行傳'), reason: '節奏太慢'),
           ],
         ),
         bookPage: (book) {
@@ -658,7 +729,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('誅仙'), findsOneWidget);
     expect(find.text('文筆不合'), findsOneWidget);
-    expect(find.text('凡人修仙傳'), findsOneWidget);
+    expect(find.text('山野修行傳'), findsOneWidget);
 
     await tester.tap(find.text('誅仙'));
     await tester.pumpAndSettle();
@@ -681,13 +752,13 @@ void main() {
         prefs: await prefs(),
         record: AiFindRecord(
           id: 'x',
-          description: '我喜歡海賊王',
+          description: '我喜歡星海王',
           depth: 'normal',
           createdAt: 0,
           outcome: AiFindOutcome.found,
           picks: [
-            (book: _book('海贼王之剑豪之心'), reason: '穿越者的劍豪路'),
-            (book: _book('海贼王之大文豪'), reason: '穿越成報社老闆的兒子'),
+            (book: _book('星海王之剑豪之心'), reason: '穿越者的劍豪路'),
+            (book: _book('星海王之大文豪'), reason: '穿越成報社老闆的兒子'),
           ],
         ),
         bookPage: (book) {
@@ -698,18 +769,18 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('海贼王之剑豪之心'));
+    await tester.tap(find.text('星海王之剑豪之心'));
     await tester.pumpAndSettle();
-    expect(find.text('詳情：海贼王之剑豪之心'), findsOneWidget);
+    expect(find.text('詳情：星海王之剑豪之心'), findsOneWidget);
 
-    Navigator.of(tester.element(find.text('詳情：海贼王之剑豪之心'))).pop();
+    Navigator.of(tester.element(find.text('詳情：星海王之剑豪之心'))).pop();
     await tester.pumpAndSettle();
     expect(find.text('推薦 · 2'), findsOneWidget, reason: '回到結果頁');
 
-    await tester.tap(find.text('海贼王之大文豪'));
+    await tester.tap(find.text('星海王之大文豪'));
     await tester.pumpAndSettle();
-    expect(find.text('詳情：海贼王之大文豪'), findsOneWidget);
-    expect(opened, ['海贼王之剑豪之心', '海贼王之大文豪']);
+    expect(find.text('詳情：星海王之大文豪'), findsOneWidget);
+    expect(opened, ['星海王之剑豪之心', '星海王之大文豪']);
   });
 
   testWidgets('pause stops at the start of the last saved round: the page '
@@ -742,10 +813,7 @@ void main() {
                 ask: (_, token) async => ++asked == 1
                     ? _call('search', {'keyword': '穿越'})
                     : _untilCancelled(token),
-                log: AiRepairLog.find(
-                  description: description,
-                  directory: () async => logs,
-                ),
+                log: logOf(description),
               ),
               save: (record) async => saved.add(record),
               progress: file,
@@ -778,7 +846,6 @@ void main() {
 
     expect(work.isBusy, isFalse, reason: '暫停空出背景工作的位置、收掉通知');
     expect(find.text('已暫停'), findsOneWidget);
-    expect(find.text('按「繼續」接著問'), findsOneWidget);
     expect(find.text('1 步'), findsOneWidget, reason: '做到一半的那一輪不留');
     expect(find.text('想下一步…'), findsNothing);
     expect(find.text('繼續'), findsOneWidget);

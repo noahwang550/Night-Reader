@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
@@ -32,19 +30,6 @@ String _tidyIntroLines(String raw) => raw
 /// Book 擴展 - 類型感知與業務屬性
 /// (原 Android BookExtensions.kt)
 extension BookExtensions on BookBase {
-  // --- 延遲加載變數 Map ---
-  Map<String, String> get variableMap {
-    if (variable != null && variable!.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(variable!);
-        if (decoded is Map) {
-          return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
-        }
-      } catch (_) {}
-    }
-    return {};
-  }
-
   /// 這本書是小說、漫畫還是有聲（ADR 0053）：問這一個，不自己看 `type`。
   /// 加入書架與換源時照書源的類別寫進 `type`，書源的類型改了也跟著改。
   BookSourceKind get bookKind => BookSourceKind.ofBookType(type);
@@ -57,7 +42,6 @@ extension BookExtensions on BookBase {
       origin == BookType.localOrigin ||
       origin == BookType.localTag ||
       origin.startsWith('loc_');
-  bool get isUpdate => lastCheckCount > 0;
 
   /// 連載狀態；沒有值或看不懂都是 unknown，不猜。
   ShelfStatus get shelfStatusValue => ShelfStatus.parse(shelfStatus);
@@ -169,10 +153,6 @@ extension BookExtensions on BookBase {
 
 /// Book 位元運算擴展
 extension BookBitwiseExtension on BookBase {
-  bool isType(int typeMask) => (type & typeMask) != 0;
-  void addType(int typeMask) => type |= typeMask;
-  void removeType(int typeMask) => type &= ~typeMask;
-
   bool hasGroup(int groupIdMask) {
     if (!BookGroup.isUserGroupId(groupIdMask)) return true;
     return (group & groupIdMask) != 0;

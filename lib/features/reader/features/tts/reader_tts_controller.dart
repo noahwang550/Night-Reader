@@ -1,14 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
+import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
@@ -29,11 +32,8 @@ const String noAudioFocusNotice = '通話中或其他聲音正在播放，朗讀
 const String noTtsEngineNotice = '沒有可用的朗讀引擎';
 
 abstract class ReaderTtsEngine extends ChangeNotifier {
-  bool get isPlaying;
   double get rate;
-  double get pitch;
   String? get language;
-  String get currentSpokenText;
 
   /// 每念完一段送出一次，帶著那一段的序號（[speak] 的 `speechId`）。
   Stream<int> get completions;
@@ -47,7 +47,6 @@ abstract class ReaderTtsEngine extends ChangeNotifier {
   Future<void> speak(String text, {required int speechId});
   Future<void> stop();
   Future<void> setRate(double value);
-  Future<void> setPitch(double value);
   Future<void> setLanguage(String value);
 }
 
@@ -60,19 +59,10 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
   final TTSService _service;
 
   @override
-  bool get isPlaying => _service.isPlaying;
-
-  @override
   double get rate => _service.rate;
 
   @override
-  double get pitch => _service.pitch;
-
-  @override
   String? get language => _service.language;
-
-  @override
-  String get currentSpokenText => _service.currentSpokenText;
 
   @override
   Stream<int> get completions => _service.completions;
@@ -94,9 +84,6 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
   Future<void> setRate(double value) => _service.setRate(value);
 
   @override
-  Future<void> setPitch(double value) => _service.setPitch(value);
-
-  @override
   Future<void> setLanguage(String value) => _service.setLanguage(value);
 
   @override
@@ -112,10 +99,12 @@ class ReaderTtsController extends ChangeNotifier
     required this.runtime,
     ReaderTtsEngine? tts,
     SystemPlayback? playback,
+    bool Function()? followsReading,
     @visibleForTesting DateTime Function()? now,
   }) : _tts = tts ?? ReaderSystemTtsEngine(),
        _ownsTtsEngine = tts == null,
-       _playback = playback ?? SystemPlayback.instance {
+       _playback = playback ?? SystemPlayback.instance,
+       _followsReading = followsReading ?? _alwaysFollows {
     sleepTimer = SleepTimer(onExpired: _pause, now: now);
     _observedContentGeneration = runtime.state.contentGeneration;
     runtime.addListener(_handleRuntimeChanged);
@@ -125,7 +114,10 @@ class ReaderTtsController extends ChangeNotifier
     _audioFocusSubscription = _tts.audioFocusChanges.listen(
       _handleAudioFocusChange,
     );
+    _lifecycle = AppLifecycleListener(onShow: _handleAppShown);
   }
+
+  static bool _alwaysFollows() => true;
 
   final ReaderRuntime runtime;
   final ReaderTtsEngine _tts;
@@ -134,11 +126,18 @@ class ReaderTtsController extends ChangeNotifier
   late final StreamSubscription<int> _completionSubscription;
   late final StreamSubscription<TtsFailure> _failureSubscription;
   late final StreamSubscription<AudioFocusChange> _audioFocusSubscription;
+  late final AppLifecycleListener _lifecycle;
+
+  /// 「畫面跟著朗讀捲動」開著沒有；關著時閱讀進度照舊只跟著畫面。
+  final bool Function() _followsReading;
+
+  /// 看不到畫面的這段期間最後記下的進度（念到的那一句）；回到畫面時清掉。
+  ReaderLocation? _savedWhileUnseen;
 
   /// 念過的章節顯示的章名（含繁簡轉換與替換規則），系統播放資訊的標題用。
   final Map<int, String> _chapterTitles = <int, String>{};
 
-  /// 現在在哪個階段（`docs/state-machines.md`「朗讀」）。每次進入載入或念
+  /// 現在在哪個階段。每次進入載入或念
   /// 一句都換一個新的，等待回來時看現在還是不是它，晚到的載入與念完就作廢。
   _TtsState _state = const _Idle();
 
@@ -167,9 +166,6 @@ class ReaderTtsController extends ChangeNotifier
 
   @override
   double get rate => _tts.rate;
-
-  @override
-  double get pitch => _tts.pitch;
 
   String? get language => _tts.language;
 
@@ -224,158 +220,6 @@ class ReaderTtsController extends ChangeNotifier
     }
   }
 
-  /// 面板的上一句、下一句能不能按：念著一句或暫停在那句時才按得動；
-  /// 沒在朗讀與換章載入中不按。暫停中按了和上一章、下一章一樣開始念。
-  @override
-  bool get canSkipSentence => _state is _Speaking || _state is _Paused;
-
-  /// 上一句：照這一章的分句往前一句，這一章的第一句時換到上一章的最後
-  /// 一句（同上一章跳過付費章節）。
-  @override
-  Future<void> skipToPreviousSentence() => _skipSentence(-1);
-
-  /// 下一句：照這一章的分句往後一句，這一章念完時換到下一章的第一句
-  /// （同下一章跳過付費章節）。
-  @override
-  Future<void> skipToNextSentence() => _skipSentence(1);
-
-  Future<void> _skipSentence(int delta) async {
-    // 被打斷停下時按的：先拿掉打斷結束時接著念，下面要等載入，這段期間打斷
-    // 結束也不從原位置念，按的這一下說了算。
-    _stopAutoResume();
-    final pressed = _state;
-    final chapterIndex = _chapterIndex;
-    if (chapterIndex == null || pressed is _Loading) return;
-
-    final at = switch (pressed) {
-      final _Speaking speaking => speaking,
-      final _Paused paused => paused.position,
-      _Idle() || _Loading() => null,
-    };
-    if (at == null) {
-      // 停在要念的那一章開頭（換章載入中暫停）：下一句就是從那裡念起。
-      if (delta < 0) {
-        await _skipToPreviousChapterEnd(chapterIndex, pressed);
-      } else if (pressed case final _Paused paused) {
-        await _readFromAfterStopping(
-          _Loading(paused.resumeAt, highlight: paused.highlight),
-        );
-      }
-      return;
-    }
-
-    final target = at.index + delta;
-    if (target >= 0 && target < at.segments.length) {
-      await _readFromAfterStopping(
-        _Loading(
-          ReaderLocation(
-            chapterIndex: at.segment.chapterIndex,
-            charOffset: at.segments[target].startCharOffset,
-          ),
-          highlight: at.segment,
-        ),
-      );
-      return;
-    }
-    if (delta < 0) {
-      await _skipToEarlierSentence(at.segment, pressed);
-      return;
-    }
-    final next = _chapterAfter(chapterIndex, 1);
-    if (next == null) return;
-    await _readFromAfterStopping(
-      _Loading(_chapterStart(next), highlight: _highlightSegment),
-    );
-  }
-
-  /// 這一章第一句的上一句：朗讀可能從章節中間開始，這一章的句子清單只從
-  /// 那裡往後，要在整章的分句裡找它前面那一句；這一章前面沒有了才換到
-  /// 上一章的最後一句。
-  Future<void> _skipToEarlierSentence(
-    ReaderTtsSegment current,
-    _TtsState pressed,
-  ) async {
-    final ReaderContent content;
-    try {
-      content = await runtime.loadContentForTts(
-        _chapterStart(current.chapterIndex),
-      );
-    } catch (_) {
-      return;
-    }
-    if (!_isStillOn(pressed)) return;
-    final start = _sentenceBefore(content.displayText, current.startCharOffset);
-    if (start == null) {
-      await _skipToPreviousChapterEnd(current.chapterIndex, pressed);
-      return;
-    }
-    if (!_isStillOn(pressed)) return;
-    await _readFromAfterStopping(
-      _Loading(
-        ReaderLocation(chapterIndex: current.chapterIndex, charOffset: start),
-        highlight: current,
-      ),
-    );
-  }
-
-  /// [chapterIndex] 之前第一個有可念正文的章的最後一句，跳過付費章節與沒有
-  /// 正文的章；前面都沒有時不動。
-  Future<void> _skipToPreviousChapterEnd(
-    int chapterIndex,
-    _TtsState pressed,
-  ) async {
-    var chapter = _chapterAfter(chapterIndex, -1);
-    while (chapter != null) {
-      if (!_isStillOn(pressed)) return;
-      final ReaderContent content;
-      try {
-        content = await runtime.loadContentForTts(_chapterStart(chapter));
-      } catch (_) {
-        return;
-      }
-      if (!_isStillOn(pressed)) return;
-      final segments = _segmentsFor(
-        text: content.displayText,
-        chapterIndex: chapter,
-        startOffset: 0,
-      );
-      if (segments.isNotEmpty) {
-        final last = segments.last;
-        await _readFromAfterStopping(
-          _Loading(
-            ReaderLocation(
-              chapterIndex: chapter,
-              charOffset: last.startCharOffset,
-            ),
-            highlight: _highlightSegment,
-          ),
-        );
-        return;
-      }
-      chapter = _chapterAfter(chapter, -1);
-    }
-  }
-
-  /// [text] 裡 [offset] 之前最後一句有可念文字的分句的句首；沒有是 null。
-  /// 分句與朗讀同一個 [ReaderTtsSegmenter]。
-  static int? _sentenceBefore(String text, int offset) {
-    final segments = const ReaderTtsSegmenter().segment(
-      text: text,
-      chapterIndex: 0,
-      startOffset: 0,
-    );
-    for (var i = segments.length - 1; i >= 0; i -= 1) {
-      final segment = segments[i];
-      if (segment.endCharOffset > offset) continue;
-      if (ReaderTtsSpeechText.prepare(segment.text).isNotEmpty) {
-        return segment.startCharOffset;
-      }
-    }
-    return null;
-  }
-
-  bool _isStillOn(_TtsState state) => !_disposed && identical(_state, state);
-
   /// 選字選單「⋮」裡的「朗讀」：從 [location] 那一句開始念；暫停中按了從
   /// 那裡接著念，正在念時換過去。
   Future<void> startFromSelection(ReaderLocation location) =>
@@ -421,9 +265,13 @@ class ReaderTtsController extends ChangeNotifier
       final ReaderContent content;
       try {
         content = await runtime.loadContentForTts(location);
-      } catch (_) {
+      } catch (error) {
         if (_isCurrent(current)) {
-          _finish('第 ${location.chapterIndex + 1} 章無法載入，朗讀已結束');
+          final chapterIndex = location.chapterIndex;
+          _finish(
+            _loadFailureNotice(chapterIndex, error),
+            chapterIndex: chapterIndex,
+          );
         }
         return;
       }
@@ -460,6 +308,7 @@ class ReaderTtsController extends ChangeNotifier
       speechId: speechId,
     );
     _state = current;
+    _saveProgressWhileUnseen(current.segment);
     // 從載入換到念一句時倒數才開始走；面板看起來都是朗讀中，不用通知。
     _syncSleepTimer();
     try {
@@ -517,7 +366,7 @@ class ReaderTtsController extends ChangeNotifier
 
   /// 念完一段只在念一句時算數，而且要是現在這一句：載入中、暫停後引擎補報
   /// 的念完不理，停止後才到的上一句念完也不理。同一句重複的念完照舊往下
-  /// （`docs/state-machines.md`「朗讀」）。
+  ///
   void _handleSpeechCompleted(int speechId) {
     final state = _state;
     if (_disposed || state is! _Speaking || state.speechId != speechId) return;
@@ -536,13 +385,50 @@ class ReaderTtsController extends ChangeNotifier
     );
   }
 
-  void _finish(String notice) {
+  /// 停下並說明；是某一章載入不了時帶著 [chapterIndex]，提示旁才給得出借源、
+  /// 換源、登入這些動作（`ReaderSourceRemedy`）。
+  void _finish(String notice, {int? chapterIndex}) {
     _state = const _Idle();
-    runtime.emitUserNotice(notice);
+    runtime.emitUserNotice(notice, chapterIndex: chapterIndex);
     notifyListeners();
   }
 
+  /// 要登入、要在網頁上驗證才讀得到時附上原因：閱讀頁照訊息認出要給「登入」
+  /// 還是「前往驗證」（[LoginCheckException.describes]）。
+  static String _loadFailureNotice(int chapterIndex, Object error) {
+    final notice = '第 ${chapterIndex + 1} 章無法載入，朗讀已結束';
+    final reason = '$error';
+    return LoginCheckException.describes(reason) ||
+            SourceVerificationException.describes(reason)
+        ? '$notice：$reason'
+        : notice;
+  }
+
   bool _isCurrent(_TtsState state) => !_disposed && identical(_state, state);
+
+  /// 看不到畫面時（關螢幕、切到別的 App）系統不畫畫面，畫面跟著朗讀捲動
+  /// 捲不動，只看畫面的閱讀進度會停在離開那一刻；這時每念一句就把進度記
+  /// 在這一句（同 Legado 朗讀翻頁就存進度）。
+  void _saveProgressWhileUnseen(ReaderTtsSegment segment) {
+    if (SchedulerBinding.instance.framesEnabled || !_followsReading()) return;
+    final location = ReaderLocation(
+      chapterIndex: segment.chapterIndex,
+      charOffset: segment.startCharOffset,
+      visualOffsetPx: runtime.state.layoutSpec.anchorOffsetInViewport,
+    );
+    _savedWhileUnseen = location;
+    unawaited(runtime.saveProgress(location: location, immediate: false));
+  }
+
+  /// 回到畫面：還在念或暫停時，畫面跟隨自己補捲到那一句；已經停了（通知
+  /// 欄按了停止、念到書尾）畫面不會再跟，跳到最後記下的那一句，畫面才和
+  /// 存下的進度一致。
+  void _handleAppShown() {
+    final location = _savedWhileUnseen;
+    _savedWhileUnseen = null;
+    if (location == null || _disposed || phase != ReaderTtsPhase.idle) return;
+    unawaited(runtime.jumpToLocation(location));
+  }
 
   /// 換到 [loading] 並通知：要載入的那一章馬上算朗讀中，系統播放資訊換到它。
   void _enter(_Loading loading) {
@@ -565,15 +451,6 @@ class ReaderTtsController extends ChangeNotifier
     // 失敗時也要通知面板顯示還原後的值。
     try {
       await _tts.setRate(value);
-    } finally {
-      notifyListeners();
-    }
-  }
-
-  @override
-  Future<void> setPitch(double value) async {
-    try {
-      await _tts.setPitch(value);
     } finally {
       notifyListeners();
     }
@@ -744,7 +621,6 @@ class ReaderTtsController extends ChangeNotifier
           charOffset: speaking.segment.startCharOffset,
         ),
         highlight: speaking.segment,
-        position: speaking,
         untilRegained: untilRegained,
       ),
     };
@@ -757,11 +633,7 @@ class ReaderTtsController extends ChangeNotifier
   /// 被打斷停下的：之後打斷結束不再自己接著念，停的位置不變。
   void _stopAutoResume() {
     if (_state case final _Paused paused when paused.untilRegained) {
-      _state = _Paused(
-        paused.resumeAt,
-        highlight: paused.highlight,
-        position: paused.position,
-      );
+      _state = _Paused(paused.resumeAt, highlight: paused.highlight);
     }
   }
 
@@ -774,6 +646,7 @@ class ReaderTtsController extends ChangeNotifier
     // 與念完跟著作廢，舊正文的座標與章名一起丟掉。
     _state = const _Idle();
     _chapterTitles.clear();
+    _savedWhileUnseen = null;
     unawaited(_tts.stop());
     notifyListeners();
   }
@@ -800,6 +673,7 @@ class ReaderTtsController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    _lifecycle.dispose();
     runtime.removeListener(_handleRuntimeChanged);
     _state = const _Idle();
     _playback.release(this);
@@ -849,19 +723,12 @@ final class _Speaking extends _TtsState {
       index + 1 < segments.length ? _Speaking(segments, index + 1) : null;
 }
 
-/// 停在 [resumeAt]，播放鍵從這裡接著念；[highlight] 是停的那句，
-/// [position] 是停在這一句時這一章的分句與位置（換章載入中暫停時是 null）。
+/// 停在 [resumeAt]，播放鍵從這裡接著念；[highlight] 是停的那句。
 /// [untilRegained] 是被別的聲音打斷停下的，打斷結束時接著念。
 final class _Paused extends _TtsState {
-  _Paused(
-    this.resumeAt, {
-    this.highlight,
-    this.position,
-    this.untilRegained = false,
-  });
+  _Paused(this.resumeAt, {this.highlight, this.untilRegained = false});
 
   final ReaderLocation resumeAt;
   final ReaderTtsSegment? highlight;
-  final _Speaking? position;
   final bool untilRegained;
 }

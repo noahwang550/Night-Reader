@@ -8,8 +8,10 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:provider/provider.dart';
 
 import '../../../support/skeleton_match.dart';
+import '../../../support/opener.dart';
 
 /// 各種一般的列：列首圖示、數值、箭頭、副標、開關、勾選、步進、自由
 /// 內容、卡片第一列的粗字資料、說明列與說明文件的段落標題。
@@ -69,22 +71,13 @@ Future<void> _push(
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: buildAppTheme(AppStyle.paper, Brightness.light),
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: TextButton(
-              onPressed: () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => page())),
-              child: const Text('開啟'),
-            ),
-          ),
-        ),
-      ),
-    ),
+  await pumpOpener(
+    tester,
+    (context) =>
+        Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => page())),
+    label: '開啟',
+    theme: buildAppTheme(AppStyle.paper, Brightness.light),
   );
   await tester.tap(find.text('開啟'));
   await tester.pump();
@@ -160,7 +153,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('資料還沒到時保留骨架，到齊後照新增列的真實形狀揭開', (tester) async {
+  testWidgets('推入時資料還沒到：骨架留白，到了直接換成內容', (tester) async {
     final ready = ValueNotifier<bool>(false);
     addTearDown(ready.dispose);
     await _push(
@@ -190,29 +183,68 @@ void main() {
     );
     final list = find.byType(GroupedListView, skipOffstage: false);
     final route = ModalRoute.of(tester.element(list))!;
+    // 骨架一格都沒有畫出東西：還不知道會有哪些列。
+    List<Rect> marks() => [
+      for (final element
+          in find
+              .descendant(of: list, matching: find.byType(SkeletonShapes))
+              .evaluate())
+        ...(element.widget as SkeletonShapes)
+            .shapes((element.renderObject! as RenderBox).size)
+            .map((shape) => shape.rect),
+    ];
     while (!route.animation!.isCompleted) {
+      expect(marks(), isEmpty);
       await tester.pump(const Duration(milliseconds: 16));
     }
-    // 換頁已播完，但資料還沒回來，不能先把一列的骨架換成內容。
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(SkeletonShapes), findsOneWidget);
+    expect(marks(), isEmpty);
     expect(find.text('第一列'), findsNothing);
 
+    // 資料到了：骨架不長出來，直接換場成內容。
     ready.value = true;
-    await tester.pump();
-    final skeleton = skeletonLayoutOf(
-      tester,
-      find.descendant(of: list, matching: find.byType(SkeletonShapes)),
-    );
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(marks(), isEmpty, reason: '第 $i 格');
+    }
     await tester.pumpAndSettle();
+    expect(find.text('第一列'), findsOneWidget);
     expect(find.text('載入後才知道的第二列'), findsOneWidget);
-    expect(
-      skeletonMismatches(
-        skeleton,
-        contentLayoutOf(tester, list),
-        visible: tester.getRect(list),
+  });
+
+  testWidgets('只跟著一個設定重建的列，骨架和那一列本身一樣', (tester) async {
+    final value = ValueNotifier<bool>(true);
+    addTearDown(value.dispose);
+    Widget row(bool value) =>
+        GroupedSwitchRow(title: '開關', value: value, onChanged: (_) {});
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: value,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) {
+              List<Rect> marks(Widget item) => [
+                for (final mark in GroupedItemShape.of(
+                  item,
+                  context: context,
+                  width: 393,
+                ).marks)
+                  mark.rect,
+              ];
+              expect(
+                marks(
+                  Selector<ValueNotifier<bool>, bool>(
+                    selector: (_, notifier) => notifier.value,
+                    builder: (_, value, _) => row(value),
+                  ),
+                ),
+                marks(row(true)),
+              );
+              return const SizedBox();
+            },
+          ),
+        ),
       ),
-      isEmpty,
     );
   });
 

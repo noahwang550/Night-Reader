@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -127,7 +128,7 @@ class _RecommendationColdStartState extends State<RecommendationColdStart> {
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: LoadingSpinner(strokeWidth: 2),
                       )
                     : const Icon(Icons.explore_outlined, size: 18),
                 label: UiText(widget.busy ? '正在找書…' : '開始推薦'),

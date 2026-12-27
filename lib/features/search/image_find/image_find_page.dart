@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
@@ -408,37 +409,45 @@ class _ImageFindPageState extends State<ImageFindPage> {
 
   Future<void> _editAndResearch(FindResultEntry entry) async {
     String? error;
+    void Function(VoidCallback)? notifyDialog;
+    var listening = false;
     final typed = await showStatefulAppAlert<String>(
       context: context,
       fieldTexts: [entry.title],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: '改書名重搜',
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          hintText: '輸入書名',
-          errorText: error,
-          onChanged: (_) {
-            if (error != null) setDialogState(() => error = null);
+      builder: (dialogContext, setDialogState, fields) {
+        notifyDialog = setDialogState;
+        if (!listening) {
+          listening = true;
+          fields.single.addListener(() {
+            if (error != null) notifyDialog?.call(() => error = null);
+          });
+        }
+        return AppAlert<bool>(
+          title: '改書名重搜',
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            hintText: '輸入書名',
+            errorText: error,
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '確定', value: true),
+          ],
+          onAction: (confirmed) {
+            if (!confirmed) {
+              Navigator.of(dialogContext).pop();
+              return;
+            }
+            final text = fields.single.text.trim();
+            if (text.isEmpty) {
+              setDialogState(() => error = '請輸入書名');
+              return;
+            }
+            Navigator.of(dialogContext).pop(text);
           },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.of(dialogContext).pop();
-            return;
-          }
-          final text = fields.single.text.trim();
-          if (text.isEmpty) {
-            setDialogState(() => error = '請輸入書名');
-            return;
-          }
-          Navigator.of(dialogContext).pop(text);
-        },
-      ),
+        );
+      },
     );
     if (typed == null || !mounted) return;
     final newTitle = typed.trim();
@@ -815,7 +824,7 @@ class _ImageFindPageState extends State<ImageFindPage> {
           trailing: adding
               ? const SizedBox.square(
                   dimension: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: LoadingSpinner(strokeWidth: 2),
                 )
               : TextButton(
                   onPressed: () => _addCandidate(title, book),

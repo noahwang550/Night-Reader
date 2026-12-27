@@ -20,6 +20,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
+import '../../support/heavy.dart';
 import '../../test_helper.dart';
 
 /// 書源程式（規則 JS）的時間與記憶體上限（#693）：碰到上限只讓這條規則
@@ -42,10 +43,6 @@ void main() {
     bookSourceName: '上限',
   );
 
-  setUp(() {
-    RuleJsBudget.computeLimit = RuleJsBudget.defaultComputeLimit;
-    JsEngine.memoryLimit = JsEngine.defaultMemoryLimit;
-  });
   tearDown(() {
     RuleJsBudget.computeLimit = RuleJsBudget.defaultComputeLimit;
     JsEngine.memoryLimit = JsEngine.defaultMemoryLimit;
@@ -121,11 +118,14 @@ void main() {
       );
     }, skip: skip);
 
-    // JsEngine.memoryLimit 的依據：一張圖解密約用掉圖的 20 倍。
+    // JsEngine.memoryLimit 的依據：一張圖解密約用掉圖的 20 倍，完整範圍
+    // 用 8 MiB 的圖核對。
     test(
-      '預設上限解得開 8 MiB 的圖',
+      '預設上限解得開大圖',
       () {
-        final image = _randomBytes(8 << 20);
+        // 這裡只看記憶體；電腦忙的時候大圖會先碰到時間上限。
+        RuleJsBudget.computeLimit = const Duration(minutes: 1);
+        final image = _randomBytes((heavyTests ? 8 : 1) << 20);
         final decoded = IllustrationFetcher.decodeWith(
           'for (var i = 0; i < result.length; i++) result[i] = result[i] ^ 7; '
               'result',

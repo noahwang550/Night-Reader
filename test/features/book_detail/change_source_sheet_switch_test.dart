@@ -11,9 +11,13 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
+import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+
+import '../../support/opener.dart';
 
 /// 換源清單一打開就搜尋；這裡不給結果，讀書源一直等著，清單留在搜尋中。
 class _PendingSourceDao extends Fake implements BookSourceDao {
@@ -67,20 +71,15 @@ void main() {
     SwitchToSource switchTo,
   ) async {
     late Future<PreparedSourceSwitch?> shown;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => shown = ChangeSourceSheet.showForSwitch(
-              context: context,
-              book: book,
-              switchTo: switchTo,
-            ),
-            child: const Text('換源'),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => shown = ChangeSourceSheet.showForSwitch(
+        context: context,
+        book: book,
+        switchTo: switchTo,
       ),
+      label: '換源',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('換源'));
     await tester.pump(const Duration(seconds: 1));
@@ -103,6 +102,39 @@ void main() {
     expect(find.byType(ChangeSourceSheet), findsNothing);
   }
 
+  testWidgets('字級放大時換源列可拖看完整章數，拖曳不會切換書源', (tester) async {
+    var switched = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SizedBox(
+              width: 316,
+              child: BookDetailChangeSourceItem(
+                searchBook: candidate,
+                chapterCount: 123456,
+                onTap: () => switched = true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final count = find.byWidgetPredicate(
+      (w) => w is DragOverflowText && w.child.data == '共 123456 章',
+    );
+    final scroll = tester.state<ScrollableState>(
+      find.descendant(of: count, matching: find.byType(Scrollable)),
+    );
+    await tester.drag(count, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(switched, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('換源途中關掉清單，換完照樣交回換好的書源', (tester) async {
     final switching = Completer<PreparedSourceSwitch>();
     final shown = await open(tester, (_, _) => switching.future);
@@ -117,6 +149,26 @@ void main() {
     switching.complete(prepared);
     expect(await shown, same(prepared));
     expect((await outcome).success, isTrue);
+  });
+
+  testWidgets('換好的提示寫出落在的那一章；章名是空的就只寫書源', (tester) async {
+    final shown = await open(tester, (_, _) async => prepared);
+    expect((await select(tester)).message, '已切換到 新書源：第一章');
+    await dismiss(tester);
+    await shown;
+
+    final untitled = PreparedSourceSwitch(
+      searchBook: candidate,
+      source: prepared.source,
+      migratedBook: prepared.migratedBook,
+      chapters: [BookChapter(title: '  ', bookUrl: candidate.bookUrl)],
+      targetChapterIndex: 0,
+      validatedContent: prepared.validatedContent,
+    );
+    final again = await open(tester, (_, _) async => untitled);
+    expect((await select(tester)).message, '已切換到 新書源');
+    await dismiss(tester);
+    await again;
   });
 
   testWidgets('網站抓不到時清單留著寫原因，關掉後交回 null', (tester) async {

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -15,7 +16,7 @@ class LicensesPage extends StatefulWidget {
   const LicensesPage({super.key, this.licenses});
 
   /// 測試用；正式頁面讀 [LicenseRegistry.licenses]。
-  final Stream<LicenseEntry>? licenses;
+  final Stream<LicenseEntry> Function()? licenses;
 
   @override
   State<LicensesPage> createState() => _LicensesPageState();
@@ -24,7 +25,9 @@ class LicensesPage extends StatefulWidget {
 class _LicensesPageState extends State<LicensesPage> {
   /// 套件名稱照字母排，各自的授權照收集的順序。null 是還在讀。
   Map<String, List<LicenseEntry>>? _packages;
-  bool _failed = false;
+
+  /// 讀取失敗的錯誤；null 是沒有失敗。
+  Object? _error;
 
   @override
   void initState() {
@@ -35,7 +38,8 @@ class _LicensesPageState extends State<LicensesPage> {
   Future<void> _load() async {
     try {
       final packages = <String, List<LicenseEntry>>{};
-      await for (final entry in widget.licenses ?? LicenseRegistry.licenses) {
+      await for (final entry
+          in widget.licenses?.call() ?? LicenseRegistry.licenses) {
         for (final package in entry.packages) {
           packages.putIfAbsent(package, () => []).add(entry);
         }
@@ -48,7 +52,7 @@ class _LicensesPageState extends State<LicensesPage> {
       );
     } catch (error, stackTrace) {
       AppLog.e('讀取開源許可證失敗', error: error, stackTrace: stackTrace);
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(() => _error = error);
     }
   }
 
@@ -62,10 +66,22 @@ class _LicensesPageState extends State<LicensesPage> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_failed) {
-      return const AppStateView(
+    if (_error case final error?) {
+      return AppStateView(
         icon: Icons.description_outlined,
         title: '開源許可證載入失敗',
+        description: userErrorReason(error),
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: () {
+              if (_error == null) return;
+              setState(() => _error = null);
+              _load();
+            },
+          ),
+        ],
         tone: AppStateTone.error,
       );
     }
@@ -76,21 +92,15 @@ class _LicensesPageState extends State<LicensesPage> {
         title: '沒有開源許可證',
       );
     }
-    // 骨架照一段固定樣子的套件列畫（還不知道有哪些套件），讀到了照真正的
-    // 套件先變一次形狀再換場（[GroupedListView.ready]）。
+    // 還不知道有哪些套件：載入中留白，讀到了直接換場成內容
+    // （[GroupedListView.ready]）。
     return GroupedListView(
       ready: packages != null,
       loadingLabel: '正在載入開源許可證',
       children: [
-        GroupedSection(
-          children: [
-            if (packages == null)
-              for (final length in _placeholderLengths)
-                GroupedRow(
-                  title: 'abcdefghijklmnopqrstuvwxyz'.substring(0, length),
-                  onTap: () {},
-                )
-            else
+        if (packages != null)
+          GroupedSection(
+            children: [
               for (final MapEntry(key: name, value: entries)
                   in packages.entries)
                 GroupedRow(
@@ -103,31 +113,11 @@ class _LicensesPageState extends State<LicensesPage> {
                     ),
                   ),
                 ),
-          ],
-        ),
+            ],
+          ),
       ],
     );
   }
-
-  /// 載入中骨架每一列的字數：長短交錯，像一串套件名稱；比一個畫面高。
-  static const _placeholderLengths = [
-    9,
-    14,
-    7,
-    18,
-    11,
-    6,
-    16,
-    10,
-    13,
-    8,
-    17,
-    12,
-    9,
-    15,
-    7,
-    11,
-  ];
 }
 
 /// 一個套件的授權全文：每份授權一組。

@@ -675,7 +675,6 @@ void main() {
   // 全部情境在同一個測試裡依序跑，理由同 `test/screens/app_screens_test.dart`。
   testWidgets('skeleton handoff', (tester) async {
     setUpPhone(tester);
-    mockBattery();
     await tester.runAsync(() async {
       await setUpApp();
       await seedLibrary();
@@ -718,11 +717,6 @@ void main() {
           watch = await watchSkeletonHandoffs(
             tester,
             () => scenario.action(tester),
-            capture: (shot) async => (await saveScreenshot(
-              tester,
-              '$run-$shot',
-              dir: polishDir,
-            )).path,
           );
         } catch (e) {
           error = '$e'.split('\n').first;

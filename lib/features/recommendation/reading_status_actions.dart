@@ -66,16 +66,8 @@ Future<BookReadingStatus?> maybePromptFinished(
     message: '《$bookName》已經到最後一章，要記下閱讀狀態嗎？',
     actions: [
       const AppAlertAction(label: '還在看', value: BookReadingStatus.reading),
-      const AppAlertAction(
-        label: '棄讀',
-        value: BookReadingStatus.dropped,
-        destructive: true,
-      ),
-      const AppAlertAction(
-        label: '標記看完',
-        value: BookReadingStatus.finished,
-        isDefault: true,
-      ),
+      const AppAlertAction(label: '棄讀', value: BookReadingStatus.dropped),
+      const AppAlertAction(label: '標記看完', value: BookReadingStatus.finished),
     ],
   );
   if (picked == null) return null;

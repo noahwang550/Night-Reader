@@ -3,7 +3,6 @@ import 'dart:io' as io;
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -18,7 +17,11 @@ import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/views/source_edit_basic.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/opener.dart';
+import '../../support/clipboard.dart';
 
 void main() {
   late AppDatabase db;
@@ -41,8 +44,8 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  BookSource sampleSource({String url = 'https://a.example'}) => BookSource(
-    bookSourceUrl: url,
+  BookSource sampleSource() => BookSource(
+    bookSourceUrl: 'https://a.example',
     bookSourceName: '甲書源',
     ruleToc: TocRule(chapterList: '.list li', formatJs: 'formatJs()'),
     ruleContent: ContentRule(content: '#content', webJs: 'webJs()'),
@@ -54,24 +57,16 @@ void main() {
     BookSource? source, {
     ValueChanged<String>? onSaved,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      SourceEditorPage(source: source, onSaved: onSaved),
-                ),
-              ),
-              child: const Text('開啟'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => SourceEditorPage(source: source, onSaved: onSaved),
         ),
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();
@@ -113,11 +108,24 @@ void main() {
     );
   }
 
+  testWidgets('編輯書源切換分頁後舊欄位不再收字', (tester) async {
+    await pumpEditor(tester, sampleSource());
+    await tester.enterText(field(0), '乙書源');
+    await tester.tap(find.text('搜尋'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    await tester.enterText(field(0), '新規則');
+    await tester.fling(find.byType(TabBarView), const Offset(650, 0), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('乙書源'), findsOneWidget);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
   // 同 Legado：從書源編輯進除錯時先問關鍵字，預先填書源的校驗關鍵字。
   testWidgets('debugging from the editor asks for the keyword first', (
     tester,
   ) async {
-    final source = sampleSource()..ruleSearch = SearchRule(checkKeyWord: '斗羅');
+    final source = sampleSource()..ruleSearch = SearchRule(checkKeyWord: '星羅');
     await tester.runAsync(() => dao.upsert(source));
     await pumpEditor(tester, source);
 
@@ -131,7 +139,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('輸入除錯關鍵字'), findsOneWidget);
-    expect(find.widgetWithText(TextField, '斗羅'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '星羅'), findsOneWidget);
   });
 
   testWidgets('saving keeps rules the editor does not show', (tester) async {
@@ -209,6 +217,68 @@ void main() {
     expect(find.byType(SourceEditorPage), findsOneWidget);
   });
 
+  testWidgets('編輯時書源被 AI 修復改過：存之前先問，取消就留著修好的', (tester) async {
+    await tester.runAsync(() => dao.upsert(sampleSource()));
+    final opened = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    await pumpEditor(tester, opened);
+    await tester.enterText(field(0), '乙書源');
+
+    await tester.runAsync(
+      () => dao.upsert(
+        sampleSource()..ruleContent = ContentRule(content: '#repaired'),
+      ),
+    );
+    await choose(tester, '儲存');
+    await waitFor(tester, () => find.text('覆蓋「甲書源」？').evaluate().isNotEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    final kept = await tester.runAsync(() => dao.getByUrl('https://a.example'));
+    expect(kept!.ruleContent?.content, '#repaired');
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+
+    await choose(tester, '儲存');
+    await waitFor(tester, () => find.text('覆蓋「甲書源」？').evaluate().isNotEmpty);
+    await tester.tap(find.text('覆蓋'));
+    await waitFor(
+      tester,
+      () => find.byType(SourceEditorPage).evaluate().isEmpty,
+    );
+    final saved = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    expect(saved!.bookSourceName, '乙書源');
+    expect(saved.ruleContent?.content, '#content');
+  });
+
+  testWidgets('這一頁自己存過、校驗只加了狀態分組：再存不會問', (tester) async {
+    await tester.runAsync(() => dao.upsert(sampleSource()));
+    final opened = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    await pumpEditor(tester, opened);
+    await tester.enterText(field(0), '乙書源');
+    await choose(tester, '在此書源中搜尋');
+    await waitFor(tester, () => find.byType(SearchPage).evaluate().isNotEmpty);
+    Navigator.of(tester.element(find.byType(SearchPage))).pop();
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final current = await dao.getByUrl('https://a.example');
+      await dao.upsert(current!..addGroup('搜尋失效'));
+    });
+
+    await tester.enterText(field(0), '丙書源');
+    await save(tester);
+
+    expect(find.byType(SourceEditorPage), findsNothing);
+    final saved = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    expect(saved!.bookSourceName, '丙書源');
+  });
+
   testWidgets('leaving with unsaved edits asks first', (tester) async {
     await pumpEditor(tester, sampleSource());
 
@@ -249,8 +319,8 @@ void main() {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     // 沒有登入網址的書源，登入灰掉、留在原位（ADR 0059）。
-    final login = tester.widget<InkWell>(
-      find.ancestor(of: find.text('登入'), matching: find.byType(InkWell)),
+    final login = tester.widget<PressInk>(
+      find.ancestor(of: find.text('登入'), matching: find.byType(PressInk)),
     );
     expect(login.onTap, isNull);
   });
@@ -370,22 +440,7 @@ void main() {
   });
 
   testWidgets('複製書源 copies the edited content as JSON', (tester) async {
-    String? copied;
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String;
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    final clipboard = useClipboard(tester);
     await tester.runAsync(() => dao.upsert(sampleSource()));
     final stored = await tester.runAsync(
       () => dao.getByUrl('https://a.example'),
@@ -394,28 +449,17 @@ void main() {
 
     await tester.enterText(field(0), '複製的名字');
     await choose(tester, '複製書源');
-    await waitFor(tester, () => copied != null);
+    await waitFor(tester, () => clipboard.text != null);
 
-    expect(jsonDecode(copied!), containsPair('bookSourceName', '複製的名字'));
+    expect(
+      jsonDecode(clipboard.text!),
+      containsPair('bookSourceName', '複製的名字'),
+    );
   });
 
   testWidgets('貼上書源 fills the form without saving', (tester) async {
     final pasted = sampleSource()..bookSourceName = '貼上的書源';
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.getData') {
-          return {'text': jsonEncode(pasted.toJson())};
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        null,
-      ),
-    );
+    useClipboard(tester).text = jsonEncode(pasted.toJson());
     await tester.runAsync(() => dao.upsert(sampleSource()));
     final stored = await tester.runAsync(
       () => dao.getByUrl('https://a.example'),

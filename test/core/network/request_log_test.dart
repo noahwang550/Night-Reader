@@ -34,7 +34,7 @@ void main() {
     });
 
     test('慢的回應寫出花了幾秒，快的不寫', () async {
-      // 2026-11-13 御书屋：搜尋要 48 秒，AI 看不到時間，猜了五輪。
+      // 2026-11-13 范例书屋：搜尋要 48 秒，AI 看不到時間，猜了五輪。
       Response<dynamic> sent(String path, Duration ago) => Response<dynamic>(
         requestOptions: RequestOptions(
           path: path,
@@ -65,6 +65,7 @@ void main() {
           recordResponse(_response('https://site.example/all', 200, data));
         }
       });
+      expect(log.lines, hasLength(3));
       expect(log.lines, everyElement(contains('，沒有內容')));
     });
 

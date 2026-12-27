@@ -58,18 +58,18 @@ class LaunchEntrance extends StatefulWidget {
   State<LaunchEntrance> createState() => _LaunchEntranceState();
 }
 
-/// 開 App 的骨架走到哪（`docs/state-machines.md`「進場」）。
+/// 開 App 的骨架走到哪。
 enum _Timeline {
-  /// 第一幀只畫底色：等開 App 的準備工作、清記憶體、停 idle。
+  /// 第一幀只畫底色：等開 App 的準備工作、清記憶體、停 [LaunchEntranceMotion.idle]。
   background,
 
   /// 骨架長出，不呼吸、長到最深。
   growing,
 
-  /// 長完那一格畫完起：骨架靜止，書架到了就在底下準備、拍圖，再停 idle。
+  /// 長完那一格畫完起：骨架靜止，書架到了就在底下準備、拍圖，再停 [LaunchEntranceMotion.idle]。
   grown,
 
-  /// 由左而右呼吸一口；停滿 [LaunchEntranceMotion.pause] 才收得住。書架在
+  /// 由左而右呼吸一口；停滿 [AppMotion.launchBreathPause] 才收得住。書架在
   /// 長完時已經準備好就不經過這一段。
   breathing,
 
@@ -164,7 +164,7 @@ class LaunchEntranceMotion {
   /// 每個位置把這一口氣呼完、停在最深，再在靜止的畫面上拍。
   final SkeletonRest rest = SkeletonRest();
 
-  /// 骨架長完、停過 [idle] 後開始呼吸（[Skeleton] 聽它）；一旦開始就一直是
+  /// 骨架長完、停過 [LaunchEntranceMotion.idle] 後開始呼吸（[Skeleton] 聽它）；一旦開始就一直是
   /// true。長完那一格要把骨架從長出換成呼吸、整片重建一次，停一下讓這次
   /// 重建落在靜止的畫面上，呼吸的第一格才不會跟著重。
   ValueListenable<bool> get breathing => _breathing;
@@ -191,7 +191,7 @@ class LaunchEntranceMotion {
   /// 整段進場已經結束：之後才建的骨架照一般的節奏呼吸。
   bool get isFinished => _reveal == _Reveal.done;
 
-  /// 開始呼吸、停過 [pause] 時完成；書架在長完時已經準備好（不呼吸）或系統
+  /// 開始呼吸、停過 [AppMotion.launchBreathPause] 時完成；書架在長完時已經準備好（不呼吸）或系統
   /// 要求減少動態時不停。
   Future<void> get _paused => _pauseOver.future;
   final Completer<void> _pauseOver = Completer<void>();
@@ -207,7 +207,7 @@ class LaunchEntranceMotion {
   final Completer<void> _preparationDone = Completer<void>();
 
   /// 骨架長完時書架的資料已經到了：長完那一格畫完就在靜止的畫面上建好書架、
-  /// 等封面、拍好兩張定格畫面（[capture]），清掉記憶體再隔 [idle] 就換場，
+  /// 等封面、拍好兩張定格畫面（[capture]），清掉記憶體再隔 [LaunchEntranceMotion.idle] 就換場，
   /// 不呼吸；換場前不再做重的工作（ADR 0035）。回傳開始準備的時刻；太晚（已經排好呼吸）時回傳 null，
   /// 照呼吸收住後再準備（[settleBreath]）。重複呼叫回傳同一個。
   Future<void>? requestPreparation() {
@@ -253,11 +253,11 @@ class LaunchEntranceMotion {
     }
   }
 
-  /// 書架第一次換成內容：呼吸停過 [pause]、收住（[rest]）後，[change] 把
+  /// 書架第一次換成內容：呼吸停過 [AppMotion.launchBreathPause]、收住（[rest]）後，[change] 把
   /// 書架換成內容，頁首按鈕、標題與分頁列同時換成真的，照 [screen] 換場
   /// （[sweep] 時由左而右）；播完才算整段進場結束。兩張定格畫面長完停時已經
   /// 拍好（[capture]）時，換上「之前」那張圖的下一格就開始換場；還沒拍時
-  /// 這時才拍，拍好、清掉記憶體再隔 [idle] 才換場。之後再呼叫（書架重新
+  /// 這時才拍，拍好、清掉記憶體再隔 [LaunchEntranceMotion.idle] 才換場。之後再呼叫（書架重新
   /// 載入）只做 [change]。
   Future<void> reveal({
     required VoidCallback change,
@@ -444,7 +444,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
     }
     // 骨架長完，這一格整片重建：等它畫完，書架的資料已經到了就先準備書架、
     // 拍好兩張定格畫面（[LaunchEntranceMotion.requestPreparation]），清掉
-    // 留下的記憶體，再停 idle 才開始呼吸（長完的通知在這一格建畫面之前，從
+    // 留下的記憶體，再停 [LaunchEntranceMotion.idle] 才開始呼吸（長完的通知在這一格建畫面之前，從
     // 那時就算的話，這一格越重、停得越短），開始呼吸才算停頓。
     void onStatus(AnimationStatus status) {
       if (!status.isCompleted || motion.isDirect) return;
@@ -467,7 +467,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
             return;
           }
           motion._breathe();
-          _timer = Timer(LaunchEntranceMotion.pause, () {
+          _timer = Timer(AppMotion.launchBreathPause, () {
             if (!motion._pauseOver.isCompleted) motion._pauseOver.complete();
           });
         });
@@ -533,10 +533,10 @@ class _LaunchEntranceState extends State<LaunchEntrance>
   Completer<void>? _readyBudget;
 
   /// 進場期間的低延遲模式。
-  PerformanceModeRequestHandle? _latency;
+  VoidCallback? _latency;
 
   void _releaseLatency() {
-    _latency?.dispose();
+    _latency?.call();
     _latency = null;
   }
 
@@ -589,6 +589,7 @@ class _LaunchEntranceScope extends InheritedWidget {
 class LaunchSkeleton extends StatefulWidget {
   const LaunchSkeleton({
     super.key,
+    this.backdrop,
     this.borderRadius = AppRadius.pillShape,
     required this.child,
   }) : textStyle = null;
@@ -597,7 +598,11 @@ class LaunchSkeleton extends StatefulWidget {
     super.key,
     required TextStyle this.textStyle,
     required this.child,
-  }) : borderRadius = AppRadius.cardXs;
+  }) : borderRadius = AppRadius.cardXs,
+       backdrop = null;
+
+  /// 墊在骨架輪廓內的底色。底下有書卡時，只有骨架隨進場與呼吸變淡。
+  final Color? backdrop;
 
   final BorderRadius borderRadius;
 
@@ -670,6 +675,17 @@ class _LaunchSkeletonState extends State<LaunchSkeleton> {
                 child: ExcludeSemantics(excluding: hidden, child: child),
               ),
             ),
+            if (hidden && widget.backdrop != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.backdrop,
+                      borderRadius: widget.borderRadius,
+                    ),
+                  ),
+                ),
+              ),
             if (hidden)
               Positioned.fill(
                 child: IgnorePointer(

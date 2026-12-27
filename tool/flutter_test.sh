@@ -8,36 +8,35 @@
 # 當時在跑的那一項。
 #
 #   tool/flutter_test.sh [flutter test 的參數…]   例：tool/flutter_test.sh test/features/bookmarks
-#                                                   tool/flutter_test.sh --run-skipped -t screens test/screens/x_test.dart
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
+#   tool/flutter_test.sh --affected                 只跑受改動影響的檔（tool/affected_tests.dart）
+#   HEAVY_TESTS=1 tool/flutter_test.sh …            完整範圍（test/support/heavy.dart）
 # 結束碼照 flutter test；超過時間是 124。
 #
-# 同一個資料夾一次只跑一個：兩個 flutter test 同時建置會搶 build/ 裡同一個檔
-# （sqlite3.dll），後到的直接失敗。後到的印一行、等前一個跑完再開始；前一個被
-# 強制結束留下的鎖，看鎖裡記的程序已經不在就拿掉。
+# 只在同一工作區排隊，等待不計入測試時限。
 set -o pipefail
-lock="$(cd "$(dirname "$0")/.." && pwd)/.dart_tool/flutter_test.lock"
-mkdir -p "$(dirname "$lock")"
-until mkdir "$lock" 2>/dev/null; do
-  owner="$(cat "$lock/pid" 2>/dev/null)"
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    rm -rf "$lock"
-    continue
-  fi
-  if [ -z "$waiting" ]; then
-    echo "flutter_test.sh: 這個資料夾已有另一個 flutter test 在跑，等它跑完再開始…"
-    waiting=1
-  fi
-  sleep 2
-done
-echo $$ > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT
+source "$(dirname "$0")/test_resources.sh" || exit 1
+if [[ ${1:-} == --affected ]]; then
+  shift
+  affected=$(dart "$(dirname "$0")/affected_tests.dart") || exit 1
+  if [[ -z $affected ]]; then exit 0; fi
+  # Git Bash 在 Windows 讀到的行尾是 CRLF。
+  mapfile -t affected <<< "${affected//$'\r'/}"
+  # Windows 的命令列放不下幾百個檔名；影響這麼廣就跑全部。
+  if (( ${#affected[@]} > 200 )); then affected=(); fi
+  set -- "$@" "${affected[@]}"
+fi
+nr_test_slot || exit 1
+if [[ $OSTYPE == linux* ]]; then
+  nr_args=()
+  nr_test_args "$@" || exit $?
+  set -- "${nr_args[@]}"
+fi
+nr_seed_compile_cache || exit $?
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")
-if [ "$wall" != "0" ]; then
-  runner=(timeout -k 10s "$wall" "${runner[@]}")
-fi
-"${runner[@]}" 2>&1 | awk -v wall="$wall" '
+filter_output() {
+  awk -v wall="$wall" '
   /available\)$/ { next }
   /^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: / {
     last = $0
@@ -54,3 +53,26 @@ fi
     }
   }
 '
+}
+if [[ $OSTYPE == linux* ]]; then
+  # timeout 在最外層，整批取消時測試與日誌同屬一個程序群組。
+  # 正常逾時只停測試，讓過濾器讀完最後的進度。部分 awk 在磁碟滿時仍
+  # 傳回成功，交給 cat 做最後的寫入檢查。兩邊都失敗時優先保留測試碼。
+  export -f filter_output
+  export wall
+  # 有的 timeout 收到 0 會直接執行子命令，不再轉送取消訊號。
+  limit=$wall
+  if [[ $limit == 0 ]]; then limit=infinity; fi
+  exec timeout -k 10s "$limit" bash -c '
+    set -o pipefail
+    trap : TERM
+    "$@" 2>&1 | (trap "" TERM; exec 9>&-; filter_output | cat)
+    result=("${PIPESTATUS[@]}")
+    if ((result[0] != 0)); then exit "${result[0]}"; fi
+    exit "${result[1]}"
+  ' "$0" "${runner[@]}"
+fi
+if [ "$wall" != "0" ]; then
+  runner=(timeout -k 10s "$wall" "${runner[@]}")
+fi
+"${runner[@]}" 2>&1 | filter_output

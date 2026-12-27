@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
@@ -112,7 +113,8 @@ class RepairItem {
   /// 套用了同網站哪一個 AI 修好的規則（[RepairOutcome.shared]）。
   RepairItem? sharedFrom;
 
-  /// 網站不在了、已經刪掉了（[SourceRepairBatch.deleteGone]）。
+  /// 書源已經刪掉了（[SourceRepairBatch.deleteGone]、
+  /// [SourceRepairBatch.keepDeleted]）。
   bool deleted = false;
 
   bool get isFinished => outcome != null;
@@ -142,7 +144,7 @@ class SourceRepairBatch extends ChangeNotifier {
     Future<void> Function(BookSource repaired, BookSource original)? save,
     Future<void> Function(BookSource source, SiteCheck site)? markGone,
     Future<void> Function(BookSource source, String? reason)? markUnfixable,
-    Future<void> Function(List<String> urls)? delete,
+    Future<Set<String>> Function(Set<String> urls, String tag)? delete,
     AiRepairSession Function(BookSource source, RepairItem item)? session,
     DateTime Function()? now,
     Map<String, RepairDone> done = const {},
@@ -163,7 +165,7 @@ class SourceRepairBatch extends ChangeNotifier {
            tokensUsed ??
            done.values.fold(0, (sum, result) => sum + result.tokens),
        _now = now ?? DateTime.now,
-       _check = check ?? _defaultCheck,
+       _check = check ?? AiRepairDefaults.check,
        _save = save ?? _defaultSave,
        _markGone = markGone ?? _defaultMarkGone,
        _markUnfixable = markUnfixable ?? markAiUnfixable,
@@ -194,7 +196,7 @@ class SourceRepairBatch extends ChangeNotifier {
   final Future<void> Function(BookSource repaired, BookSource original) _save;
   final Future<void> Function(BookSource source, SiteCheck site) _markGone;
   final Future<void> Function(BookSource source, String? reason) _markUnfixable;
-  final Future<void> Function(List<String> urls) _delete;
+  final Future<Set<String>> Function(Set<String> urls, String tag) _delete;
   final DateTime Function() _now;
   late final AiRepairSession Function(BookSource source, RepairItem item)
   _session;
@@ -243,6 +245,10 @@ class SourceRepairBatch extends ChangeNotifier {
 
   bool get isPaused => _phase == WorkPhase.paused;
 
+  /// 正在用校驗服務重新校驗（含按了暫停或結束、校驗還沒停好）：這時書源管理
+  /// 狀態列上的校驗是這一批的。
+  bool get isRechecking => _activeRecheckService != null;
+
   /// 按了暫停或結束、還沒停好：做著的那一段看到就收手。
   bool get _halting => _phase.settling;
 
@@ -274,6 +280,19 @@ class SourceRepairBatch extends ChangeNotifier {
       _sessions.add(session);
     }
     return left.values.toList();
+  }
+
+  /// 接著做：上一批 [previous] 已經有結果、但書源已經刪掉的（重開時照網址
+  /// 讀不到），結果照原本的位置留著，算已刪除。先於 [adoptSessions] 叫，經手的
+  /// AI 修復才接得上。
+  void keepDeleted(SourceRepairBatch previous) {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
+    for (final (index, item) in previous.items.indexed) {
+      if (!item.isFinished || urls.contains(item.source.bookSourceUrl)) {
+        continue;
+      }
+      items.insert(min(index, items.length), item..deleted = true);
+    }
   }
 
   /// 已經有結果的書源（照現在的網址）：暫停的存檔存它。
@@ -325,8 +344,9 @@ class SourceRepairBatch extends ChangeNotifier {
       for (final item in items) {
         item.priorCheck = null;
       }
-      if (_phase == WorkPhase.pausing) {
-        // 暫停：沒結果的留著，接著做時再處理。
+      if (_phase == WorkPhase.pausing && _pending().isNotEmpty) {
+        // 暫停：沒結果的留著，接著做時再處理。按下去時正在收尾的剛好是最後
+        // 一個，沒有剩的了，就是做完。
         _phase = WorkPhase.paused;
         CrashTrail.action('修復異常書源暫停了');
         _notify();
@@ -550,7 +570,7 @@ class SourceRepairBatch extends ChangeNotifier {
     await _pool(moving, siteConcurrency, (item) async {
       if (_halting) return;
       final candidate = movedSource(item.source, item.site!.movedTo!);
-      if (await _passes(item, candidate)) {
+      if (await _passes(item, candidate, (why) => item.detail = why)) {
         _finish(item, RepairOutcome.moved, '換成 ${candidate.bookSourceUrl}');
       }
     });
@@ -615,7 +635,8 @@ class SourceRepairBatch extends ChangeNotifier {
     for (final item in siblings) {
       if (_halting) return;
       final candidate = sharedSource(item.source, fixed);
-      if (await _passes(item, candidate)) {
+      String? notSaved;
+      if (await _passes(item, candidate, (why) => notSaved = why)) {
         item.sharedFrom = lead;
         _finish(
           item,
@@ -626,13 +647,14 @@ class SourceRepairBatch extends ChangeNotifier {
         _finish(
           item,
           RepairOutcome.notFixed,
-          '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
+          notSaved ?? '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
         );
       }
     }
   }
 
-  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒。
+  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒；
+  /// 通過了卻存不進去（例如這段時間書源被改過）的原因交給 [notSaved]。
   ///
   /// 候選書源（換了網址、套用同網站修好的規則）還沒採用：校驗時規則存的
   /// 變數、登入資訊與登入標頭寫在它自己的一份草稿
@@ -640,7 +662,11 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 沒採用就丟掉；換到原本沒用到的網站時不寫回（[keepsLoginData]）。校驗
   /// 照試跑的邊界（[trialPolicyFor]）：試探搬家的新網域不帶舊網域的登入標頭
   /// 與 Cookie。
-  Future<bool> _passes(RepairItem item, BookSource candidate) async {
+  Future<bool> _passes(
+    RepairItem item,
+    BookSource candidate,
+    void Function(String why) notSaved,
+  ) async {
     if (_halting) return false;
     final draft = const Uuid().v4();
     try {
@@ -665,7 +691,7 @@ class SourceRepairBatch extends ChangeNotifier {
       try {
         await _save(saved, item.source);
       } catch (error) {
-        item.detail = '$error';
+        notSaved('$error');
         return false;
       }
       final keeps = keepsLoginData(item.source, saved);
@@ -683,6 +709,9 @@ class SourceRepairBatch extends ChangeNotifier {
         }
       }
       return true;
+    } on SourceCheckBroken {
+      // 沒校驗成（[spawnSourceCheck] 記過了），當成沒通過，往下一步走。
+      return false;
     } finally {
       try {
         await BaseSource.discardDraftVariables(draft);
@@ -700,9 +729,9 @@ class SourceRepairBatch extends ChangeNotifier {
       if (item.outcome == RepairOutcome.siteGone && !item.deleted) item,
   ];
 
-  /// 網站不在了的書源全部刪掉（使用者 2026-11-13：不停用，直接刪）。修到
-  /// 一半就刪的，之後才判定網站不在了的照樣列著、可以再刪。
-  Future<void> deleteGone() async => _deleteItems(goneLeft);
+  /// 只刪除開啟確認框時列出、確認後仍符合條件的書源。
+  Future<int> deleteGone(Set<String> confirmedUrls) =>
+      _deleteItems(goneLeft, confirmedUrls, siteBrokenSourceGroupTag);
 
   /// AI 已確認網站不穩定、無法修復的書源：列為可移除，不自動刪除。
   /// 同網站的其他書源也在 AI 放棄時一起標記。
@@ -727,16 +756,28 @@ class SourceRepairBatch extends ChangeNotifier {
       if (!item.deleted) item,
   ];
 
-  Future<void> deleteUnstable() async => _deleteItems(unstableLeft);
+  Future<int> deleteUnstable(Set<String> confirmedUrls) =>
+      _deleteItems(unstableLeft, confirmedUrls, unstableSourceGroupTag);
 
-  Future<void> _deleteItems(List<RepairItem> toDelete) async {
-    if (toDelete.isEmpty || _editing) return;
+  Future<int> _deleteItems(
+    List<RepairItem> candidates,
+    Set<String> confirmedUrls,
+    String tag,
+  ) async {
+    final urls = {
+      for (final item in candidates)
+        if (confirmedUrls.contains(item.source.bookSourceUrl))
+          item.source.bookSourceUrl,
+    };
+    if (urls.isEmpty || _editing) return 0;
+    late final Set<String> deleted;
     await _edit(() async {
-      await _delete([for (final item in toDelete) item.source.bookSourceUrl]);
-      for (final item in toDelete) {
-        item.deleted = true;
+      deleted = await _delete(urls, tag);
+      for (final item in candidates) {
+        if (deleted.contains(item.source.bookSourceUrl)) item.deleted = true;
       }
     });
+    return deleted.length;
   }
 
   Future<void> _edit(Future<void> Function() work) async {
@@ -861,11 +902,6 @@ class SourceRepairBatch extends ChangeNotifier {
     }
   }
 
-  static Future<SourceCheckIsolateResult?> _defaultCheck(
-    BookSource source,
-    CancelToken cancelToken,
-  ) => AiRepairDefaults.check(source, cancelToken);
-
   static Future<void> _defaultSave(BookSource repaired, BookSource original) =>
       saveRepairedSource(repaired, original, backups: AiRepairBackups.instance);
 
@@ -873,8 +909,11 @@ class SourceRepairBatch extends ChangeNotifier {
   static Future<void> _defaultMarkGone(BookSource source, SiteCheck site) =>
       markSiteGone(source, site.detail);
 
-  static Future<void> _defaultDelete(List<String> urls) =>
-      getIt<BookSourceDao>().deleteByUrls(urls);
+  static Future<Set<String>> _defaultDelete(Set<String> urls, String tag) =>
+      getIt<BookSourceDao>().deleteMatching(
+        urls,
+        (source) => source.hasGroupTag(tag),
+      );
 
   AiRepairSession _defaultSession(BookSource source, RepairItem item) =>
       AiRepairSession(
@@ -893,41 +932,41 @@ class SourceRepairBatch extends ChangeNotifier {
 /// AI 確認無法修復：標「AI 修不好」，下次整批修復跳過（ADR 0054）。
 /// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。
 /// 這段時間已刪掉的書源不寫。
-Future<void> markAiUnfixable(BookSource source, String? reason) async {
-  final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  final unstable = reason == 'site_unstable';
-  if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
-      (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
-    return;
-  }
-  if (unstable) {
-    current
-      ..removeInvalidGroups()
-      ..removeErrorComment()
-      ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
-      ..addErrorComment('AI：網站不穩定，無法修復');
-  }
-  current.addGroup(aiUnfixableSourceGroupTag);
-  await dao.upsert(current);
-}
+Future<void> markAiUnfixable(BookSource source, String? reason) =>
+    _mark(source, (current) {
+      final unstable = reason == 'site_unstable';
+      if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
+          (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
+        return false;
+      }
+      if (unstable) {
+        current
+          ..removeInvalidGroups()
+          ..removeErrorComment()
+          ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
+          ..addErrorComment('AI：網站不穩定，無法修復');
+      }
+      current.addGroup(aiUnfixableSourceGroupTag);
+      return true;
+    });
 
 /// 網站不在了：書源標「網站失效」（ADR 0054），原因寫進錯誤註解；書源在這
 /// 段時間被刪掉了就不寫。
-Future<void> markSiteGone(BookSource source, String detail) async {
-  final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  current
-    ..removeInvalidGroups()
-    ..removeErrorComment()
-    ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
-    ..addErrorComment('網站: $detail');
-  await dao.upsert(current);
-}
+Future<void> markSiteGone(BookSource source, String detail) =>
+    _mark(source, (current) {
+      current
+        ..removeInvalidGroups()
+        ..removeErrorComment()
+        ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
+        ..addErrorComment('網站: $detail');
+      return true;
+    });
 
-/// 網站搬到 [movedTo]（`https://www.new.com`）：書源網址換開頭，規則裡寫死的
+/// 照現在的那一份書源改標記（[BookSourceDao.editStored]）。
+Future<void> _mark(BookSource source, bool Function(BookSource current) edit) =>
+    getIt<BookSourceDao>().editStored(source.bookSourceUrl, edit);
+
+/// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的
 /// 舊網域也換成新的，規則改了就記下時間。名稱、分組與註解照舊。
 BookSource movedSource(BookSource source, String movedTo) {
   final from = Uri.parse(siteOrigin(source.bookSourceUrl)!).host;
@@ -955,8 +994,8 @@ BookSource movedSource(BookSource source, String movedTo) {
     ..lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
 }
 
-/// [text] 裡完整的網域 [from] 換成 [to]：前後不能接著網域的字，`old.com`
-/// 不會改到 `ebook.com` 或 `old.com.cn`。
+/// [text] 裡完整的網域 [from] 換成 [to]：前後不能接著網域的字，`old.example`
+/// 不會改到 `bold.example` 或 `old.example.org`。
 String _replaceDomain(String text, String from, String to) => text.replaceAll(
   RegExp(
     '(?<![A-Za-z0-9-])${RegExp.escape(from)}(?![A-Za-z0-9-]|\\.[A-Za-z0-9])',

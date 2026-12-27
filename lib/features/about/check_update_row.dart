@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 import 'update_check_runner.dart';
 
@@ -26,10 +28,7 @@ class CheckUpdateRow extends StatefulWidget
         // 目前版本寫在「關於夜讀」頁頂，這裡只在檢查時顯示狀態。
         value: checking ? '檢查中…' : null,
         trailing: checking
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const LoadingSpinner(size: 18, strokeWidth: 2)
             : null,
         showChevron: !checking,
         onTap: onTap,
@@ -59,13 +58,12 @@ class _CheckUpdateRowState extends State<CheckUpdateRow> {
     final message = switch (outcome) {
       UpdateCheckOutcome.shown => null,
       UpdateCheckOutcome.upToDate => '已是最新版',
-      UpdateCheckOutcome.failed => '檢查更新失敗，請稍後再試',
+      UpdateCheckOutcome.failed => failureMessage('檢查更新', '無法取得版本資訊，請稍後再試'),
       UpdateCheckOutcome.dismissed => null,
       UpdateCheckOutcome.notSupported => '目前平台不支援自動更新',
     };
     if (message != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     }
   }
 

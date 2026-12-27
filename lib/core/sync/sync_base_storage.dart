@@ -55,7 +55,21 @@ class SyncBaseStorage {
     );
     try {
       await temp.writeAsString(jsonEncode(json), flush: true);
-      await temp.rename(file.path);
+      for (var attempt = 0; ; attempt++) {
+        try {
+          await temp.rename(file.path);
+          break;
+        } on FileSystemException {
+          // Windows 不能直接覆寫還存在著的檔；刪掉再試一次。
+          if (!Platform.isWindows || attempt >= 5) rethrow;
+          try {
+            if (await file.exists()) await file.delete();
+          } on FileSystemException {
+            // 另一筆同時在寫，稍等再試。
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+      }
     } catch (_) {
       try {
         if (await temp.exists()) await temp.delete();

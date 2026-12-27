@@ -171,6 +171,7 @@ Future<DownloadPlan> _planDownload(
   if (chapters.isEmpty) {
     // 本地書的目錄在加入時就建好，沒有就是檔案讀不出章節。
     if (source == null) throw DownloadFailure.sourceBroken(DownloadPart.toc);
+    final revision = await getIt<BookDao>().revisionOf(task.bookUrl);
     try {
       chapters = await BookSourceService().getChapterList(
         source,
@@ -186,7 +187,13 @@ Future<DownloadPlan> _planDownload(
     // 抓不到目錄就記為失敗，書架自動下載照重試規則隔一天再試，不會
     // 每次開 App 都打一次書源（ADR 0008）。
     if (chapters.isEmpty) throw DownloadFailure.sourceBroken(DownloadPart.toc);
-    await chapterDao.insertChapters(chapters);
+    if (cancelToken.cancelError case final cancelled?) throw cancelled;
+    chapters = await chapterDao.fillMissingChapters(
+      task.bookUrl,
+      chapters,
+      revision: revision,
+    );
+    if (chapters.isEmpty) throw DownloadFailure.bookRemoved;
   }
   // 範圍用章節網址記，這時才對照目前的目錄換算（ADR 0008），排隊或
   // 暫停期間書源插章、刪章都不會選到別章。
@@ -405,18 +412,20 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
     task.successCount = 0;
     task.errorCount = 0;
     task.clearFailure();
-    await downloadDao.updateProgress(
-      task.bookUrl,
-      status: DownloadTask.statusDownloading,
-      successCount: 0,
-      errorCount: 0,
-      failureOf: task,
-    );
-    update();
 
     var stoppedEarly = false;
     int? run;
     try {
+      // 寫不進去（儲存空間滿、資料庫出錯）也要走下面的失敗收尾與 finally，
+      // 不然這一輪的名額放不掉，移出書架會一直等。
+      await downloadDao.updateProgress(
+        task.bookUrl,
+        status: DownloadTask.statusDownloading,
+        successCount: 0,
+        errorCount: 0,
+        failureOf: task,
+      );
+      update();
       final plan = await planDownloadInSourceIsolate(
         task,
         cancelToken: cancelToken,
@@ -505,7 +514,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
               task.errorCount++;
               consecutiveFailures++;
               task.setFailure(
-                reason: failure.reason,
+                reason: failure.recordedReason,
                 message: failure.message,
                 chapterIndex: chapter.index,
               );
@@ -560,14 +569,22 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           task.status != DownloadTask.statusPaused) {
         // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。
         final failure = DownloadFailure.of(e, part: DownloadPart.toc);
-        task.setFailure(reason: failure.reason, message: failure.message);
+        task.setFailure(
+          reason: failure.recordedReason,
+          message: failure.message,
+        );
         task.status = DownloadTask.statusFailed;
         task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-        await downloadDao.updateProgress(
-          task.bookUrl,
-          status: DownloadTask.statusFailed,
-          failureOf: task,
-        );
+        try {
+          await downloadDao.updateProgress(
+            task.bookUrl,
+            status: DownloadTask.statusFailed,
+            failureOf: task,
+          );
+        } catch (writeError) {
+          // 同一個寫入問題：記憶體裡已標失敗，收尾照走。
+          AppLog.w('下載失敗狀態寫不進資料庫: $writeError');
+        }
       }
     } finally {
       // 已經開抓的章節在開始時就拿到了書與章節，放掉不影響它們跑完。

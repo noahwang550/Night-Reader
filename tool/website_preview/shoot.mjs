@@ -19,7 +19,13 @@ if (!outDir) {
 }
 mkdirSync(outDir, { recursive: true });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../website');
-const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+// 各系統預設的 Chrome 與 Python；裝在別處時用環境變數 CHROME、PYTHON 指定。
+const windows = process.platform === 'win32';
+const chromePath = process.env.CHROME ?? {
+  win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+}[process.platform] ?? 'google-chrome';
+const python = process.env.PYTHON ?? (windows ? 'python' : 'python3');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 向系統要一個現在沒人用的連接埠。
 const freePort = () => new Promise((res, rej) => {
@@ -29,11 +35,13 @@ const freePort = () => new Promise((res, rej) => {
 });
 
 const httpPort = await freePort();
-const server = spawn('python', ['-I', '-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', root], { stdio: 'ignore' });
+const server = spawn(python, ['-I', '-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', root], { stdio: 'ignore' });
 // Chrome 自己挑偵錯連接埠，寫在這次新開的設定資料夾的 DevToolsActivePort，只連這一個。
 const profile = mkdtempSync(join(tmpdir(), 'nr-shoot-'));
 const chrome = spawn(chromePath, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--hide-scrollbars', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
-const stop = (message) => { chrome.kill(); server.kill(); console.error(message); process.exit(1); };
+// 不管正常拍完、拍到一半出錯還是下面主動停下，離開時都收掉這兩個程序。
+process.on('exit', () => { chrome.kill(); server.kill(); });
+const stop = (message) => { console.error(message); process.exit(1); };
 
 async function serverReady() {
   for (let i = 0; i < 60; i++) {
@@ -63,6 +71,7 @@ async function connect() {
 await serverReady();
 
 const ws = new WebSocket(await connect());
+ws.onclose = () => stop('chrome 斷線了');
 await new Promise((r) => (ws.onopen = r));
 let id = 0;
 const pending = new Map();
@@ -104,5 +113,4 @@ for (const sz of sizesArg.split(',')) {
   console.log('完成', sz, list.length, '張');
 }
 console.log(errors.length ? `主控台錯誤：\n${errors.join('\n')}` : '主控台沒有錯誤');
-ws.close(); chrome.kill(); server.kill();
 process.exit(0);

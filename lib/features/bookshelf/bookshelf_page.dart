@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:night_reader/shared/shelf_look.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
+
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/comic/comic_folder_picker.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -13,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/recommendation/reading_status.dart';
 import 'package:night_reader/features/recommendation/reading_status_actions.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -33,7 +37,9 @@ import 'package:night_reader/features/bookshelf/widgets/shelf_batch_metadata_she
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
@@ -42,6 +48,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -52,24 +59,34 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
-import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
 enum _BookshelfBatchAction { checkUpdate, delete }
 
-/// 一次加入好幾個本地書的結果，寫給讀者看：全成功、部分失敗或全失敗。
-/// [failed] 是失敗的檔名（不含副檔名）和原因（`檔名：原因`）。
+/// 一次加入好幾個本地書的結果，寫給讀者看：全成功、部分失敗或全失敗，書架上
+/// 本來就有的另外說「已在書架」。
+/// [failed] 是失敗的檔名（不含副檔名）和原因（`檔名：原因`），[existing]
+/// 是本來就在書架上的書名。
 @visibleForTesting
 String localBookImportMessage({
   required int added,
   required List<String> failed,
+  List<String> existing = const [],
 }) {
-  if (failed.isEmpty) return added == 1 ? '匯入成功' : '已加入 $added 本';
+  final already = existing.isEmpty
+      ? null
+      : '${existing.map((name) => '《$name》').join('、')}已在書架';
+  if (failed.isEmpty) {
+    if (already == null) return added == 1 ? '已加入書架' : '已加入 $added 本';
+    return added == 0 ? already : '已加入 $added 本，$already';
+  }
   final names = failed.join('、');
-  if (added == 0) return '匯入失敗：$names';
-  return '已加入 $added 本，${failed.length} 本失敗：$names';
+  final lead = added == 0
+      ? '匯入失敗：$names'
+      : '已加入 $added 本，${failed.length} 本失敗：$names';
+  return already == null ? lead : '$lead；$already';
 }
 
 /// 頁首兩個選單的非排序項目；排序項目直接用 [BookshelfSortMode]。
@@ -114,7 +131,7 @@ enum _ShelfMenuAction {
   importFile,
 }
 
-/// 「整理」第二層的分組選項；[groupId] 是 null 時是全部。
+/// [groupId] 是 null 時顯示全部分組。
 class _GroupChoice {
   const _GroupChoice(this.groupId);
 
@@ -137,8 +154,7 @@ enum _BookMenuAction {
 }
 
 /// 書架頁首會跟著變的書架狀態：多選時左邊的「全選／全不選」看目前畫面上
-/// 有幾本。整理與加入選單的項目在打開時才讀書架，檢查中的流光自己聽
-/// [BookshelfProvider.checkingShelf]，都不必隨書架通知重建頁首。
+/// 有幾本。整理與加入選單的項目在打開時才讀書架，不必隨書架通知重建頁首。
 typedef _ShelfHeaderState = ({int shownCount});
 
 /// 書架主體看起來會變的狀態：書卡內容由書卡自己聽（[bookListenable]），
@@ -203,6 +219,19 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   final Set<String> _selectedUrls = {};
   _BookshelfBatchAction? _batchAction;
+
+  /// 這次檢查更新按了「結束」，等正在查的那本查完。
+  bool _endingCheck = false;
+
+  /// 拖動而改成自訂排序之前的排序方式；null 是沒有拖動過，或之後又換過。
+  /// 清單照它當作沒換排序（[_shownSort]）：書已經放在定位，不整頁交叉淡
+  /// 化、捲動位置也留著；復原時那幾本滑回去。
+  BookshelfSortMode? _draggedFrom;
+
+  Object _shownSort(BookshelfProvider provider) {
+    if (provider.sortMode != BookshelfSortMode.custom) _draggedFrom = null;
+    return _draggedFrom ?? provider.sortMode;
+  }
 
   /// 書移到最前面這類順序改變時書卡平滑換位（換排序方式整頁交叉淡化），新加入的書淡入。
   /// 移出的書淡完時重建一次，清單才真的拿掉它們、其他書卡補位。
@@ -402,18 +431,9 @@ class _BookshelfPageState extends State<BookshelfPage>
                   child: AnimatedSwitcher(
                     duration: AppMotion.menu,
                     switchInCurve: AppMotion.menuCurve,
-                    switchOutCurve: Curves.easeInCubic,
+                    switchOutCurve: AppMotion.exitCurve,
                     // 跟分頁列一樣從畫面外滑上來，不淡（ADR 0022）。
-                    transitionBuilder: (child, animation) => AnimatedBuilder(
-                      animation: animation,
-                      child: child,
-                      builder: (context, child) => GlassSlide(
-                        shown: animation.value,
-                        edge: AxisDirection.down,
-                        gap: slot.bottom,
-                        child: child!,
-                      ),
-                    ),
+                    transitionBuilder: GlassSlide.fromBottom(slot.bottom),
                     child: _isMultiSelect
                         ? _buildEditToolbar(provider)
                         : const SizedBox.shrink(),
@@ -434,8 +454,8 @@ class _BookshelfPageState extends State<BookshelfPage>
           shown.isNotEmpty && _selectedUrls.length == shown.length;
       return GlassNavHeader(
         morph: true,
-        title: '已選 ${_selectedUrls.length} 本',
-        // 同書源管理的多選：左全選、右完成（docs/design/components.md）。
+        title: _selectedUrls.isEmpty ? '選取書籍' : '已選 ${_selectedUrls.length} 本',
+        // 同書源管理的多選：左全選、右完成。
         leading: GlassTextButton(
           label: allSelected ? '全不選' : '全選',
           onPressed: _batchAction != null
@@ -461,7 +481,6 @@ class _BookshelfPageState extends State<BookshelfPage>
     return GlassNavHeader(
       morph: true,
       title: '書架',
-      titleSheen: provider.checkingShelf,
       leading: Builder(
         builder: (buttonContext) => GlassMenuButton<Object>(
           icon: Icons.swap_vert_rounded,
@@ -526,15 +545,31 @@ class _BookshelfPageState extends State<BookshelfPage>
         enabled: !provider.isGridView,
       ),
       const GlassMenuDivider(),
-      const GlassMenuItem(
+      GlassMenuItem(
         value: _ShelfMenuAction.sortFilter,
         label: '排序與篩選',
         submenu: true,
+        shortcuts: BookshelfMenuShortcuts(
+          choices: [
+            for (final mode in const [
+              BookshelfSortMode.recentRead,
+              BookshelfSortMode.updateTime,
+              BookshelfSortMode.bookName,
+            ])
+              _sortItem(provider, mode),
+          ],
+        ),
       ),
-      const GlassMenuItem(
+      GlassMenuItem(
         value: _ShelfMenuAction.groups,
         label: '分組',
         submenu: true,
+        shortcuts: provider.groups.isEmpty
+            ? null
+            : BookshelfMenuShortcuts(
+                choices: _groupItems(provider),
+                pinFirst: true,
+              ),
       ),
       GlassMenuItem(
         value: _ShelfMenuAction.categories,
@@ -562,16 +597,19 @@ class _BookshelfPageState extends State<BookshelfPage>
     ];
   }
 
-  /// 「整理」第二層：排序與篩選收在同一個選單，第一層才不會長到半個螢幕
-  /// 以上（使用者選的，見 docs/design/screens.md「書架」）。
+  GlassMenuItem<BookshelfSortMode> _sortItem(
+    BookshelfProvider provider,
+    BookshelfSortMode mode,
+  ) => GlassMenuItem(
+    value: mode,
+    label: mode.label,
+    checked: provider.sortMode == mode,
+  );
+
+  /// 第二層保留完整排序和類別篩選。
   List<GlassMenuEntry<Object>> _sortFilterEntries(BookshelfProvider provider) {
     return [
-      for (final mode in BookshelfSortMode.values)
-        GlassMenuItem(
-          value: mode,
-          label: mode.label,
-          checked: provider.sortMode == mode,
-        ),
+      for (final mode in BookshelfSortMode.values) _sortItem(provider, mode),
       // 篩選一直在；書架上沒有的那一類、或書架上只有一種書時灰掉（ADR 0059）。
       const GlassMenuDivider(),
       for (final choice in _KindFilterChoice.all)
@@ -597,32 +635,33 @@ class _BookshelfPageState extends State<BookshelfPage>
       _sortFilterEntries(provider),
     );
     if (value == null || !mounted) return;
-    // 選單正在收起；等它收完、畫面靜止一段時間，才換排序與重讀。重的工作
-    // （整份清單換成新順序）這時做完，交叉淡化接著在靜止的畫面上開始
-    // （ADR 0037 策略一）。
-    await Future<void>.delayed(glassMenuExitDuration + AppMotion.stillGap);
-    if (!mounted) return;
     await _onShelfMenuSelected(provider, value);
   }
 
-  /// 「整理」第二層：切換書架看哪一組，最後一項打開分組管理。
-  Future<void> _openGroupsMenu(
-    BuildContext buttonContext,
-    BookshelfProvider provider,
-  ) async {
-    final value = await showGlassSubmenu<Object>(buttonContext, [
+  List<GlassMenuItem<_GroupChoice>> _groupItems(BookshelfProvider provider) {
+    final active = provider.activeGroupId;
+    return [
       GlassMenuItem(
         value: const _GroupChoice(null),
         label: '全部',
-        checked: provider.activeGroupId == null,
+        checked: active == null,
       ),
       for (final group in provider.groups)
         GlassMenuItem(
           value: _GroupChoice(group.groupId),
           label: group.groupName,
           translate: false,
-          checked: provider.activeGroupId == group.groupId,
+          checked: active == group.groupId,
         ),
+    ];
+  }
+
+  Future<void> _openGroupsMenu(
+    BuildContext buttonContext,
+    BookshelfProvider provider,
+  ) async {
+    final value = await showGlassSubmenu<Object>(buttonContext, [
+      ..._groupItems(provider),
       const GlassMenuDivider(),
       const GlassMenuItem(
         value: _GroupMenuAction.manage,
@@ -631,12 +670,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       ),
     ]);
     if (!mounted || value == null) return;
-    switch (value) {
-      case _GroupChoice(:final groupId):
-        provider.setGroupFilter(groupId);
-      case _GroupMenuAction.manage:
-        await showShelfGroupsSheet(context, provider);
-    }
+    await _onShelfMenuSelected(provider, value);
   }
 
   static const List<GlassMenuEntry<Object>> _addMenuEntries = [
@@ -677,7 +711,16 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
     Object value,
   ) async {
+    // 捷徑與完整清單都等選單收完再換排序或類別，讓書架靜止後才重排（ADR 0037）。
+    if (value is BookshelfSortMode || value is _KindFilterChoice) {
+      await Future<void>.delayed(AppMotion.viewSwitchWait);
+    }
+    if (!mounted) return;
     switch (value) {
+      case _GroupChoice(:final groupId):
+        provider.setGroupFilter(groupId);
+      case _GroupMenuAction.manage:
+        await showShelfGroupsSheet(context, provider);
       case BookshelfSortMode mode:
         await provider.setSortMode(mode);
       case _KindFilterChoice choice:
@@ -760,12 +803,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     _contentShown = true;
     final grid = provider.isGridView;
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final sort = _shownSort(provider);
     // 移出的書淡出期間仍在清單裡（已不在書架上，取上次畫的那一本）。
     final shelfBooks = provider.shownBooks;
     final shownUrls = _motion.update(
       [for (final book in shelfBooks) book.bookUrl],
       grid: grid,
-      sort: provider.sortMode,
+      sort: sort,
       animate: animate,
     );
     final known = {
@@ -780,15 +824,17 @@ class _BookshelfPageState extends State<BookshelfPage>
       return Padding(
         padding: EdgeInsets.only(top: insets.top, bottom: insets.bottom),
         child: AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '書架載入失敗',
           description: provider.loadErrorMessage,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: provider.loadBooks,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.loadBooks,
+            ),
+          ],
         ),
       );
     }
@@ -802,15 +848,17 @@ class _BookshelfPageState extends State<BookshelfPage>
         child: AppStateView(
           icon: Icons.filter_alt_off,
           title: onlyGroup ? '這個分組沒有書' : '沒有符合篩選的書',
-          primaryAction: AppStateAction(
-            label: '顯示全部',
-            icon: Icons.clear,
-            onPressed: () {
-              provider.setGroupFilter(null);
-              provider.setKindFilter(null);
-              provider.clearClassificationFilters();
-            },
-          ),
+          actions: [
+            AppStateAction(
+              label: '顯示全部',
+              icon: Icons.clear_rounded,
+              onPressed: () {
+                provider.setGroupFilter(null);
+                provider.setKindFilter(null);
+                provider.clearClassificationFilters();
+              },
+            ),
+          ],
         ),
       );
     }
@@ -829,26 +877,30 @@ class _BookshelfPageState extends State<BookshelfPage>
               key: const ValueKey('has-sources'),
               icon: Icons.auto_stories_outlined,
               title: '書架還是空的',
-              primaryAction: AppStateAction(
-                label: '搜尋書籍',
-                icon: Icons.search,
-                onPressed: _openSearch,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '搜尋書籍',
+                  icon: Icons.search_rounded,
+                  onPressed: _openSearch,
+                ),
+              ],
             ),
             false => AppStateView(
               key: const ValueKey('no-sources'),
               icon: Icons.auto_stories_outlined,
               title: '書架還是空的',
-              primaryAction: AppStateAction(
-                label: '匯入書源',
-                icon: Icons.download_rounded,
-                onPressed: _openSourceManager,
-              ),
-              secondaryAction: AppStateAction(
-                label: '加入本地書籍',
-                icon: Icons.file_open_outlined,
-                onPressed: () => unawaited(_pickLocalBook(provider)),
-              ),
+              actions: [
+                AppStateAction(
+                  label: '匯入書源',
+                  icon: Icons.download_rounded,
+                  onPressed: _openSourceManager,
+                ),
+                AppStateAction(
+                  label: '加入本地書籍',
+                  icon: Icons.file_open_outlined,
+                  onPressed: () => unawaited(_pickLocalBook(provider)),
+                ),
+              ],
             ),
           },
         ),
@@ -856,25 +908,21 @@ class _BookshelfPageState extends State<BookshelfPage>
     }
     // 編輯工具列佔用分頁列的位置，清單底部讓出的高度不變。
     final bottom = insets.bottom + _bottomGap(grid);
-    // 新清單先在畫面上建好、靜止 AppMotion.stillGap，再照原本的時長交叉
-    // 淡化：建整份清單的重工作落在畫面不動的那幾幀，動畫中不再重建
-    // （ADR 0037 策略一）。
-    final crossFade = AppMotion.fade + AppMotion.stillGap;
-    final hold = AppMotion.stillGap.inMicroseconds / crossFade.inMicroseconds;
-    // 下拉在背景檢查更新：不轉圈，檢查期間不會重複觸發；結果只在書卡角標
-    // 上顯示 5 秒。
+    // 下拉在背景檢查更新：不轉圈，檢查期間不會重複觸發。
     return RefreshIndicator.noSpinner(
-      onRefresh: () => provider.refreshBookshelf(userInitiated: true),
+      onRefresh: () => _pullToRefresh(provider),
       // 網格與列表互換、換排序方式時整頁交叉淡化。兩種檢視的封面大小、
       // 位置與捲動位置都不同；換排序時大半書卡的新位置在畫面外，逐本滑動
       // 對不上畫面外的書（只看得到畫面上的那幾本會突然消失）。整頁淡化
       // 較穩，也和 App 其他淡入淡出一致。
       child: AnimatedSwitcher(
-        duration: animate ? crossFade : Duration.zero,
-        // 前面那段靜止時新清單已經建好、透明度還是 0；兩邊都等這段過了
-        // 才淡，看得見的淡化時長仍是 AppMotion.fade。
-        switchInCurve: Interval(hold, 1, curve: AppMotion.fadeCurve),
-        switchOutCurve: Interval(0, 1 - hold, curve: AppMotion.fadeCurve),
+        // 新清單先在畫面上建好、靜止一段，再照原本的時長交叉淡化：建整份
+        // 清單的重工作落在畫面不動的那幾幀，動畫中不再重建（ADR 0037
+        // 策略一）。前面那段靜止時新清單的透明度還是 0，兩邊都等這段過了
+        // 才淡（`AppMotion.viewSwitchFade`）。
+        duration: animate ? AppMotion.viewSwitchFade : Duration.zero,
+        switchInCurve: AppMotion.viewSwitchInCurve,
+        switchOutCurve: AppMotion.viewSwitchOutCurve,
         // 淡出中的舊版面不該再接點擊或被讀屏念到。每一份都包同一層、用
         // 自己的 key：換成淡出中的那一份時只改開關，整份清單不因為換了
         // 外層或換了位置而重建（建新清單的那一幀不順便重畫舊的）。淡化
@@ -904,7 +952,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         transitionBuilder: (child, animation) =>
             FadeTransition(opacity: animation, child: child),
         child: KeyedSubtree(
-          key: ValueKey((grid, provider.sortMode)),
+          key: ValueKey((grid, sort)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
           child: CoverRevealSlot(
@@ -930,6 +978,13 @@ class _BookshelfPageState extends State<BookshelfPage>
           progressLabel: _batchAction == null
               ? null
               : _batchProgressTitle(provider),
+          // 要上網查的都查完（或都是本地書）時沒有可結束的，不顯示。
+          showEnd:
+              _batchAction == _BookshelfBatchAction.checkUpdate &&
+              provider.updatingCount > 0,
+          onEnd: _endingCheck
+              ? null
+              : () => setState(() => _endingCheck = true),
           actions: [
             BookshelfToolbarAction(
               label: '檢查更新',
@@ -951,11 +1006,11 @@ class _BookshelfPageState extends State<BookshelfPage>
               onPressed: enabled ? () => _batchEditMetadata(provider) : null,
             ),
             BookshelfToolbarAction(
-              label: '刪除',
+              label: '移出書架',
               icon: Icons.delete_outline,
               destructive: true,
               onPressed: enabled
-                  ? () => _showDeleteConfirm(context, provider)
+                  ? () => _confirmRemoveSelected(context, provider)
                   : null,
             ),
           ],
@@ -964,24 +1019,15 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
-  Future<void> _importLocalBooks(
-    BuildContext context,
-    BookshelfProvider provider,
-    List<String> paths, {
-    List<String> rejected = const [],
-  }) async {
-    final messenger = ScaffoldMessenger.of(context);
-    if (paths.isEmpty) {
-      // 選到的檔都被副檔名篩掉：什麼都沒匯入，還是要告訴讀者少了哪幾本。
-      messenger.showSnackBar(
-        SnackBar(
-          content: UiText(localBookImportMessage(added: 0, failed: rejected)),
-        ),
-      );
-      return;
-    }
+  /// 匯入時的進度框：點外面、按返回都關不掉。
+  static (ValueNotifier<({String label, double? value})>, AppAlertHandle<void>)
+  _showImportProgress(
+    BuildContext context, {
+    required String title,
+    required String label,
+  }) {
     final progress = ValueNotifier<({String label, double? value})>((
-      label: '正在匯入…',
+      label: label,
       value: null,
     ));
     final dialog = showClosableAppAlert<void>(
@@ -990,7 +1036,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       builder: (context, _) => PopScope(
         canPop: false,
         child: AppAlert<void>(
-          title: '加入本地書',
+          title: title,
           content: ValueListenableBuilder(
             valueListenable: progress,
             builder: (context, value, _) =>
@@ -999,6 +1045,26 @@ class _BookshelfPageState extends State<BookshelfPage>
           actions: const [],
         ),
       ),
+    );
+    return (progress, dialog);
+  }
+
+  Future<void> _importLocalBooks(
+    BuildContext context,
+    BookshelfProvider provider,
+    List<String> paths, {
+    List<String> rejected = const [],
+  }) async {
+    final notices = AppNotice.of(context);
+    if (paths.isEmpty) {
+      // 選到的檔都被副檔名篩掉：什麼都沒匯入，還是要告訴讀者少了哪幾本。
+      notices.show(localBookImportMessage(added: 0, failed: rejected));
+      return;
+    }
+    final (progress, dialog) = _showImportProgress(
+      context,
+      title: '加入本地書',
+      label: '正在匯入…',
     );
     String message = '匯入失敗';
     try {
@@ -1013,6 +1079,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       message = localBookImportMessage(
         added: result.added,
         failed: [...rejected, ...result.failed],
+        existing: result.existing,
       );
     } catch (e) {
       message = failureMessage('匯入', e);
@@ -1021,94 +1088,56 @@ class _BookshelfPageState extends State<BookshelfPage>
       await dialog.closed;
       progress.dispose();
     }
-    messenger.showSnackBar(SnackBar(content: UiText(message)));
+    notices.show(message);
   }
+
+  /// 問一個網址的提示框。傳回填的網址；取消或點框外是 null。
+  Future<String?> _askUrl(
+    BuildContext context, {
+    required String title,
+    required String submitLabel,
+  }) => showAppPrompt(
+    context: context,
+    title: title,
+    submitLabel: submitLabel,
+    hintText: 'https://',
+    keyboardType: TextInputType.url,
+  );
 
   /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
   /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
   Future<void> _showAddBookUrlDialog(BuildContext context) async {
-    final url = await showStatefulAppAlert<String>(
-      context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '貼上書的網址',
-          content: TextField(
-            controller: fields.single,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: 'https://'),
-            onSubmitted: (_) => submit(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '加入', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
-    );
-    final link = url?.trim() ?? '';
-    if (link.isEmpty || !context.mounted) return;
-    await AssociationHandlerService().addBookFromPaste(context, link);
+    final url = await _askUrl(context, title: '貼上書的網址', submitLabel: '加入');
+    if (url == null || !context.mounted) return;
+    await AssociationHandlerService().addBookFromPaste(context, url);
   }
 
   Future<void> _showImportBookshelfUrlDialog(
     BuildContext context,
     BookshelfProvider provider,
   ) async {
-    // 確認時把網址作為結果帶回；輸入框控制器由提示框擁有。
-    final url = await showStatefulAppAlert<String>(
-      context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '從網址匯入書架',
-          content: TextField(
-            controller: fields.single,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: 'https://'),
-            onSubmitted: (_) => submit(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '匯入', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
-    );
-    final trimmed = url?.trim() ?? '';
-    if (trimmed.isEmpty || !context.mounted) return;
+    final url = await _askUrl(context, title: '從網址匯入書架', submitLabel: '匯入');
+    if (url == null || !context.mounted) return;
     try {
       final file = await BookshelfExchangeService.parse(
-        await BookshelfExchangeService().fetchText(trimmed),
+        await BookshelfExchangeService().fetchText(url),
       );
       if (!context.mounted) return;
       final message = await importBookshelfFile(context, file);
       await provider.loadBooks();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('書架網址匯入', e))));
+      AppNotice.of(context).show(failureMessage('書架網址匯入', e));
     }
   }
 
   Future<void> _handleBookshelfImport(BuildContext context) async {
-    final path = await AppFileSelectionService.instance
-        .pickBookshelfImportPath();
-    if (path == null || !context.mounted) return;
     try {
+      final path = await AppFileSelectionService.instance
+          .pickBookshelfImportPath();
+      if (path == null || !context.mounted) return;
       final file = await BookshelfExchangeService.parse(
         await readImportTextFile(path),
       );
@@ -1116,12 +1145,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       final message = await importBookshelfFile(context, file);
       if (!context.mounted) return;
       unawaited(context.read<BookshelfProvider>().loadBooks());
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯入', e))));
+      AppNotice.of(context).show(failureMessage('匯入', e));
     }
   }
 
@@ -1132,12 +1159,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     try {
       await BookshelfExchangeService().shareBookshelf(books: provider.books);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('書架已匯出')));
+      AppNotice.of(context).show('已匯出書架');
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯出', e))));
+      AppNotice.of(context).show(failureMessage('匯出', e));
     }
   }
 
@@ -1146,11 +1171,12 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
   ) async {
     try {
-      final results = await _runBatchAction(
+      final result = await _runBatchAction(
         _BookshelfBatchAction.checkUpdate,
-        provider.batchCheckUpdate,
+        (urls) => provider.batchCheckUpdate(urls, ending: () => _endingCheck),
       );
-      if (results == null) return;
+      if (result == null) return;
+      final (:results, :ended) = result;
       final updated = results.where((result) => result.hasUpdate).length;
       final chapters = results.fold<int>(
         0,
@@ -1158,26 +1184,29 @@ class _BookshelfPageState extends State<BookshelfPage>
       );
       final failed = results.where((result) => result.failed).length;
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText('檢查完成：$updated 本有更新、$chapters 個新章節、$failed 本失敗'),
-        ),
+      AppNotice.of(context).show(
+        ended
+            ? '已結束：查了 ${results.length} 本、$updated 本有更新、$failed 本失敗'
+            : '$updated 本有更新、$chapters 個新章節、$failed 本失敗',
       );
       _exitEditMode();
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('批次檢查更新', e))));
+      AppNotice.of(context).show(failureMessage('批次檢查更新', e));
     }
   }
 
   Future<T?> _runBatchAction<T>(
     _BookshelfBatchAction action,
-    Future<T> Function(Set<String> urls) operation,
-  ) async {
+    Future<T> Function(Set<String> urls) operation, {
+    Set<String>? confirmedUrls,
+  }) async {
     if (_batchAction != null || _selectedUrls.isEmpty) return null;
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    setState(() => _batchAction = action);
+    final selectedUrls = confirmedUrls ?? Set<String>.from(_selectedUrls);
+    setState(() {
+      _batchAction = action;
+      _endingCheck = false;
+    });
     try {
       return await operation(selectedUrls);
     } finally {
@@ -1190,10 +1219,12 @@ class _BookshelfPageState extends State<BookshelfPage>
   String _batchProgressTitle(BookshelfProvider provider) {
     return switch (_batchAction) {
       _BookshelfBatchAction.checkUpdate =>
-        provider.updatingCount > 0
-            ? '正在檢查更新（剩 ${provider.updatingCount} 本）'
-            : '正在整理更新結果…',
-      _BookshelfBatchAction.delete => '正在刪除…',
+        provider.updatingCount == 0
+            ? '正在整理更新結果…'
+            : _endingCheck
+            ? backgroundWorkEnding
+            : '正在檢查更新（剩 ${provider.updatingCount} 本）',
+      _BookshelfBatchAction.delete => '正在移出…',
       null => '已選擇 ${_selectedUrls.length} 本',
     };
   }
@@ -1206,98 +1237,98 @@ class _BookshelfPageState extends State<BookshelfPage>
   ) {
     final padding = ReadableWidth.cardInsetOf(context)
         .copyWith(top: topInset, bottom: bottomInset);
-    // 自訂排序時長按拖曳換位置，不開情境選單；其餘操作走「選取」。多選時
-    // 仍是同一個清單、只關掉拖曳：換成另一種清單會丟掉捲動位置，書卡也會
-    // 重建，勾選圈直接冒出來而不是滑進來。
-    if (provider.sortMode == BookshelfSortMode.custom) {
-      return ReorderableListView.builder(
+    final merged = ShelfLook.mergedList.value;
+    return _dragToReorder(
+      provider,
+      books,
+      look: merged
+          ? const DragReorderLook.slices(inset: EdgeInsets.zero)
+          : const DragReorderLook.card(
+              inset: EdgeInsets.only(bottom: AppSpacing.sm),
+            ),
+      builder: (ids) => ListView.builder(
         padding: padding,
         itemCount: books.length,
-        // 拖曳的起點自己包（見下面），多選時關掉；預設的會依開關換外層
-        // 元件，書卡跟著重建。
-        buildDefaultDragHandles: false,
-        onReorderStart: (_) => AppHaptics.lift(),
-        onReorderEnd: (_) => AppHaptics.snap(),
-        onReorderItem: (oldIndex, newIndex) {
-          // 清單裡可能還有淡出中的書（已不在書架上）：照書換算成書架上的
-          // 位置。
-          // 照「拖到哪一本前面」換算成整個書架的位置：篩選中只畫了一部分的
-          // 書，淡出中的書也不在書架上。
-          final shown = [...books];
-          final moved = shown.removeAt(oldIndex);
-          final from = provider.books.indexWhere(
-            (book) => book.bookUrl == moved.bookUrl,
-          );
-          if (from < 0) return;
-          final rest = [...provider.books]..removeAt(from);
-          int indexInRest(Book book) =>
-              rest.indexWhere((other) => other.bookUrl == book.bookUrl);
-          final next = shown
-              .skip(newIndex)
-              .where((book) => indexInRest(book) >= 0)
-              .firstOrNull;
-          final previous = shown
-              .take(newIndex)
-              .where((book) => indexInRest(book) >= 0)
-              .lastOrNull;
-          final to = next != null
-              ? indexInRest(next)
-              : previous == null
-              ? 0
-              : indexInRest(previous) + 1;
-          // reorderBooks 在第一個 await 之前就換好清單順序；清單本身已經把
-          // 書卡放到定位，採用新順序，不再播換位動畫。
-          unawaited(provider.reorderBooks(from, to));
-          _motion.accept([
-            for (final book in provider.shownBooks) book.bookUrl,
-          ]);
-        },
-        // 預設的拖曳外觀會在卡片外距外畫出方形陰影，改成只微微放大。
-        proxyDecorator: (child, _, animation) => ScaleTransition(
-          scale: Tween<double>(begin: 1, end: 1.03).animate(
-            CurvedAnimation(parent: animation, curve: AppMotion.menuCurve),
-          ),
-          child: Material(type: MaterialType.transparency, child: child),
-        ),
-        itemBuilder: (context, index) => ReorderableDelayedDragStartListener(
-          key: ValueKey(books[index].bookUrl),
+        // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
+        // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
+        addRepaintBoundaries: false,
+        findChildIndexCallback: DragReorder.indexFinder(ids),
+        itemBuilder: (context, index) => _buildListCard(
+          provider,
+          books[index],
           index: index,
-          enabled: !_isMultiSelect,
-          child: _buildListCard(
-            provider,
-            books[index],
-            reorderable: true,
-            index: index,
-            count: books.length,
-          ),
+          count: books.length,
+        ),
+      ),
+    );
+  }
+
+  /// 長按拿起一本書，拖到新位置放下；沒移動就放開開情境選單。哪一種排序都
+  /// 能拖，不是自訂的放下後改成自訂。多選時不能拖。
+  Widget _dragToReorder(
+    BookshelfProvider provider,
+    List<Book> books, {
+    required DragReorderLook look,
+    DragReorderGrid? grid,
+    required Widget Function(List<String> ids) builder,
+  }) {
+    final ids = [for (final book in books) book.bookUrl];
+    return DragReorder(
+      ids: ids,
+      holdToDrag: !_isMultiSelect,
+      look: look,
+      grid: grid,
+      onReorder: (move) => _moveBook(provider, move),
+      child: builder(ids),
+    );
+  }
+
+  Future<void> _moveBook(BookshelfProvider provider, ReorderMove move) async {
+    final notices = AppNotice.of(context);
+    final before = provider.arrangement;
+    final becomesCustom = before.sortMode != BookshelfSortMode.custom;
+    if (becomesCustom) _draggedFrom = before.sortMode;
+    // moveBook 在第一個 await 之前就換好清單順序；書卡已經放在定位，採用新
+    // 順序，不再播換位動畫。
+    final moved = provider.moveBook(move);
+    _motion.accept([for (final book in provider.shownBooks) book.bookUrl]);
+    if (becomesCustom) {
+      notices.show(
+        '已改成自訂排序',
+        action: (
+          label: '復原',
+          onPressed: () => unawaited(_restoreShelf(provider, before)),
         ),
       );
     }
-    return ListView.builder(
-      padding: padding,
-      itemCount: books.length,
-      // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
-      // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
-      addRepaintBoundaries: false,
-      itemBuilder: (context, index) => _buildListCard(
-        provider,
-        books[index],
-        index: index,
-        count: books.length,
-      ),
-    );
+    try {
+      await moved;
+    } catch (e) {
+      notices.show(failureMessage('調整順序', e));
+    }
+  }
+
+  Future<void> _restoreShelf(
+    BookshelfProvider provider,
+    ShelfArrangement before,
+  ) async {
+    final notices = AppNotice.of(context);
+    try {
+      await provider.restoreArrangement(before);
+    } catch (e) {
+      notices.show(failureMessage('復原', e));
+    }
   }
 
   Widget _buildListCard(
     BookshelfProvider provider,
     Book shown, {
-    bool reorderable = false,
     required int index,
     required int count,
   }) {
     final selecting = _isMultiSelect;
     final merged = ShelfLook.mergedList.value;
-    // 書卡不設左滑動作（使用者 2026-10-23 決定，DESIGN.md「否決過的方向」）：
+    // 書卡不設左滑動作：
     // 檢查更新、移出書架從長按選單走。
     final card = Padding(
       padding: EdgeInsets.only(bottom: merged ? 0 : AppSpacing.sm),
@@ -1322,7 +1353,7 @@ class _BookshelfPageState extends State<BookshelfPage>
             onTap: () => selecting
                 ? _toggleSelected(book)
                 : _openBook(provider.current(book)),
-            onLongPress: selecting || reorderable
+            onLongPress: selecting
                 ? null
                 : (rect) => _showBookMenu(
                     provider,
@@ -1338,20 +1369,34 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
-      placeholderBuilder: (context) => SizedBox(
-        width: double.infinity,
+      key: ValueKey(shown.bookUrl),
+      placeholder: SizedBox(
         height:
             BookshelfListCard.cardHeightFor(MediaQuery.textScalerOf(context)) +
             (merged ? 0 : AppSpacing.sm),
         child: ColoredBox(color: Skeleton.colorOf(context)),
       ),
-      child: BookshelfMotionItem(
-        id: shown.bookUrl,
-        motion: _motion,
-        child: card,
-      ),
+      child: _draggableBook(provider, shown, card, grid: false),
     );
   }
+
+  Widget _draggableBook(
+    BookshelfProvider provider,
+    Book shown,
+    Widget card, {
+    required bool grid,
+  }) => DragReorderItem(
+    id: shown.bookUrl,
+    onHold: (rect) => _showBookMenu(
+      provider,
+      provider.current(shown),
+      rect,
+      grid: grid,
+      alreadyLifted: true,
+    ),
+    lifted: card,
+    child: BookshelfMotionItem(id: shown.bookUrl, motion: _motion, child: card),
+  );
 
   Widget _buildGridView(
     BookshelfProvider provider,
@@ -1364,67 +1409,83 @@ class _BookshelfPageState extends State<BookshelfPage>
     final width = MediaQuery.sizeOf(context).width - side.horizontal;
     final columns = BookshelfGridTile.columnsFor(width);
     final cellWidth = BookshelfGridTile.cellWidthFor(width, columns);
-    return GridView.builder(
-      padding: side.copyWith(top: topInset, bottom: bottomInset),
-      // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
-      // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
-      // InkWell），不包保留狀態的那一層。開 App 建清單那一格少建一些。
-      addRepaintBoundaries: false,
-      addAutomaticKeepAlives: false,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        // 列高依格寬與系統字級算出，兩行書名放大時也放得下。
-        mainAxisExtent: BookshelfGridTile.heightFor(
-          cellWidth,
-          MediaQuery.textScalerOf(context),
+    // 列高依格寬與系統字級算出，兩行書名放大時也放得下。
+    final cellHeight = BookshelfGridTile.heightFor(
+      cellWidth,
+      MediaQuery.textScalerOf(context),
+    );
+    return _dragToReorder(
+      provider,
+      books,
+      grid: DragReorderGrid(
+        columns: columns,
+        stride: Offset(
+          cellWidth + BookshelfGridTile.columnGap,
+          cellHeight + AppSpacing.md,
         ),
-        crossAxisSpacing: BookshelfGridTile.columnGap,
-        mainAxisSpacing: AppSpacing.md,
       ),
-      itemCount: books.length,
-      itemBuilder: (context, index) {
-        final shown = books[index];
-        // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，
-        // 一幀建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，
-        // 跟書卡一起輪到時才建。
-        return CoverRevealSlot(
-          placeholderBuilder: (context) =>
-              ColoredBox(color: Skeleton.colorOf(context)),
-          child: BookshelfMotionItem(
-            id: shown.bookUrl,
-            motion: _motion,
-            // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、
-            // 長按在按下時才讀書架上現在的那本（閱讀位置這些看不到的欄位
-            // 可能已經換過）。
-            child: ValueListenableBuilder<Book>(
-              valueListenable: provider.bookListenable(shown),
-              builder: (context, book, _) => _UpdateBadgeOf(
-                badges: provider.updateBadges,
-                bookUrl: book.bookUrl,
-                builder: (badge) => BookshelfGridTile(
-                  book: book,
-                  classification: provider.classificationOf(book),
-                  taxonomy: provider.taxonomy,
-                  updateBadge: badge,
-                  selecting: _isMultiSelect,
-                  selected: _selectedUrls.contains(book.bookUrl),
-                  onTap: () => _isMultiSelect
-                      ? _toggleSelected(book)
-                      : _openBook(provider.current(book)),
-                  onLongPress: _isMultiSelect
-                      ? null
-                      : (rect) => _showBookMenu(
-                          provider,
-                          provider.current(book),
-                          rect,
-                          grid: true,
-                        ),
+      // 浮起的陰影與長按選單照封面，不含書名。
+      look: DragReorderLook.card(
+        inset: EdgeInsets.only(
+          bottom: cellHeight - cellWidth / BookshelfGridTile.coverAspectRatio,
+        ),
+        radius: AppRadius.cardXs,
+      ),
+      builder: (ids) => GridView.builder(
+        padding: side.copyWith(top: topInset, bottom: bottomInset),
+        // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
+        // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
+        // InkWell），不包保留狀態的那一層。開 App 建清單那一格少建一些。
+        addRepaintBoundaries: false,
+        addAutomaticKeepAlives: false,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisExtent: cellHeight,
+          crossAxisSpacing: BookshelfGridTile.columnGap,
+          mainAxisSpacing: AppSpacing.md,
+        ),
+        itemCount: books.length,
+        findChildIndexCallback: DragReorder.indexFinder(ids),
+        itemBuilder: (context, index) => _buildGridCard(provider, books[index]),
+      ),
+    );
+  }
+
+  Widget _buildGridCard(BookshelfProvider provider, Book shown) {
+    // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、長按在按下
+    // 時才讀書架上現在的那本（閱讀位置這些看不到的欄位可能已經換過）。
+    final card = ValueListenableBuilder<Book>(
+      valueListenable: provider.bookListenable(shown),
+      builder: (context, book, _) => _UpdateBadgeOf(
+        badges: provider.updateBadges,
+        bookUrl: book.bookUrl,
+        builder: (badge) => BookshelfGridTile(
+          book: book,
+          classification: provider.classificationOf(book),
+          taxonomy: provider.taxonomy,
+          updateBadge: badge,
+          selecting: _isMultiSelect,
+          selected: _selectedUrls.contains(book.bookUrl),
+          onTap: () => _isMultiSelect
+              ? _toggleSelected(book)
+              : _openBook(provider.current(book)),
+          onLongPress: _isMultiSelect
+              ? null
+              : (rect) => _showBookMenu(
+                  provider,
+                  provider.current(book),
+                  rect,
+                  grid: true,
                 ),
-              ),
-            ),
-          ),
-        );
-      },
+        ),
+      ),
+    );
+    // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，一幀
+    // 建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，跟書卡一
+    // 起輪到時才建。
+    return CoverRevealSlot(
+      key: ValueKey(shown.bookUrl),
+      child: _draggableBook(provider, shown, card, grid: true),
     );
   }
 
@@ -1434,8 +1495,12 @@ class _BookshelfPageState extends State<BookshelfPage>
     Book book,
     Rect sourceRect, {
     required bool grid,
+    bool alreadyLifted = false,
   }) async {
-    final busy = _batchAction != null;
+    // 這本正在移出，或整批在處理時，跟它搶的項目先灰掉。
+    final removing =
+        _batchAction != null || _removingBooks.contains(book.bookUrl);
+    final checking = _checkingBooks.contains(book.bookUrl);
     final preview = grid
         ? BookCoverWidget(
             bookName: context.zh(book.name),
@@ -1453,6 +1518,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final action = await showContextPreviewMenu<_BookMenuAction>(
       context: context,
       sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
       preview: preview,
       previewRadius: grid ? AppRadius.cardXs : AppGrouped.cardRadius,
       entries: [
@@ -1487,7 +1553,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           value: _BookMenuAction.checkUpdate,
           label: '檢查更新',
           icon: Icons.update,
-          enabled: !book.isLocal && !busy,
+          enabled: !book.isLocal && !removing && !checking,
         ),
         GlassMenuItem(
           value: _BookMenuAction.autoUpdate,
@@ -1495,14 +1561,15 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.autorenew_rounded,
           checked: !book.isLocal && book.canUpdate,
           toggle: true,
-          enabled: !book.isLocal,
+          enabled: !book.isLocal && !removing,
         ),
         const GlassMenuDivider(),
-        const GlassMenuItem(
+        GlassMenuItem(
           value: _BookMenuAction.remove,
           label: '移出書架',
           icon: Icons.delete_outline,
           destructive: true,
+          enabled: !removing,
         ),
       ],
     );
@@ -1555,114 +1622,79 @@ class _BookshelfPageState extends State<BookshelfPage>
     }
   }
 
-  /// 正在單獨檢查更新的書；同一本進行中時忽略重複觸發。
-  final Set<String> _singleBookBusy = <String>{};
+  /// 手動下拉：底部提示寫正在檢查，查完在同一條打勾收起；哪本有新章節、哪本
+  /// 失敗看書卡角標。提示被收掉（往下滑、點別處）後，查完與失敗都不再跳出來。
+  Future<void> _pullToRefresh(BookshelfProvider provider) async {
+    final progress = AppNotice.of(context).progress('正在檢查更新…');
+    Object? failure;
+    try {
+      failure = await provider.refreshBookshelf(userInitiated: true);
+    } catch (error) {
+      failure = error;
+    }
+    if (failure == null) return progress.done('更新完成');
+    if (!progress.visible) return progress.close();
+    progress.finish(failureMessage('檢查更新', failure));
+  }
+
+  /// 正在單獨檢查更新的書、正在單獨移出的書：選單上那一項灰著，做完才能
+  /// 再按。
+  final Set<String> _checkingBooks = <String>{};
+  final Set<String> _removingBooks = <String>{};
 
   Future<void> _checkUpdateOne(BookshelfProvider provider, Book book) async {
-    if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
-    final messenger = ScaffoldMessenger.of(context);
+    if (_batchAction != null || !_checkingBooks.add(book.bookUrl)) return;
+    final notices = AppNotice.of(context);
     final name = context.zh(book.name);
-    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。同一條提示在結果
-    // 回來時換字（淡換，AppMotion.fade），不收起再開一條：兩條各自的
-    // 出場、入場在 Material 的 50ms 淡入淡出裡是最後一大步，看起來是閃
-    // 一下。檢查很久時提示先自己收起，結果回來再開一條新的。
-    final status = ValueNotifier<String>('正在檢查《$name》…');
-    final toast = messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 30),
-        content: ValueListenableBuilder<String>(
-          valueListenable: status,
-          builder: (_, text, _) => AnimatedSwitcher(
-            duration: AppMotion.fade,
-            switchInCurve: AppMotion.fadeCurve,
-            switchOutCurve: AppMotion.fadeCurve,
-            child: KeyedSubtree(key: ValueKey(text), child: UiText(text)),
-          ),
-        ),
-      ),
-    );
-    var closed = false;
-    Timer? hideTimer;
-    unawaited(
-      toast.closed.whenComplete(() {
-        closed = true;
-        hideTimer?.cancel();
-        status.dispose();
-      }),
-    );
-    void finish(String message) {
-      if (closed) {
-        messenger.showSnackBar(SnackBar(content: UiText(message)));
-        return;
-      }
-      status.value = message;
-      // 結果看 4 秒就收（`docs/design/components.md`「提示」）。提示若先
-      // 被別條換掉或自己收起，收掉的是別條，所以關掉時取消這個計時器。
-      hideTimer = Timer(const Duration(seconds: 4), () {
-        if (!closed && messenger.mounted) messenger.hideCurrentSnackBar();
-      });
-    }
-
+    final progress = notices.progress('正在檢查《$name》…');
     try {
       // 單本檢查不佔多選工具列的進度（那是批次才有），也不通知整頁；
       // 目錄寫回資料庫後重讀，讓書卡換上新的章節數與進度線。
       final result = await provider.checkBookUpdate(book);
       await provider.loadBooks();
-      finish(
+      progress.finish(
         result.failed
-            ? '《$name》檢查更新失敗'
+            ? failureMessage('《$name》檢查更新', result.error!)
+            : result.skipped
+            ? '《$name》已移出或換了書源，沒有更新'
             : result.hasUpdate
             ? '《$name》有 ${result.newChapterCount} 個新章節'
             : '《$name》沒有新章節',
       );
     } catch (e) {
-      finish(failureMessage('檢查更新', e));
+      progress.finish(failureMessage('檢查更新', e));
     } finally {
-      _singleBookBusy.remove(book.bookUrl);
+      _checkingBooks.remove(book.bookUrl);
     }
   }
 
   Future<void> _toggleAutoUpdate(BookshelfProvider provider, Book book) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final name = context.zh(book.name);
     final enable = !book.canUpdate;
     try {
       await provider.setBookCanUpdate(book, enable);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: UiText(enable ? '《$name》恢復自動檢查更新' : '《$name》不再自動檢查更新'),
-          ),
-        );
+      notices.show(enable ? '《$name》恢復自動檢查更新' : '《$name》不再自動檢查更新');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('設定', e))),
-      );
+      notices.show(failureMessage('設定', e));
     }
   }
 
   Future<void> _confirmRemoveOne(BookshelfProvider provider, Book book) async {
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '把《${book.name}》移出書架？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-      confirmLabel: '移出',
-      destructive: true,
-      irreversible: book.isLocal,
-    );
+    final confirmed = await confirmRemoveFromShelf(context, [book]);
     if (!confirmed || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
+    final name = context.zh(book.name);
+    if (!_removingBooks.add(book.bookUrl)) return;
     try {
       await provider.deleteBook(book.bookUrl);
       if (!mounted) return;
       setState(() => _selectedUrls.remove(book.bookUrl));
-      messenger.showSnackBar(const SnackBar(content: UiText('已移出書架')));
+      notices.show('《$name》已移出書架');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('移出書架', e))),
-      );
+      notices.show(failureMessage('移出書架', e));
+    } finally {
+      _removingBooks.remove(book.bookUrl);
     }
   }
 
@@ -1674,8 +1706,13 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _pickLocalBook(BookshelfProvider provider) async {
-    final selection = await AppFileSelectionService.instance
-        .pickLocalBookPaths();
+    final ({List<String> paths, List<String> rejected}) selection;
+    try {
+      selection = await AppFileSelectionService.instance.pickLocalBookPaths();
+    } catch (e) {
+      if (mounted) AppNotice.of(context).show(failureMessage('匯入', e));
+      return;
+    }
     if (!mounted) return;
     if (selection.paths.isEmpty && selection.rejected.isEmpty) return;
     await _importLocalBooks(
@@ -1689,7 +1726,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   /// 加入本地漫畫（ADR 0052）：選一個作品資料夾，複製進 App、每話整理成
   /// 一個 CBZ。進度框點外面、按返回都關不掉，寫著複製或整理到第幾個。
   Future<void> _pickLocalComic(BookshelfProvider provider) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final temp = await AppStoragePaths.temporaryDir();
     final staging = p.join(
       temp.path,
@@ -1697,25 +1734,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       '${DateTime.now().millisecondsSinceEpoch}',
     );
     if (!mounted) return;
-    final progress = ValueNotifier<({String label, double? value})>((
+    final (progress, dialog) = _showImportProgress(
+      context,
+      title: '加入本地漫畫',
       label: '選好資料夾後開始複製…',
-      value: null,
-    ));
-    final dialog = showClosableAppAlert<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context, _) => PopScope(
-        canPop: false,
-        child: AppAlert<void>(
-          title: '加入本地漫畫',
-          content: ValueListenableBuilder(
-            valueListenable: progress,
-            builder: (context, value, _) =>
-                SyncProgressView(value: value.value, label: value.label),
-          ),
-          actions: const [],
-        ),
-      ),
     );
     String message;
     try {
@@ -1746,7 +1768,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       if (await dir.exists()) await dir.delete(recursive: true);
     }
     if (message.isNotEmpty) {
-      messenger.showSnackBar(SnackBar(content: UiText(message)));
+      notices.show(message);
     }
   }
 
@@ -1776,40 +1798,41 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
-  Future<void> _showDeleteConfirm(
+  Future<void> _confirmRemoveSelected(
     BuildContext context,
     BookshelfProvider p,
   ) async {
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '刪除 ${selectedUrls.length} 本書？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: p.books.any((b) => selectedUrls.contains(b.bookUrl) && b.isLocal)
-          ? '下載的正文、封面與本地書在夜讀裡的原檔一起刪除。'
-          : '下載的正文與封面一起刪除。',
-      confirmLabel: '刪除',
-      destructive: true,
-      irreversible: true,
-    );
-    if (!confirmed || !mounted) return;
-    final messenger = ScaffoldMessenger.of(this.context);
+    final books = [
+      for (final book in p.books)
+        if (_selectedUrls.contains(book.bookUrl)) book,
+    ];
+    final selectedUrls = {for (final book in books) book.bookUrl};
+    // 同步可能已把部分勾選的書移出。確認數量、頁首與實際移出用同一份名單。
+    if (selectedUrls.length != _selectedUrls.length) {
+      setState(() => _selectedUrls.retainAll(selectedUrls));
+    }
+    if (selectedUrls.isEmpty) return;
+    final confirmed = await confirmRemoveFromShelf(context, books);
+    if (!confirmed || !mounted || !setEquals(_selectedUrls, selectedUrls)) {
+      return;
+    }
+    final notices = AppNotice.of(this.context);
     try {
       // 走批次作業：工具列顯示進度、期間停用，不能再按刪除或下載。
-      await _runBatchAction(_BookshelfBatchAction.delete, p.deleteBooks);
+      await _runBatchAction(
+        _BookshelfBatchAction.delete,
+        p.deleteBooks,
+        confirmedUrls: selectedUrls,
+      );
       if (!mounted) return;
       _exitEditMode();
-      messenger.showSnackBar(
-        SnackBar(content: UiText('已刪除 ${selectedUrls.length} 本書')),
-      );
+      notices.show('已從書架移出 ${selectedUrls.length} 本書');
     } catch (e) {
       if (!mounted) return;
       // 中途失敗時，已刪掉的書不再留在選取裡。
       final remaining = p.books.map((book) => book.bookUrl).toSet();
       setState(() => _selectedUrls.retainAll(remaining));
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('刪除', e))),
-      );
+      notices.show(failureMessage('移出書架', e));
     }
   }
 }

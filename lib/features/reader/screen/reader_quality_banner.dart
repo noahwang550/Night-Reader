@@ -81,8 +81,6 @@ class ReaderQualityBanner extends StatelessWidget {
             Expanded(
               child: UiText(
                 message,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
                 style: textTheme.bodySmall?.copyWith(color: scheme.onSurface),
               ),
             ),

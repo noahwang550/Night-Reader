@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -177,9 +178,7 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
         );
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage(action, error))));
+      AppNotice.of(context).show(failureMessage(action, error));
     } finally {
       if (mounted) setState(() => _updatingToggle = false);
     }
@@ -214,9 +213,7 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('執行測試', error))));
+      AppNotice.of(context).show(failureMessage('執行測試', error));
     } finally {
       if (mounted) setState(() => _testing = false);
     }
@@ -253,9 +250,7 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
       await widget.onReload();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: UiText(failureMessage('套用替換規則', error))),
-      );
+      AppNotice.of(context).show(failureMessage('套用替換規則', error));
     }
   }
 
@@ -263,7 +258,6 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
   Widget build(BuildContext context) {
     return AppBottomSheet(
       title: '替換規則',
-      icon: Icons.rule_rounded,
       skeletonEntrance: true,
       children: [
         GroupedSection(
@@ -346,11 +340,8 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
                         Navigator.pop(context);
                       } catch (error) {
                         if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: UiText(failureMessage('重載內容', error)),
-                          ),
-                        );
+                        AppNotice.of(context)
+                            .show(failureMessage('重載內容', error));
                       }
                     },
             ),

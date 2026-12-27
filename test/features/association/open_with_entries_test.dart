@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_link_service.dart';
@@ -22,10 +23,12 @@ import 'package:provider/provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/temp_roots.dart';
+import '../../support/opener.dart';
 
 const _comicSource =
-    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟卡拉漫画",'
-    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.kalamanhua.com",'
+    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟示范漫画站",'
+    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.demo-comic.test",'
     '"enabled":true}]';
 
 /// 詳情抓得到，書名固定叫「夜航」。
@@ -42,12 +45,16 @@ class _Details extends BookSourceService {
 class _FakeShelf extends Fake implements BookshelfProvider {
   final imported = <String>[];
 
+  /// 匯入時丟出的錯。
+  Object? failure;
+
   @override
   Future<bool> importLocalBookPath(
     String path, {
     Future<bool> Function(Book existing)? askUpdate,
   }) async {
     imported.add(path);
+    if (failure case final error?) throw error;
     return true;
   }
 
@@ -93,24 +100,6 @@ void main() {
       service.dispose();
       service.showSearch = (_, _) async {};
     });
-
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Scaffold(
-            body: Builder(
-              builder: (c) {
-                context = c;
-                return const SizedBox();
-              },
-            ),
-          ),
-        ),
-      );
-      return context;
-    }
 
     /// app_links 的連結串流在測試裡沒有原生端；只讓 listen 成功、不送連結。
     void mockAppLinksEvents() {
@@ -290,8 +279,7 @@ void main() {
     }
 
     testWidgets('TXT 走本地書匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -305,12 +293,11 @@ void main() {
       await tester.pump();
 
       expect(shelf.imported, [file.path]);
-      expect(find.textContaining('已將書籍加入書架'), findsOneWidget);
+      expect(find.textContaining('已加入書架'), findsOneWidget);
     });
 
     testWidgets('EPUB 走本地書匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航.epub')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -327,8 +314,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名時照 MIME 當 TXT 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -347,8 +333,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名時照 MIME 當 EPUB 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/夜航')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -367,8 +352,7 @@ void main() {
     });
 
     testWidgets('沒有副檔名的書源 JSON 照 MIME 開匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/書源')..writeAsStringSync(_comicSource);
       final (context, shelf) = await pumpHost(tester);
 
@@ -388,8 +372,7 @@ void main() {
     });
 
     testWidgets('不支援的分享檔案說不能開啟', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -409,8 +392,7 @@ void main() {
     });
 
     testWidgets('書源 JSON 照現有的匯入流程開匯入預覽', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final file = File('${dir.path}/7720.json')
         ..writeAsStringSync(_comicSource);
       final (context, shelf) = await pumpHost(tester);
@@ -432,8 +414,7 @@ void main() {
     });
 
     testWidgets('iPhone 的 file:// 也走同一條：TXT 匯入', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
       final (context, shelf) = await pumpHost(tester);
 
@@ -442,9 +423,20 @@ void main() {
       expect(shelf.imported, [txt.path]);
     });
 
+    testWidgets('加入途中書被移出書架：說書已移出，不說失敗', (tester) async {
+      final dir = tempFolderSync();
+      final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
+      final (context, shelf) = await pumpHost(tester);
+      shelf.failure = LocalBookRemovedException();
+
+      await service.handleOpenedFile(context, txt.path);
+      await tester.pump();
+
+      expect(find.text('書已移出書架'), findsOneWidget);
+    });
+
     testWidgets('不認得的副檔名說不能開啟', (tester) async {
-      final dir = Directory.systemTemp.createTempSync('nr_open_with');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      final dir = tempFolderSync();
       final pdf = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
       final (context, shelf) = await pumpHost(tester);
 
@@ -484,24 +476,6 @@ void main() {
       service.showSearch = (_, _) async {};
       await db.close();
     });
-
-    Future<BuildContext> pumpHost(WidgetTester tester) async {
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Scaffold(
-            body: Builder(
-              builder: (c) {
-                context = c;
-                return const SizedBox();
-              },
-            ),
-          ),
-        ),
-      );
-      return context;
-    }
 
     testWidgets('對得上書源時抓到詳情，打開書籍詳情讓讀者決定加入', (tester) async {
       final context = await pumpHost(tester);
@@ -566,11 +540,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(asked, isFalse, reason: url);
-        expect(
-          find.text('加入書架失敗：書的網址在區域網路，夜讀不從網址加入'),
-          findsOneWidget,
-          reason: url,
-        );
+        expect(find.text('加入書架失敗：書的網址在區域網路'), findsOneWidget, reason: url);
         await tester.pumpWidget(const SizedBox());
       }
     });
@@ -597,5 +567,54 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(minutes: 1));
     });
+
+    // 兩個貼網址的框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出、框留著。
+    for (final (menuLabel, submitLabel) in const [
+      ('貼上書的網址', '加入'),
+      ('從網址匯入書架', '匯入'),
+    ]) {
+      testWidgets('「$menuLabel」框沒有字時「$submitLabel」灰著、完成鍵不送出', (tester) async {
+        setUpPhone(tester);
+        await tester.runAsync(() async {
+          await setUpApp();
+          await seedLibrary();
+        });
+        await pumpApp(tester);
+
+        await tester.tap(find.byTooltip('加入'));
+        await settle(tester, const Duration(milliseconds: 600));
+        await tester.tap(find.text(menuLabel));
+        await settle(tester, const Duration(milliseconds: 600));
+
+        VoidCallback? submitTap() => tester
+            .widget<InkWell>(
+              find.ancestor(
+                of: find.text(submitLabel),
+                matching: find.byType(InkWell),
+              ),
+            )
+            .onTap;
+        expect(submitTap(), isNull);
+
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await settle(tester, const Duration(milliseconds: 600));
+        expect(find.byType(TextField), findsOneWidget);
+
+        // 只有空白也算沒填。
+        await tester.enterText(find.byType(TextField), '   ');
+        await tester.pump();
+        expect(submitTap(), isNull);
+
+        await tester.enterText(find.byType(TextField), 'https://a.example/1');
+        await tester.pump();
+        expect(submitTap(), isNotNull);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await settle(tester, const Duration(milliseconds: 600));
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(minutes: 1));
+      });
+    }
   });
 }

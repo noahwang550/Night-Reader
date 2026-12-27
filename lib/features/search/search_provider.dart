@@ -53,7 +53,7 @@ extension SearchResultSortModeDisplay on SearchResultSortMode {
 }
 
 /// 搜尋頁的進度那一列、頁首「結束」與頁首下緣的進度條照哪個樣子
-/// （[SearchProvider.stage]；階段表在 `docs/state-machines.md`「搜尋」）。
+///
 enum SearchStage {
   /// 沒在搜：還沒搜過，或搜完、按了結束。結果工具列，頁首「搜尋」。
   idle,
@@ -96,11 +96,6 @@ class SearchSuggestion {
 
   final String word;
   final bool fromBookshelf;
-}
-
-/// 進度的訂閱與結果清單分開，書源每次送出或回來不必重建搜尋結果。
-class _ProgressUpdates extends ChangeNotifier {
-  void publish() => notifyListeners();
 }
 
 /// SearchProvider - 搜尋頁面狀態管理
@@ -172,7 +167,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 通知（與搜尋結果的合併間隔相同）；結果等其他變動照常立刻通知。
   static const Duration _progressNotifyDelay = Duration(milliseconds: 100);
   Timer? _progressNotify;
-  final _progressUpdates = _ProgressUpdates();
+  final _progressUpdates = SearchProgressUpdates();
 
   /// 只讀進度、等待書源與失敗數的小區塊訂閱這個訊號。
   Listenable get progressUpdates => _progressUpdates;
@@ -184,7 +179,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     });
   }
 
-  /// 這次搜尋的書源總數；重試失敗書源時不會被縮成重試的數量。
+  /// 這次搜尋的書源總數，失敗數到這麼多就是全部失敗；重試失敗書源時不會被
+  /// 縮成重試的數量。
   int get searchedSourceCount => _run.searchedSourceCount;
 
   /// 畫面上的結果：接回放到背景的那一次時，進場播完才放出來，換頁的那幾幀
@@ -246,7 +242,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 結果捲到底：接著搜下一頁（同 Legado `SearchActivity.scrollToBottom`）。
   Future<void> loadMorePages() async {
     if (!hasMorePages || _run.isSearching) return;
-    // 接著搜的書接在尾端（docs/design/screens.md），用滾輪、觸控板捲到底
+    // 接著搜的書接在尾端，用滾輪、觸控板捲到底
     // 沒有拖曳、還沒固定順序時也一樣。
     holdResultOrder();
     await _run.loadMore();
@@ -408,7 +404,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     _setHistory(history, findsChanged: findsChanged);
   }
 
-  /// 背景的找書做完時已經存成一筆：搜尋頁開著也要看到它（Codex 審查）。
+  /// 背景的找書做完時已經存成一筆：搜尋頁開著也要看到它（程式審查）。
   /// 每次找書的背景工作只在做完、頁面開關時通知，重讀的次數很少。
   void _onFindRunsChanged() {
     if (aiFindRuns.current?.isFinished ?? false) unawaited(loadPastFinds());
@@ -812,7 +808,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     await _run.start(ticket);
   }
 
-  /// 「重試失敗」：普通的搜尋。接回的背景搜尋做完後重試，另開一份帶著它的
+  /// 「重試」：普通的搜尋。接回的背景搜尋做完後重試，另開一份帶著它的
   /// 結果與失敗，背景那件就此收掉（ADR 0070）。
   Future<void> retryFailedSources() async {
     final background = _background;
@@ -1032,6 +1028,13 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 推入時記著的都是資料庫實際會給的那份。
   Future<void> deleteHistoryKeyword(SearchKeyword keyword) async {
     await _keywordDao.deleteByWord(keyword.word);
+    await loadHistory();
+  }
+
+  /// 「復原」刪掉的一筆：照原本的使用次數與時間放回去。
+  Future<void> restoreHistoryKeyword(SearchKeyword keyword) async {
+    await _keywordDao.upsert(keyword);
+    if (_disposed) return;
     await loadHistory();
   }
 

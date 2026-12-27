@@ -8,6 +8,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../test_helper.dart';
+import '../../support/alert_action.dart';
+import '../../support/opener.dart';
 
 /// 除錯前問關鍵字，同 Legado `BookSourceDebugActivity`：預先填校驗關鍵字，
 /// 校驗關鍵字與第一個發現分類點了就用它除錯。
@@ -22,23 +24,16 @@ void main() {
     List<ExploreKind> kinds = const [],
   }) async {
     pushed.clear();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        navigatorObservers: [_Pushes(pushed)],
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => SourceManagerDialogs.showDebugInput(
-                context,
-                source,
-                loadExploreKinds: (_) async => kinds,
-              ),
-              child: const Text('除錯'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => SourceManagerDialogs.showDebugInput(
+        context,
+        source,
+        loadExploreKinds: (_) async => kinds,
       ),
+      label: '除錯',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
+      navigatorObservers: [_Pushes(pushed)],
     );
     await tester.tap(find.text('除錯'));
     await tester.pumpAndSettle();
@@ -69,12 +64,23 @@ void main() {
   testWidgets('the check keyword fills the field and starts debugging', (
     tester,
   ) async {
-    await open(tester, source(checkKey: '斗羅'));
-    expect(find.widgetWithText(TextField, '斗羅'), findsOneWidget);
+    await open(tester, source(checkKey: '星羅'));
+    expect(find.widgetWithText(TextField, '星羅'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(GestureDetector, '斗羅').last);
+    await tester.tap(find.widgetWithText(GestureDetector, '星羅').last);
     await tester.pump();
-    expect(pushedKey(tester), '斗羅');
+    expect(pushedKey(tester), '星羅');
+  });
+
+  testWidgets('an emptied keyword greys 開始除錯', (tester) async {
+    await open(tester, source());
+    await tester.enterText(find.byType(TextField), ' ');
+    await tester.pump();
+    expect(alertActionEnabled(tester, '開始除錯'), isFalse);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget, reason: '框還留著');
+    expect(pushed, hasLength(1), reason: '只有首頁，沒有推出除錯頁');
   });
 
   testWidgets('the first explore category debugs from discovery', (

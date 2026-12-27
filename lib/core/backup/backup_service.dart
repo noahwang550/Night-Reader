@@ -38,8 +38,8 @@ typedef _BackupAssetFile = ({File file, String entryName});
 class BackupService {
   /// 只屬於這台手機的設定：不寫進備份，還原時也不套用（舊的備份可能帶著）。
   /// 這台在同步裡的名字與從別台還原進來的閱讀時間、下載佇列的「暫停全部」、
-  /// 找過沒有書源的書、「離開時」（另一台不一定有指紋，ADR 0083），與同步
-  /// 空間的種類、帳密（別人分享的備份一還原就送到對方的伺服器）。
+  /// 找過沒有書源的書、「離開時」（另一台不一定有指紋，ADR 0083）、聽有聲書的
+  /// 代號，與同步空間的種類、帳密（別人分享的備份一還原就送到對方的伺服器）。
   static final Set<String> deviceOnlyKeys = {
     SyncSettings.deviceIdKey,
     RestoredStats.prefKey,
@@ -50,9 +50,17 @@ class BackupService {
     PreferKey.orphanedBooksSwitched,
     PreferKey.appCoverOnLeave,
     PreferKey.appLockMode,
+    PreferKey.audiobookListener,
     // AI 重排要各台重新按「同意並開啟」。
     RecommendationSettings.aiRerankEnabledKey,
     RecommendationSettings.aiRerankConsentKey,
+  };
+
+  /// 「沒有值」本身就是一個選擇的設定：備份明寫 null，還原時照著清掉這台
+  /// 的值。更舊的備份沒有這一項，還原時不動這台的；舊版 App 讀到 null 略過。
+  static const Set<String> unsetIsChoiceKeys = {
+    // 沒有值是「跟隨手機」。
+    PreferKey.readerUse24HourClock,
   };
 
   RecommendationDao get _recommendationDao =>
@@ -121,7 +129,7 @@ class BackupService {
       await _writeJson(
         backupFolder,
         'bookSource.json',
-        await getIt<BookSourceDao>().getAllFull(),
+        await getIt<BookSourceDao>().getAll(),
       );
       await _writeJson(
         backupFolder,
@@ -216,7 +224,9 @@ class BackupService {
       }
 
       // 2. 導出偏好設定 (對標 config.xml)
-      final Map<String, dynamic> config = {};
+      final Map<String, dynamic> config = {
+        for (final key in unsetIsChoiceKeys) key: null,
+      };
       for (var key in prefs.getKeys()) {
         if (deviceOnlyKeys.contains(key)) continue;
         if (!options.includeSecrets && secretPreferenceKeys.contains(key)) {

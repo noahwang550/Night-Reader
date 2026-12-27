@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlight_sheet.dart';
 
+import '../../support/tap_reach.dart';
+import '../../support/opener.dart';
+
 void main() {
   final highlight = Highlight(
     id: 1,
@@ -16,23 +19,15 @@ void main() {
   ) async {
     final saved = <Highlight>[];
     final deleted = <Highlight>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) => ReaderHighlightSheet(
-                  highlight: highlight,
-                  onChanged: saved.add,
-                  onDelete: deleted.add,
-                ),
-              ),
-              child: const Text('open'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => ReaderHighlightSheet(
+          highlight: highlight,
+          onChanged: saved.add,
+          onDelete: deleted.add,
         ),
       ),
     );
@@ -96,5 +91,26 @@ void main() {
     expect(deleted.single.id, 1);
     expect(deleted.single.note, '寫了一半', reason: '復原時備忘也回來');
     expect(saved, isEmpty);
+  });
+
+  testWidgets('each color swatch reaches 7 past its 30 square on every side, '
+      'so it is 44 square, and a tap there picks it', (tester) async {
+    final (:saved, deleted: _) = await pumpSheet(tester);
+
+    for (final color in HighlightColor.values) {
+      final swatch = find.bySemanticsLabel(color.label);
+      final rect = tester.getRect(swatch);
+      expect(rect.size, const Size(30, 30), reason: color.label);
+      final r = reach(tester, rect, swatch);
+      expect(r.left, closeTo(7, 0.5), reason: color.label);
+      expect(r.top, closeTo(7, 0.5), reason: color.label);
+      expect(r.right, closeTo(7, 0.5), reason: color.label);
+      expect(r.bottom, closeTo(7, 0.5), reason: color.label);
+    }
+
+    final blue = tester.getRect(find.bySemanticsLabel('藍'));
+    await tester.tapAt(blue.topCenter - const Offset(0, 6));
+    await tester.pump();
+    expect(saved.single.color, HighlightColor.blue);
   });
 }

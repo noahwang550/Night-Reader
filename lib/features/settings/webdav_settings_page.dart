@@ -1,21 +1,30 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
-import 'package:night_reader/core/sync/sync_store.dart';
-import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 /// 用 WebDAV 當同步空間（ADR 0039）：填網址、帳號、密碼，連得上才存起來。
 class WebDavSettingsPage extends StatefulWidget {
-  const WebDavSettingsPage({super.key, this.settings, this.sync});
+  const WebDavSettingsPage({
+    super.key,
+    this.settings,
+    this.sync,
+    this.onConnected,
+  });
 
   final SyncSettings? settings;
   final SyncService? sync;
+
+  /// 連上、存好之後做的事：打開這一頁的「同步空間」接著全面同步。這一頁
+  /// 在連線中先關掉了也照樣呼叫；途中改選了別的空間或停用了就不呼叫。
+  final Future<void> Function()? onConnected;
 
   @override
   State<WebDavSettingsPage> createState() => _WebDavSettingsPageState();
@@ -65,40 +74,37 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _connect() async {
     // 按鈕連線中會停用，密碼欄按鍵盤的完成也走這裡：一次只連一個，晚回來的
     // 舊連線才不會把剛選好的同步空間改回去。
     if (_connecting) return;
+    if (!_url.isFilled) return;
     final url = _url.text.trim();
-    if (url.isEmpty) {
-      _say('先填 WebDAV 的網址');
-      return;
-    }
     FocusScope.of(context).unfocus();
+    final onConnected = widget.onConnected;
     setState(() => _connecting = true);
     try {
-      await _sync.useWebDav((
+      final picked = await _sync.useWebDav((
         url: url,
         user: _user.text.trim(),
         password: _password.text,
       ));
-      if (!mounted) return;
-      setState(() => _usingWebDav = true);
-      // 先回到「同步空間」，那裡看得到選了哪個；全面同步的進度框開在導覽
-      // 的圖層上，這一頁離開了照樣在。
-      // 立刻返回（maybePop 要等一下才返回，那時關掉的會是剛開的進度框）。
-      final navigator = Navigator.of(context);
-      final host = navigator.overlay!.context;
-      navigator.pop();
-      if (!host.mounted) return;
-      await runFullSync(host, _sync);
-    } on SyncStoreException catch (error) {
-      if (mounted) _say(error.message);
+      if (!picked) return;
+      if (mounted) {
+        setState(() => _usingWebDav = true);
+        // 先回到「同步空間」，那裡看得到選了哪個，也由它開進度框。
+        // 立刻返回（maybePop 要等一下才返回，那時關掉的會是剛開的進度框）。
+        // 使用者已經按了返回、動畫還在播：再返回一次會把「同步空間」也關掉。
+        if (ModalRoute.of(context)?.isCurrent ?? false) {
+          Navigator.of(context).pop();
+        }
+      }
+      await onConnected?.call();
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('連線 WebDAV ', error, stackTrace));
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
@@ -110,7 +116,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: 'WebDAV'),
       body: GroupedListView(
-        // 等原有設定讀回後，骨架才照最後的文字與區塊換成內容。
+        // 原有設定讀回前留白，讀回後直接換場成內容。
         ready: _loaded,
         children: [
           GroupedSection(
@@ -118,7 +124,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
               GroupedTextFieldRow(
                 label: '網址',
                 controller: _url,
-                hintText: 'https://dav.jianguoyun.com/dav/',
+                hintText: 'https://dav.example.com/dav/',
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.next,
               ),
@@ -153,16 +159,20 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
           ),
           GroupedSection(
             children: [
-              GroupedRow(
-                title: _connecting
-                    ? '連線中…'
-                    : _usingWebDav
-                    ? '重新連線並全面同步'
-                    : '連線並開始全面同步',
-                accent: true,
-                showChevron: false,
-                enabled: !_connecting,
-                onTap: _connecting ? null : () => unawaited(_connect()),
+              // 帳號、密碼有的空間不用填，只看網址。
+              ValueListenableBuilder(
+                valueListenable: _url,
+                builder: (context, _, _) => GroupedRow(
+                  title: _connecting
+                      ? '連線中…'
+                      : _usingWebDav
+                      ? '重新連線並全面同步'
+                      : '連線並開始全面同步',
+                  accent: true,
+                  showChevron: false,
+                  enabled: _url.isFilled && !_connecting,
+                  onTap: () => unawaited(_connect()),
+                ),
               ),
             ],
           ),

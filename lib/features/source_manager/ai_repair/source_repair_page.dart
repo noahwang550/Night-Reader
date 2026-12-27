@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -18,15 +18,17 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
 import 'repair_runs.dart';
 
-/// 修復一批書源（docs/design/screens.md「修復異常書源」）：已經有一批在修、
-/// 或修完還沒看過結果時推回那一批（ADR 0058）；不然沒設定 AI 服務時先去設定，
-/// 開始新的一批，AI 用量不設上限。書源管理在一批修完時重讀清單。
+/// 修復一批書源：已經有一批在修、修完還沒看過結果，或暫停中的就是這一批時，
+/// 推回那一批（ADR 0058）；不然沒設定 AI 服務時先去設定，開始新的一批（暫停中
+/// 的別批就結束），AI 用量不設上限。書源管理在一批修完時重讀清單。
 Future<void> openSourceRepair(
   BuildContext context,
   List<BookSource> sources, {
@@ -36,7 +38,9 @@ Future<void> openSourceRepair(
 }) async {
   final navigator = Navigator.of(context);
   final repairs = runs ?? RepairRuns.instance;
-  if (repairs.current case final BatchRepairRun current when !current.isDone) {
+  if (repairs.current case final BatchRepairRun current
+      when !current.isDone &&
+          (!repairs.canStartNew || current.isSameBatch(title, sources))) {
     await navigator.push(current.pageRoute());
     return;
   }
@@ -51,20 +55,7 @@ Future<void> openSourceRepair(
     return;
   }
   if (service == null) {
-    final go = await showAppAlert<bool>(
-      context: context,
-      title: title,
-      message: '還沒設定 AI 服務。',
-      actions: const [
-        AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-        AppAlertAction(label: '取消', value: false),
-      ],
-    );
-    if (go == true) {
-      await navigator.push(
-        MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
-      );
-    }
+    await _askForService(context, title);
     return;
   }
   final run = BatchRepairRun(
@@ -154,20 +145,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     final service = await AiRepairSettings().service();
     if (!mounted) return;
     if (service == null) {
-      final go = await showAppAlert<bool>(
-        context: context,
-        title: _run.title,
-        message: '還沒設定 AI 服務。',
-        actions: const [
-          AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-          AppAlertAction(label: '取消', value: false),
-        ],
-      );
-      if (go == true && mounted) {
-        await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
-        );
-      }
+      await _askForService(context, _run.title);
       return;
     }
     await _run.resume();
@@ -186,37 +164,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         ),
       ];
     }
-    final ending = _run.phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending ? null : () => unawaited(_run.end()),
-    );
-    if (_run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: _run.canResume,
-          onTap: _run.canResume ? () => unawaited(_resume()) : null,
-        ),
-        end,
-      ];
-    }
-    final pausing = _run.phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : _run.pauseNow,
-      ),
-      end,
-    ];
+    return repairRunControls(_run, onResume: _resume);
   }
 
   @override
@@ -284,7 +232,6 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
                     GroupedRow(
                       leading: aiInfoIcon(context, Icons.pause_circle_rounded),
                       title: '已暫停',
-                      subtitle: '按「繼續」接著修，已經有結果的書源不再處理',
                       showChevron: false,
                     ),
                   GroupedRow(
@@ -464,7 +411,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () => unawaited(_delete(goneLeft.length)),
+                  : () => unawaited(_delete(goneLeft)),
             ),
           ],
         ),
@@ -498,8 +445,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () =>
-                        unawaited(_delete(unstableLeft.length, unstable: true)),
+                  : () => unawaited(_delete(unstableLeft, unstable: true)),
             ),
           ],
         ),
@@ -549,9 +495,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         title: item.source.bookSourceName,
         translateTitle: false,
         message: item.detail ?? '',
-        actions: const [
-          AppAlertAction(label: '知道了', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       ),
     ),
   );
@@ -568,24 +512,24 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     );
   }
 
-  Future<void> _delete(int count, {bool unstable = false}) async {
-    final ok = await showAppAlert<bool>(
+  Future<void> _delete(List<RepairItem> items, {bool unstable = false}) async {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
+    final ok = await showAppConfirm(
       context: context,
-      title: '刪除 $count 個書源？',
+      title: '刪除 ${urls.length} 個書源？',
       message: unstable ? '網站不穩定，已判定修不好。' : '網站已經不在了。',
       irreversible: true,
-      actions: const [
-        AppAlertAction(label: '刪除', value: true, destructive: true),
-        AppAlertAction(label: '取消', value: false),
-      ],
+      confirmLabel: '刪除',
     );
-    if (ok != true) return;
-    if (unstable) {
-      await _batch.deleteUnstable();
-    } else {
-      await _batch.deleteGone();
+    if (!ok || !mounted) return;
+    try {
+      final count = unstable
+          ? await _batch.deleteUnstable(urls)
+          : await _batch.deleteGone(urls);
+      if (mounted) _say('已刪除 $count 個書源');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('刪除', error, stackTrace));
     }
-    if (mounted) _say('已刪除 $count 個書源');
   }
 
   static bool _hasResult(RepairItem item) =>
@@ -607,23 +551,21 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           subject: '${_run.title}：全部紀錄',
         ),
       );
-    } catch (error) {
-      if (mounted) _say('打包紀錄失敗：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('打包紀錄', error, stackTrace));
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 }
 
 /// 「經過」卡片：AI 修復與 AI 找書做過的每一步。預設收起，只有一列「經過」
 /// 與步數；點了展開，照先後一步一列，標題是那一步做的事
-/// （docs/design/screens.md「AI 修書源」）。還沒有做完的步時不畫。
+/// 還沒有做完的步時不畫。
 GroupedSection? aiStepsHistory(
   BuildContext context, {
   required List<AiRepairStep> steps,
@@ -667,6 +609,86 @@ GroupedSection? aiStepsHistory(
   );
 }
 
+/// 還沒設定 AI 服務：問要不要去設定。
+Future<void> _askForService(BuildContext context, String title) async {
+  final navigator = Navigator.of(context);
+  final go = await showAppConfirm(
+    context: context,
+    title: title,
+    message: '還沒設定 AI 服務。',
+    confirmLabel: '設定 AI 服務',
+  );
+  if (!go || !navigator.mounted) return;
+  await navigator.push(
+    MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
+  );
+}
+
+/// AI 修復與 AI 找書做到一半的最後一張卡片：做著時「暫停｜結束」，暫停中
+/// 「繼續｜結束」。
+List<Widget> repairRunControls(
+  RepairRun run, {
+  required Future<void> Function() onResume,
+}) {
+  final end = repairEndRow(run.phase, run.end);
+  if (run.isPaused) {
+    return [
+      GroupedRow(
+        title: '繼續',
+        accent: true,
+        showChevron: false,
+        enabled: run.canResume,
+        onTap: run.canResume ? () => unawaited(onResume()) : null,
+      ),
+      end,
+    ];
+  }
+  final pausing = run.phase == WorkPhase.pausing;
+  final busy = pausing || run.phase == WorkPhase.ending;
+  return [
+    GroupedRow(
+      title: pausing ? backgroundWorkPausing : '暫停',
+      showChevron: false,
+      enabled: !busy,
+      onTap: busy ? null : run.pauseNow,
+    ),
+    end,
+  ];
+}
+
+/// 「結束」；「正在結束…」不能再按，和停用的動作同一種灰。
+Widget repairEndRow(WorkPhase phase, FutureOr<void> Function() onEnd) {
+  final ending = phase == WorkPhase.ending;
+  return GroupedRow(
+    title: ending ? backgroundWorkEnding : '結束',
+    destructive: true,
+    showChevron: false,
+    enabled: !ending,
+    onTap: ending ? null : onEnd,
+  );
+}
+
+/// AI 修復與 AI 找書頁右上角的選單；還沒有紀錄（[hasLog]）時不能複製、分享。
+List<GlassMenuItem<String>> aiRunMenuItems({required bool hasLog}) => [
+  const GlassMenuItem(
+    value: 'settings',
+    icon: Icons.tune_rounded,
+    label: 'AI 服務設定',
+  ),
+  GlassMenuItem(
+    value: 'copy',
+    icon: Icons.copy_rounded,
+    label: '複製摘要',
+    enabled: hasLog,
+  ),
+  GlassMenuItem(
+    value: 'share',
+    icon: Icons.ios_share_rounded,
+    label: '分享完整紀錄',
+    enabled: hasLog,
+  ),
+];
+
 /// AI 修復與 AI 找書狀態卡片裡其他列（已暫停、用量、送到、經過）的列首
 /// 圖示，和步驟圖示同大小，用分組標題的灰。
 Widget aiInfoIcon(BuildContext context, IconData icon) =>
@@ -685,13 +707,10 @@ Widget aiRepairStepIcon(BuildContext context, AiRepairStepState state) =>
         size: 22,
         color: context.danger,
       ),
-      AiRepairStepState.running => SizedBox(
-        width: 22,
-        height: 22,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: Theme.of(context).colorScheme.primary,
-        ),
+      AiRepairStepState.running => LoadingSpinner(
+        size: 22,
+        strokeWidth: 2,
+        color: Theme.of(context).colorScheme.primary,
       ),
       AiRepairStepState.waiting => Icon(
         Icons.radio_button_unchecked_rounded,

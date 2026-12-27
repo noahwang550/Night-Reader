@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:night_reader/core/models/replace_rule.dart';
-import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
@@ -46,13 +47,17 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
 import 'package:night_reader/shared/widgets/text/clause_text.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/zoomable_image_viewer.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -70,6 +75,15 @@ import 'widgets/page_color_cover.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart'
     show formatMegabytes;
+
+/// 匯出完的提示：補抓不到的章略過、檔案照樣建，寫缺幾章；一章都沒有時
+/// 沒建檔案。
+@visibleForTesting
+String exportResultNotice(BookExportResult result) => switch (result) {
+  BookExportResult(created: false) => '沒有可匯出的章節',
+  BookExportResult(missingChapters: 0) => '已建立匯出檔案',
+  BookExportResult(:final missingChapters) => '已建立匯出檔案，缺 $missingChapters 章',
+};
 
 class BookDetailPage extends StatefulWidget {
   final Book? book;
@@ -118,6 +132,8 @@ typedef _NavHeaderShape = ({
   BookSourceKind kind,
   bool checkingUpdate,
   bool refreshingCover,
+  bool changingSource,
+  bool clearingContent,
 });
 
 /// 大頁首（書名、作者、封面、動作按鈕）看的書。
@@ -129,6 +145,8 @@ typedef _DetailHeaderShape = ({
   String bookUrl,
   BookSourceKind kind,
   bool inShelf,
+  bool updatingShelf,
+  bool changingSource,
   bool local,
   bool loading,
 });
@@ -145,17 +163,8 @@ typedef _BookInfoShape = ({
   bool healthy,
 });
 
-/// 載入中的骨架照哪本書排。
-typedef _SkeletonShape = ({
-  bool loading,
-  int totalChapterNum,
-  String intro,
-  String originName,
-  String? kind,
-  String? wordCount,
-  String? latestChapterTitle,
-  bool local,
-});
+/// 載入中的骨架照哪本書排（null：沒有存著的書，留白）。
+typedef _SkeletonShape = ({bool loading, Book? book});
 
 class _BookDetailPageState extends State<BookDetailPage>
     with SingleTickerProviderStateMixin {
@@ -163,6 +172,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   final super_list.ListController _chapterListController =
       super_list.ListController();
   final GlobalKey _tocKey = GlobalKey();
+
+  /// 目錄清單本身：捲軸照它排好的列讀位置。
+  final GlobalKey _tocListKey = GlobalKey();
 
   /// 匯出全書的進度（0–1）；null 表示沒有在匯出。只有選單那一項看它，
   /// 不通知整頁（ADR 0018）。
@@ -350,6 +362,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         bookUrl: provider.book.bookUrl,
         kind: provider.book.bookKind,
         inShelf: provider.isInBookshelf,
+        updatingShelf: provider.isRunning(BookDetailAction.updateBookshelf),
+        changingSource: provider.isRunning(BookDetailAction.changeSource),
         local: provider.book.isLocal,
         loading: provider.isLoading,
       ),
@@ -383,10 +397,13 @@ class _BookDetailPageState extends State<BookDetailPage>
                   provider: provider,
                   loading: shape.loading,
                   showPhotoView: _showPhotoView,
-                  onToggleBookshelf: widget.fromReader
+                  // 加入或移出還在寫時灰掉，做完才能再按。
+                  onToggleBookshelf: widget.fromReader || shape.updatingShelf
                       ? null
                       : () => _handleBookshelfToggle(context, provider),
-                  onChangeSource: shape.local || widget.fromReader
+                  // 換源清單收掉後可能還在換，換完才能再開。
+                  onChangeSource:
+                      shape.local || widget.fromReader || shape.changingSource
                       ? null
                       : () => _showChangeSourceDialog(context, provider),
                   onShowToc: _scrollToToc,
@@ -405,22 +422,21 @@ class _BookDetailPageState extends State<BookDetailPage>
     final padding = MediaQuery.paddingOf(context);
     return Selector<BookDetailProvider, int>(
       selector: (_, provider) => provider.filteredChapters.length,
-      builder: (context, chapterCount, child) => ChapterScrollbar(
-        itemCount: chapterCount,
-        visibleRange: () => _chapterListController.isAttached
-            ? _chapterListController.visibleRange
-            : null,
-        onJumpTo: (index) => _jumpToTocRow(context, index),
-        labelFor: (index) => context.zh(
-          context.read<BookDetailProvider>().filteredChapters[index].title,
-        ),
-        padding: EdgeInsets.only(
-          top: _headerExtent(context),
-          bottom: padding.bottom,
-        ),
-        // 目錄換了只換捲軸的資訊，清單本身沿用同一個元件。
-        child: child!,
-      ),
+      builder: (context, chapterCount, child) {
+        // 捲軸在畫的時候讀位置，頁首高度先在這裡取好。
+        final header = _headerExtent(context);
+        return ChapterScrollbar(
+          itemCount: chapterCount,
+          position: () => _tocPosition(header),
+          onJumpTo: (index) => _jumpToTocRow(header, index),
+          labelFor: (index) => context.zh(
+            context.read<BookDetailProvider>().filteredChapters[index].title,
+          ),
+          padding: EdgeInsets.only(top: header, bottom: padding.bottom),
+          // 目錄換了只換捲軸的資訊，清單本身沿用同一個元件。
+          child: child!,
+        );
+      },
       child: CustomScrollView(
         controller: _scrollController,
         slivers: [
@@ -429,9 +445,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             sliver: SliverMainAxisGroup(
               slivers: [
                 _buildDetailHeader(context),
-                // 載入中骨架照這一輪開始時手上的書排；資料到了骨架先照頁面
-                // 上的同一份資料變成內容的形狀，再在骨架底下排好內容，照骨架
-                // 換場的設定換過去。
+                // 載入中骨架照這一輪開始時手上存著的書排，只畫有依據的部分；
+                // 資料到了在骨架底下排好內容，照骨架換場換過去，骨架不變形。
                 _buildSkeletonSwitcher(context),
                 // 底部讓出浮動閱讀鈕（已含在 padding.bottom 裡）。
                 SliverPadding(
@@ -451,46 +466,86 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 收放卷都不重建整段內容，各自聽自己的 Selector。
   Widget _buildSkeletonSwitcher(BuildContext context) {
     return Selector<BookDetailProvider, _SkeletonShape>(
-      selector: (_, provider) {
-        final book = provider.skeletonBook;
-        return (
-          loading: provider.isLoading,
-          totalChapterNum: book.totalChapterNum,
-          intro: book.getShownIntro(),
-          originName: book.originName,
-          kind: book.kind,
-          wordCount: book.wordCount,
-          latestChapterTitle: book.latestChapterTitle,
-          local: book.isLocal,
-        );
-      },
+      selector: (_, provider) =>
+          (loading: provider.isLoading, book: provider.skeletonBook),
       builder: (context, shape, _) {
-        final provider = context.read<BookDetailProvider>();
+        final book = shape.book;
         return SliverSkeletonSwitcher(
           loading: shape.loading,
-          skeleton: BookDetailSkeleton(
-            book: provider.skeletonBook,
-            loaded: shape.loading ? null : provider,
-          ),
+          skeleton: book == null
+              ? const SizedBox.shrink()
+              : BookDetailSkeleton(book: book),
           builder: (context) => _buildLoadedSlivers(context),
         );
       },
     );
   }
 
-  /// 拖動目錄捲軸：第 [index] 列停在玻璃頁首下方。
-  void _jumpToTocRow(BuildContext context, int index) {
+  /// 目錄捲軸把列放上去的位置（`jumpToItem` 的 alignment）：玻璃頁首下方。
+  double _tocAlignment(double headerExtent) {
+    final viewport = _scrollController.position.viewportDimension;
+    return viewport <= 0 ? 0 : (headerExtent / viewport).clamp(0.0, 0.5);
+  }
+
+  /// 目錄捲軸讀的位置，和 [_jumpToTocRow] 同一個基準：照已經排好的列，
+  /// 每一列跳過去時清單會停在哪（[RenderAbstractViewport.getOffsetToReveal]，
+  /// 同 `jumpToItem`）反推現在停在第幾列；排好的列以外照平均列高推。
+  ChapterScrollPosition? _tocPosition(double headerExtent) {
+    final sliver = _tocListKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSliverMultiBoxAdaptor ||
+        sliver.firstChild == null ||
+        !_chapterListController.isAttached ||
+        !_scrollController.hasClients) {
+      return null;
+    }
+    final count = _chapterListController.numberOfItems;
+    if (count == 0) return null;
+    final rowExtent = _chapterListController.totalExtent / count;
+    final viewport = RenderAbstractViewport.of(sliver);
+    final alignment = _tocAlignment(headerExtent);
+    double rowAt(double pixels) {
+      int? lastIndex;
+      late double lastOffset;
+      for (var c = sliver.firstChild; c != null; c = sliver.childAfter(c)) {
+        final index = sliver.indexOf(c);
+        final offset = viewport.getOffsetToReveal(c, alignment).offset;
+        if (offset > pixels) {
+          return lastIndex == null
+              ? index - (offset - pixels) / rowExtent
+              : lastIndex +
+                    (index - lastIndex) *
+                        (pixels - lastOffset) /
+                        (offset - lastOffset);
+        }
+        lastIndex = index;
+        lastOffset = offset;
+      }
+      return lastIndex! + (pixels - lastOffset) / rowExtent;
+    }
+
+    final position = _scrollController.position;
+    final last = (count - 1).toDouble();
+    return (
+      row: rowAt(position.pixels).clamp(0.0, last),
+      end: rowAt(position.maxScrollExtent).clamp(0.0, last),
+    );
+  }
+
+  /// 拖動目錄捲軸：第 [index] 列停在玻璃頁首下方；過了最後一頁就停在底。
+  void _jumpToTocRow(double headerExtent, int index) {
     _cancelLocate();
     if (!_chapterListController.isAttached || !_scrollController.hasClients) {
       return;
     }
-    final viewport = _scrollController.position.viewportDimension;
+    final end = _tocPosition(headerExtent)?.end;
+    if (end != null && index > end) {
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      return;
+    }
     _chapterListController.jumpToItem(
       index: index,
       scrollController: _scrollController,
-      alignment: viewport <= 0
-          ? 0
-          : (_headerExtent(context) / viewport).clamp(0.0, 0.5),
+      alignment: _tocAlignment(headerExtent),
     );
   }
 
@@ -819,6 +874,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         return SliverFadeIn(
           key: const ValueKey('toc'),
           sliver: super_list.SuperSliverList(
+            key: _tocListKey,
             listController: _chapterListController,
             delegate: SliverChildBuilderDelegate(
               (ctx, i) => GroupedSliceItem(
@@ -845,9 +901,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookChapter chapter,
   ) {
     if (chapter.isLocked) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: UiText(lockedChapterNotice)));
+      AppNotice.of(context).show(lockedChapterNotice);
     } else if (widget.fromReader) {
       Navigator.of(context).pop(chapter.url);
     } else {
@@ -866,15 +920,17 @@ class _BookDetailPageState extends State<BookDetailPage>
     return Padding(
       padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
       child: AppStateView(
-        icon: Icons.error_outline,
+        icon: Icons.error_outline_rounded,
         title: '書籍載入失敗',
         description: provider.loadErrorMessage,
         tone: AppStateTone.error,
-        primaryAction: AppStateAction(
-          label: '重試',
-          icon: Icons.refresh,
-          onPressed: provider.retryInitialization,
-        ),
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: provider.retryInitialization,
+          ),
+        ],
       ),
     );
   }
@@ -895,6 +951,8 @@ class _BookDetailPageState extends State<BookDetailPage>
           kind: provider.book.bookKind,
           checkingUpdate: provider.isRunning(BookDetailAction.checkUpdate),
           refreshingCover: provider.isRunning(BookDetailAction.refreshCover),
+          changingSource: provider.isRunning(BookDetailAction.changeSource),
+          clearingContent: provider.isRunning(BookDetailAction.clearContent),
         ),
         builder: (context, shape, _) => _buildNavHeader(context, shape),
       ),
@@ -933,7 +991,11 @@ class _BookDetailPageState extends State<BookDetailPage>
                 value: _MenuAction.checkUpdate,
                 label: shape.checkingUpdate ? '正在檢查更新…' : '檢查更新',
                 icon: Icons.update_rounded,
-                enabled: !shape.local && !shape.checkingUpdate,
+                // 換源途中查的是換掉的那本，查了也不算。
+                enabled:
+                    !shape.local &&
+                    !shape.checkingUpdate &&
+                    !shape.changingSource,
               ),
               GlassMenuItem(
                 value: _MenuAction.batchCheck,
@@ -996,7 +1058,7 @@ class _BookDetailPageState extends State<BookDetailPage>
                     : '清除已下載的正文',
                 icon: Icons.delete_sweep_outlined,
                 destructive: true,
-                enabled: onlineShelfBook,
+                enabled: onlineShelfBook && !shape.clearingContent,
               ),
             ],
           ),
@@ -1039,9 +1101,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       case _MenuAction.autoUpdate:
         final result = await provider.setCanUpdate(!provider.book.canUpdate);
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: UiText(result.message)));
+        AppNotice.of(context).show(result.message);
       case _MenuAction.download:
         unawaited(_showDownloadSheet(context, provider));
       case _MenuAction.export:
@@ -1064,7 +1124,7 @@ class _BookDetailPageState extends State<BookDetailPage>
                   SizedBox(
                     width: 16,
                     height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: LoadingSpinner(strokeWidth: 2),
                   ),
                   SizedBox(width: 10),
                   UiText('正在刷新封面…'),
@@ -1096,8 +1156,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             .clamp(position.minScrollExtent, position.maxScrollExtent);
     _scrollController.animateTo(
       offset,
-      duration: AppMotion.spring,
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.scroll,
+      curve: AppMotion.scrollCurve,
     );
   }
 
@@ -1105,24 +1165,15 @@ class _BookDetailPageState extends State<BookDetailPage>
     BuildContext context,
     BookDetailProvider provider,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     // 加入或移出還在進行時，不再跳出反向操作的確認框。
     if (provider.isRunning(BookDetailAction.updateBookshelf)) return;
     if (provider.isInBookshelf) {
-      final confirmed = await showAppConfirm(
-        context: context,
-        title: '把《${provider.book.name}》移出書架？',
-        // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-        message: provider.book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-        confirmLabel: '移出',
-        destructive: true,
-        irreversible: provider.book.isLocal,
-      );
+      final confirmed = await confirmRemoveFromShelf(context, [provider.book]);
       if (!confirmed || !context.mounted) return;
       final result = await provider.setInBookshelf(false);
       if (!context.mounted) return;
-      messenger.clearSnackBars();
-      messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+      notices.show(result.message);
       if (result.success && context.mounted) {
         Navigator.of(context).pop();
       }
@@ -1137,16 +1188,16 @@ class _BookDetailPageState extends State<BookDetailPage>
         title: '仍要加入《${provider.book.name}》？',
         message: '${result.message}\n加入後這本書可能無法閱讀，可稍後在書架檢查裡修復或換源。',
         confirmLabel: '仍要加入',
-        destructive: true,
+        irreversible: true,
       );
       if (!override || !context.mounted) {
-        messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+        notices.show(result.message);
         return;
       }
       result = await provider.setInBookshelf(true, force: true);
       if (!context.mounted) return;
     }
-    messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+    notices.show(result.message);
   }
 
   Future<void> _handleCheckUpdate(
@@ -1155,8 +1206,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   ) async {
     final result = await provider.checkForUpdates();
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(result.message)));
+    AppNotice.of(context).show(result.message);
   }
 
   Future<void> _handleExport(
@@ -1164,37 +1214,25 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookDetailProvider provider,
   ) async {
     if (provider.totalChapterCount == 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('沒有可匯出的章節')));
+      AppNotice.of(context).show('沒有可匯出的章節');
       return;
     }
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
-    var fetchMissingRemote = false;
-    if (!provider.book.isLocal && status.missingChapterCount > 0) {
-      final decision = await showAppAlert<String>(
+    // 缺正文時先問，答應了才補抓；不缺的不找書源，書源刪了也照樣匯出。
+    // 付費還沒買的匯出跳過，總數與缺的都不算它們。
+    final missing = status.exportMissingCount;
+    final fetchMissingRemote = !provider.book.isLocal && missing > 0;
+    if (fetchMissingRemote) {
+      final total = status.exportableChapterCount;
+      final confirmed = await showAppConfirm(
         context: context,
         title: '匯出可能不完整',
-        message:
-            '目前只快取 ${status.storedChapterCount}/${status.totalChapterCount} 章，'
-            '仍缺 ${status.missingChapterCount} 章正文。',
-        actions: const [
-          AppAlertAction(label: '補抓並匯出', value: 'export', isDefault: true),
-          AppAlertAction(label: '只匯出已快取', value: 'cached'),
-          AppAlertAction(label: '先下載缺失章節', value: 'download'),
-          AppAlertAction(label: '取消', value: 'cancel'),
-        ],
+        message: '共 $total 章，還缺 $missing 章正文。',
+        confirmLabel: '補抓並匯出',
       );
-      if (!context.mounted || decision == null || decision == 'cancel') return;
-      if (decision == 'download') {
-        final result = await provider.queueDownloadMissing();
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(result.message)));
-        return;
-      }
-      fetchMissingRemote = decision == 'export';
+      if (!context.mounted || !confirmed) return;
     }
 
     // 補抓缺少的正文可能要好幾分鐘：選單顯示進度，期間不能再匯出一次。
@@ -1211,8 +1249,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         ),
       ];
       // 跑太久的規則照閱讀器停用，之後的章不再帶它。
-      final disabled = <ReplaceRule>[];
-      await ExportBookService().exportToTxt(
+      final result = await ExportBookService().exportToTxt(
         book,
         present: (chapter, raw) => ReaderContentTransformer.exportChapter(
           book: book,
@@ -1221,7 +1258,6 @@ class _BookDetailPageState extends State<BookDetailPage>
           enabledRules: rules,
           onRuleTimedOut: (rule) {
             rules.removeWhere((candidate) => candidate.id == rule.id);
-            disabled.add(rule);
             unawaited(ruleDao.updateEnabled(rule.id, false));
           },
         ),
@@ -1231,20 +1267,10 @@ class _BookDetailPageState extends State<BookDetailPage>
         },
       );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(
-            [
-              '已建立匯出檔案',
-              for (final rule in disabled) replaceRuleDisabledNotice(rule),
-            ].join('\n'),
-          ),
-        ),
-      );
+      AppNotice.of(context).show(exportResultNotice(result));
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯出', e))));
+      AppNotice.of(context).show(failureMessage('匯出', e));
     } finally {
       if (mounted) _exportProgress.value = null;
       // 本地 EPUB 匯出前可能重轉、換了目錄與進度（匯出失敗也可能已經換
@@ -1312,16 +1338,14 @@ class _BookDetailPageState extends State<BookDetailPage>
     BuildContext context,
     BookDetailProvider provider,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
     // 有聲書的音訊由使用者自己下載，清掉不會自動抓回來（ADR 0055）。
     final audio = provider.book.bookKind == BookSourceKind.audio;
     if (!status.hasContentCache) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(audio ? '這本書還沒有下載的音訊' : '這本書還沒有下載的正文')),
-      );
+      notices.show(audio ? '這本書還沒有下載的音訊' : '這本書還沒有下載的正文');
       return;
     }
     final size = formatMegabytes(status.contentBytes);
@@ -1334,12 +1358,11 @@ class _BookDetailPageState extends State<BookDetailPage>
           ? '共 $size，之後線上聽，要離線聽得再下載；收聽進度留著。'
           : '共 $size，連同插圖；書架會自動重新下載，閱讀進度、書籤與標註留著。',
       confirmLabel: '清除',
-      destructive: true,
     );
     if (!confirmed || !context.mounted) return;
     final result = await provider.clearStoredContent();
     if (!context.mounted) return;
-    messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+    notices.show(result.message);
   }
 
   Future<void> _queueDownload(
@@ -1348,8 +1371,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   ) async {
     final result = await task;
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(result.message)));
+    AppNotice.of(context).show(result.message);
   }
 
   void _showDownloadRangeDialog(
@@ -1363,33 +1385,9 @@ class _BookDetailPageState extends State<BookDetailPage>
         '${provider.book.chapterIndex + 1}',
         '${provider.totalChapterCount}',
       ],
-      builder: (ctx, setDialogState, fields) => AppAlert<bool>(
-        title: '指定下載範圍',
-        // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
-        message: errorMessage,
-        content: AlertGroupedCard(
-          rows: [
-            GroupedTextFieldRow(
-              label: '從第幾集',
-              controller: fields[0],
-              keyboardType: TextInputType.number,
-            ),
-            GroupedTextFieldRow(
-              label: '到第幾集',
-              controller: fields[1],
-              keyboardType: TextInputType.number,
-            ),
-          ],
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '加入佇列', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.pop(ctx);
-            return;
-          }
+      builder: (ctx, setDialogState, fields) {
+        void confirm() {
+          if (!fields.every((field) => field.isFilled)) return;
           final startValue = int.tryParse(fields[0].text.trim());
           final endValue = int.tryParse(fields[1].text.trim());
           if (startValue == null ||
@@ -1404,8 +1402,40 @@ class _BookDetailPageState extends State<BookDetailPage>
             context,
             provider.queueDownloadRange(startValue - 1, endValue - 1),
           );
-        },
-      ),
+        }
+
+        return FilledTextBuilder.all(
+          controllers: fields,
+          builder: (context, filled) => AppAlert<bool>(
+            title: '指定下載範圍',
+            // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
+            message: errorMessage,
+            // 第一格的完成鍵跳到下一格，最後一格的完成鍵就是「加入佇列」。
+            content: AlertGroupedCard(
+              rows: [
+                GroupedTextFieldRow(
+                  label: '從第幾集',
+                  controller: fields[0],
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
+                ),
+                GroupedTextFieldRow(
+                  label: '到第幾集',
+                  controller: fields[1],
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => confirm(),
+                ),
+              ],
+            ),
+            actions: [
+              const AppAlertAction(label: '取消', value: false),
+              AppAlertAction(label: '加入佇列', value: true, enabled: filled),
+            ],
+            onAction: (confirmed) => confirmed ? confirm() : Navigator.pop(ctx),
+          ),
+        );
+      },
     );
   }
 
@@ -1505,8 +1535,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     if (!_scrollController.hasClients) return;
     final index = provider.displayIndexForChapter(provider.book.chapterIndex);
     if (index < 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('目前閱讀章節不在目錄中')));
+      AppNotice.of(context).show('目前這一章不在目錄裡');
       return;
     }
     if (!_chapterListController.isAttached) return;
@@ -1520,8 +1549,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         index: index,
         scrollController: _scrollController,
         alignment: alignment,
-        duration: (_) => const Duration(milliseconds: 320),
-        curve: (_) => Curves.easeOutCubic,
+        duration: (_) => AppMotion.scroll,
+        curve: (_) => AppMotion.scrollCurve,
       );
     } else {
       _chapterListController.jumpToItem(
@@ -1533,33 +1562,17 @@ class _BookDetailPageState extends State<BookDetailPage>
   }
 
   void _showPhotoView(BuildContext context, String url, String origin) {
-    final isLocal = url.startsWith('local://') || url.startsWith('file://');
+    final ImageProvider image;
+    if (url.startsWith('local://')) {
+      image = FileImage(File(url.replaceFirst('local://', '')));
+    } else if (url.startsWith('file://')) {
+      image = FileImage(File(Uri.parse(url).toFilePath()));
+    } else {
+      image = SourceCoverImage(url, origin);
+    }
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (ctx) => Scaffold(
-          backgroundColor: Colors.black,
-          extendBodyBehindAppBar: true,
-          appBar: const GlassNavHeader(
-            readable: false,
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-          ),
-          body: Center(
-            child: isLocal
-                ? Image.file(
-                    url.startsWith('local://')
-                        ? File(url.replaceFirst('local://', ''))
-                        : File(Uri.parse(url).toFilePath()),
-                  )
-                : Image(
-                    image: SourceCoverImage(url, origin),
-                    errorBuilder: (context, error, stackTrace) =>
-                        const SizedBox.shrink(),
-                  ),
-          ),
-        ),
-      ),
+      ZoomableImageViewer.route(image, showBackButton: true),
     );
   }
 
@@ -1605,7 +1618,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       actions: [
         AppAlertAction(label: '詳情', value: 'detail', enabled: source != null),
         AppAlertAction(label: '除錯', value: 'debug', enabled: source != null),
-        const AppAlertAction(label: '關閉', value: 'close', isDefault: true),
+        const AppAlertAction(label: '關閉', value: 'close'),
       ],
     );
     if (source == null || !context.mounted) return;
@@ -1674,27 +1687,30 @@ class _BookDetailPageState extends State<BookDetailPage>
     );
   }
 
-  /// 編輯書籍資訊：底部面板裡三組欄位，頁首右邊「儲存」。點面板外面或往下
-  /// 拉不會關掉，免得改到一半的內容不見；儲存中連返回也擋住。儲存失敗的
-  /// 原因用提示框說，捲到哪裡都看得到。
+  /// 編輯書籍資訊：底部面板裡三組欄位，頁首右邊「儲存」。沒改任何欄位時
+  /// 返回、叉叉、點面板外面、往下拉都直接收起；改過就先問「放棄這次的
+  /// 修改？」（[DiscardChangesScope]）；儲存中連返回也擋住。儲存失敗的
+  /// 原因用提示框說，捲到哪裡都看得到；書已在別台移出書架時用底部提示說，
+  /// 面板與打的字留著。
   void _showEditBookInfoDialog(BuildContext context, BookDetailProvider p) {
     var saving = false;
     var refreshingCover = false;
+    p.beginInfoEdit();
+    final initialTexts = [
+      p.book.name,
+      p.book.author,
+      // 預填畫面上看到的內容（使用者改過的優先）。
+      p.book.getShownIntro(),
+      p.book.customCoverUrl ?? p.book.coverUrl ?? '',
+      p.book.kind ?? '',
+      p.book.originName,
+      p.book.tocUrl,
+    ];
     AppBottomSheet.showCustom<void>(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
       builder: (ctx) => TextControllersScope(
-        initialTexts: [
-          p.book.name,
-          p.book.author,
-          // 預填畫面上看到的內容（使用者改過的優先）。
-          p.book.getShownIntro(),
-          p.book.customCoverUrl ?? p.book.coverUrl ?? '',
-          p.book.kind ?? '',
-          p.book.originName,
-          p.book.tocUrl,
-        ],
+        initialTexts: initialTexts,
         builder: (ctx, fields) => StatefulBuilder(
           builder: (ctx, setSheetState) {
             final [n, a, i, c, k, sourceName, toc] = fields;
@@ -1725,26 +1741,32 @@ class _BookDetailPageState extends State<BookDetailPage>
                 return;
               }
               setSheetState(() => saving = false);
+              if (result.bookRemoved) {
+                AppNotice.of(ctx).show(result.message);
+                return;
+              }
               await showAppAlert<void>(
                 context: ctx,
                 title: result.message,
-                actions: const [
-                  AppAlertAction(label: '知道了', value: null, isDefault: true),
-                ],
+                actions: const [AppAlertAction(label: '關閉', value: null)],
               );
             }
 
-            return PopScope(
-              canPop: !saving,
+            // 改到哪個欄位都重算有沒有改過；面板本體不跟著重畫。
+            return ListenableBuilder(
+              listenable: Listenable.merge(fields),
               child: IgnorePointer(
                 ignoring: saving,
                 child: AppBottomSheet(
                   title: '編輯書籍資訊',
-                  showDragHandle: false,
-                  trailing: GlassTextButton(
-                    label: saving ? '儲存中…' : '儲存',
-                    emphasized: true,
-                    onPressed: saving ? null : save,
+                  // 書名沒有字時存不了，按鈕先灰著。
+                  trailing: FilledTextBuilder(
+                    controller: n,
+                    builder: (context, filled) => GlassTextButton(
+                      label: saving ? '儲存中…' : '儲存',
+                      emphasized: true,
+                      onPressed: saving || !filled ? null : save,
+                    ),
                   ),
                   children: [
                     GroupedSection(
@@ -1798,6 +1820,13 @@ class _BookDetailPageState extends State<BookDetailPage>
                     ),
                   ],
                 ),
+              ),
+              builder: (ctx, sheet) => DiscardChangesScope(
+                dirty: fields.indexed.any(
+                  (entry) => entry.$2.text != initialTexts[entry.$1],
+                ),
+                blocked: saving,
+                child: sheet!,
               ),
             );
           },

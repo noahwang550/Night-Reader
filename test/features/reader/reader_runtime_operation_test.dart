@@ -1,13 +1,17 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException, RequestOptions;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
@@ -20,33 +24,27 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
+import '../../support/reader_interaction.dart';
+
+/// 這本書的書源還在。
+class _OneSourceDao extends Fake implements BookSourceDao {
   @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async => null;
+  Future<BookSource?> getByUrl(String url) async =>
+      BookSource.fromJson({'bookSourceName': '測試', 'bookSourceUrl': url});
 }
 
-class _FakeChapterDao extends Fake implements ChapterDao {
+/// 規則等網站等過這一段的時限，目錄抓不到（[RuleJsStageTimeoutException]）。
+class _SlowTocSite extends BookSourceService {
   @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
+  Future<List<BookChapter>> getChapterList(
+    BookSource source,
+    Book book, {
+    int? chapterLimit,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+    bool requireComplete = false,
+  }) async => throw RuleJsStageTimeoutException();
 }
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,6 +81,7 @@ void main() {
     List<BookChapter> chapters, {
     ReaderTestContentLoader? contentLoader,
     ReaderLayoutSpec? initialLayoutSpec,
+    String origin = 'local',
     ReaderLocation initialLocation = const ReaderLocation(
       chapterIndex: 0,
       charOffset: 0,
@@ -92,17 +91,17 @@ void main() {
       bookUrl: 'http://book.test',
       name: '測試書',
       author: '作者',
-      origin: 'local',
+      origin: origin,
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    final bookDao = FakeReaderBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: chapters,
       contentLoader: contentLoader,
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     return ReaderRuntime(
       book: book,
@@ -145,6 +144,93 @@ void main() {
 
     expect(restores.last.chapterIndex, 2);
     expect(restores.last.charOffset, 2);
+  });
+
+  group('reading ahead on tap (ADR 0097)', () {
+    late List<int> loads;
+    late Map<int, Completer<String?>> pending;
+    setUp(() {
+      loads = <int>[];
+      pending = <int, Completer<String?>>{};
+    });
+
+    Future<String?> loader(int index, BookChapter chapter) {
+      loads.add(index);
+      return (pending[index] = Completer<String?>()).future;
+    }
+
+    ReaderRuntime networkBook(List<BookChapter> chapters) {
+      final runtime = makeRuntime(
+        chapters,
+        contentLoader: loader,
+        origin: 'http://source.test',
+      );
+      addTearDown(runtime.dispose);
+      return runtime;
+    }
+
+    test('the chapter read ahead is the one the layout gets', () async {
+      final runtime = networkBook([chapter(0), chapter(1)]);
+      runtime.prefetchChapter(1);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      final read = runtime.repository.loadContent(1);
+      await pumpEventQueue();
+      pending[1]!.complete('第 1 章內容。');
+      expect((await read).chapterIndex, 1);
+      expect(loads, [1], reason: '只抓一次');
+    });
+
+    test('a failed read ahead leaves the chapter to load again', () async {
+      final runtime = networkBook([chapter(0), chapter(1)]);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      pending[1]!.completeError(
+        const ReaderContentUnavailableException('網站沒回應'),
+      );
+      await pumpEventQueue();
+      final read = runtime.repository.loadContent(1);
+      await pumpEventQueue();
+      pending[1]!.complete('第 1 章內容。');
+      expect((await read).chapterIndex, 1);
+      expect(loads, [1, 1]);
+    });
+
+    test('paid chapters and local books are not read ahead', () async {
+      final runtime = networkBook([chapter(0), chapter(1)..isVip = true]);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      expect(loads, isEmpty);
+
+      final local = makeRuntime([chapter(0)], contentLoader: loader);
+      addTearDown(local.dispose);
+      local.prefetchChapter(0);
+      await pumpEventQueue();
+      expect(loads, isEmpty);
+    });
+
+    test('a jump before the book has opened reads its chapter ahead', () async {
+      final runtime = networkBook([chapter(0), chapter(1), chapter(2)]);
+      unawaited(runtime.jumpToChapter(2));
+      await pumpEventQueue();
+      expect(loads, contains(2));
+    });
+
+    test(
+      'opening at a paid chapter reads ahead the chapter it opens at',
+      () async {
+        final runtime = makeRuntime(
+          [chapter(0), chapter(1)..isVip = true, chapter(2)],
+          contentLoader: loader,
+          origin: 'http://source.test',
+          initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
+        );
+        addTearDown(runtime.dispose);
+        runtime.prefetchOpening();
+        await pumpEventQueue();
+        expect(loads, [2]);
+      },
+    );
   });
 
   group('opening at a paid chapter (ADR 0057)', () {
@@ -606,6 +692,29 @@ void main() {
     },
   );
 
+  test('重新取得本章失敗時把原因與章號交給原提示，不重複通知', () async {
+    var refresh = false;
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, chapter) async {
+        if (refresh) throw const ReaderContentUnavailableException('請登入');
+        return chapter.content;
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+    await runtime.openBook();
+    refresh = true;
+    final reports = <(String, int)>[];
+    final succeeded = await runtime.reloadContentPreservingLocation(
+      onUnavailable: (error, index) => reports.add((error.message, index)),
+    );
+    expect(succeeded, isFalse);
+    expect(reports, [('請登入', 0)]);
+    expect(runtime.takeUserNotice(), isNull);
+    expect(runtime.state.hasStableWorld, isTrue);
+  });
+
   test(
     'unknown content failure is exposed without replacing the stable world',
     () async {
@@ -661,6 +770,142 @@ void main() {
       expect(runtime.takeUserNotice()?.message, isNull);
     },
   );
+
+  // 網站太慢（規則等網站逾時）不是 AppException：漏接的話開書停在骨架，
+  // 沒有說明、沒有重試與換源。
+  test('a site too slow for the chapter list marks the Reader '
+      'unavailable', () async {
+    final book = Book(
+      bookUrl: 'http://book.test',
+      name: '測試書',
+      author: '作者',
+      origin: 'http://source.test',
+      originName: '測試',
+    );
+    final bookDao = FakeReaderBookDao();
+    final repository = ReaderChapterRepository(
+      book: book,
+      bookDao: bookDao,
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: _OneSourceDao(),
+      service: _SlowTocSite(),
+    );
+    final runtime = ReaderRuntime(
+      book: book,
+      repository: repository,
+      progressController: ReaderProgressController(
+        book: book,
+        repository: repository,
+        bookDao: bookDao,
+      ),
+      initialLayoutSpec: specWithFontSize(18),
+      initialLocation: const ReaderLocation(chapterIndex: 0, charOffset: 0),
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await runtime.openBook();
+
+    expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+    expect(runtime.state.hasStableWorld, isFalse);
+    expect(runtime.pendingLocation, isNull);
+    expect(runtime.state.unavailableMessage, '章節目錄載入失敗: 連線逾時');
+  });
+
+  test('an unexpected failure before the first readable world marks the Reader '
+      'unavailable instead of leaving the skeleton up', () async {
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, _) async {
+        throw TimeoutException('等網站回應超過這一段的時限');
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await runtime.openBook();
+
+    expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+    expect(runtime.state.hasStableWorld, isFalse);
+    expect(runtime.pendingLocation, isNull);
+    expect(runtime.state.unavailableMessage, contains('連線逾時'));
+    expect(runtime.takeUserNotice()?.message, isNull);
+  });
+
+  test('a cancelled first open is not shown as unavailable', () async {
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, _) async {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: '已取消',
+        );
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await expectLater(runtime.openBook(), throwsA(isA<DioException>()));
+
+    expect(runtime.state.lifecycle, isNot(ReaderLifecycle.unavailable));
+    expect(runtime.state.unavailableMessage, isNull);
+  });
+
+  group('開書取不到正文時讀到的位置', () {
+    // 開書前才拿到較新的位置（例如同步來的第 3 章），那一章取不到：畫面上
+    // 的位置還是建立閱讀器時給的第 1 章。失敗頁的重試與換源照讀到的位置，
+    // 退回第 1 章的話，讀到之後存進度就蓋掉同步來的。
+    late bool targetReadable;
+    late ReaderRuntime runtime;
+    final restores = <ReaderLocation>[];
+    const synced = ReaderLocation(chapterIndex: 2, charOffset: 4);
+
+    setUp(() async {
+      targetReadable = false;
+      restores.clear();
+      runtime = makeRuntime(
+        [chapter(0), chapter(1), chapter(2)],
+        contentLoader: (index, chapter) async {
+          if (index == 2 && !targetReadable) {
+            throw const ReaderContentUnavailableException('網站沒回應');
+          }
+          return chapter.content;
+        },
+      );
+      runtime.registerViewportRestore(Object(), (location) async {
+        restores.add(location);
+        return true;
+      });
+      await runtime.openBook(at: synced);
+    });
+
+    tearDown(() => runtime.dispose());
+
+    test('is where it was opening, not where the reader was created', () {
+      expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
+      expect(runtime.readingLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.charOffset, 4);
+    });
+
+    test('reopening there lands on the synced chapter', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+
+      expect(runtime.state.lifecycle, ReaderLifecycle.ready);
+      expect(restores.last.chapterIndex, 2);
+      expect(runtime.state.visibleLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.chapterIndex, 2);
+    });
+
+    test('once the book reads, it follows the screen again', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+      await runtime.jumpToChapter(1);
+
+      expect(runtime.readingLocation.chapterIndex, 1);
+    });
+  });
 
   test(
     'a failed jump that replaced the first open reopens the book instead',
@@ -965,9 +1210,9 @@ void main() {
     getIt.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
-    getIt.registerSingleton<BookDao>(_FakeBookDao());
-    getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-    getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+    getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+    getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+    getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
     final entrance = Completer<void>();
     final host = ReaderControllerHost(
@@ -1031,9 +1276,9 @@ void main() {
     getIt.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
-    getIt.registerSingleton<BookDao>(_FakeBookDao());
-    getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-    getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+    getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+    getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+    getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
     final host = ReaderControllerHost(
       book: Book(
@@ -1111,9 +1356,9 @@ void main() {
       getIt.registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       );
-      getIt.registerSingleton<BookDao>(_FakeBookDao());
-      getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-      getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+      getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+      getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+      getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
       final book = Book(
         bookUrl: 'http://host.test',
@@ -1239,9 +1484,9 @@ void main() {
       getIt.registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       );
-      getIt.registerSingleton<BookDao>(_FakeBookDao());
-      getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-      getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+      getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+      getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+      getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
       final book = Book(
         bookUrl: 'http://content-settings.test',

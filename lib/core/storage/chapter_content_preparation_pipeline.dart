@@ -128,24 +128,19 @@ class ChapterContentPreparationPipeline {
       saveChapterMetadata: saveChapterMetadata,
       maxAttempts: maxAttempts,
     );
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
-
-    final fetch = _fetchAndStore(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      sourceOverride: sourceOverride,
-      replaceStored: forceRefresh,
-      saveChapterMetadata: saveChapterMetadata,
-      maxAttempts: maxAttempts,
-      cancelToken: cancelToken,
+    return ReaderChapterContentStore.joinInFlight(
+      _inFlight,
+      key,
+      () => _fetchAndStore(
+        chapterIndex: chapterIndex,
+        chapter: chapter,
+        sourceOverride: sourceOverride,
+        replaceStored: forceRefresh,
+        saveChapterMetadata: saveChapterMetadata,
+        maxAttempts: maxAttempts,
+        cancelToken: cancelToken,
+      ),
     );
-    _inFlight[key] = fetch;
-    return fetch.whenComplete(() {
-      if (identical(_inFlight[key], fetch)) {
-        _inFlight.remove(key);
-      }
-    });
   }
 
   /// 已存的網路書正文 [content] 裡還沒試過的插圖抓下來，例如還原備份後
@@ -204,10 +199,6 @@ class ChapterContentPreparationPipeline {
     return (await BookIllustrationStorage.untriedSources(dir, content)).isEmpty;
   }
 
-  void reset() {
-    _inFlight.clear();
-  }
-
   /// [replaceStored]：使用者明確要重抓（[prepare] 的 forceRefresh），抓到
   /// 就換掉存著的正文；否則是自動補抓，抓的期間這一章已經存好正文（例如
   /// 使用者借來的，ADR 0080）就不蓋。
@@ -221,7 +212,7 @@ class ChapterContentPreparationPipeline {
     required CancelToken? cancelToken,
   }) async {
     final attempts = maxAttempts < 1 ? 1 : maxAttempts;
-    for (var attempt = 0; attempt < attempts; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       final result = await _fetchOnce(
         chapterIndex: chapterIndex,
         chapter: chapter,
@@ -246,15 +237,6 @@ class ChapterContentPreparationPipeline {
       ]);
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     }
-
-    final result = ChapterContentPreparationResult.failed('加載正文失敗');
-    await _storeResult(
-      chapter: chapter,
-      result: result,
-      replaceStored: replaceStored,
-      saveChapterMetadata: saveChapterMetadata,
-    );
-    return await _keptResult(chapter, result, replaceStored);
   }
 
   /// 自動補抓交出的是最後存著的那一份：抓的期間這一章已經存好正文（使用者
@@ -295,7 +277,7 @@ class ChapterContentPreparationPipeline {
       // 目錄給卷名的假網址（卷名＋序號，`ChapterListParser`）的分卷標題
       // 沒有正文，不向書源抓，那一章只有卷名；同 Legado
       // `WebBook.getContentAwait`（正文是目錄的更新時間欄，通常是空的）。
-      if (chapter.isVolume && chapter.url.startsWith(chapter.title)) {
+      if (isTitleOnlyVolume(chapter)) {
         return ChapterContentPreparationResult.ready(chapter.tag ?? '');
       }
 
@@ -319,6 +301,15 @@ class ChapterContentPreparationPipeline {
       );
       final raw = fetched.content;
       if (raw.trim().isEmpty) {
+        // 有連結的卷首也可能只有卷名。缺少正文規則時根本沒有發出
+        // 請求，仍應報錯。空卷首可以閱讀，但不存成已下載的正文。
+        if (chapter.isVolume &&
+            chapter.url.isNotEmpty &&
+            !chapter.isLocked &&
+            book.bookKind == BookSourceKind.novel &&
+            (resolvedSource.ruleContent?.content ?? '').trim().isNotEmpty) {
+          return ChapterContentPreparationResult.ready('');
+        }
         const message = '章節內容為空 (可能解析規則有誤)';
         return ChapterContentPreparationResult.failed(
           message,
@@ -363,6 +354,13 @@ class ChapterContentPreparationPipeline {
     } on AppException catch (error) {
       return ChapterContentPreparationResult.failed(
         '加載章節失敗: ${error.message}',
+        cause: error,
+      );
+    } on TimeoutException catch (error) {
+      // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和
+      // 連線逾時一樣算這一章抓不到。
+      return ChapterContentPreparationResult.failed(
+        '加載章節失敗: 連線逾時',
         cause: error,
       );
     }

@@ -1,0 +1,29 @@
+name: Beta state
+
+on:
+  pull_request:
+    branches: [beta]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [beta]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-state-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Beta state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate release notes and Git hooks
+        run: |
+          sh tool/changelog_test.sh
+          bash tool/pre_push_test.sh

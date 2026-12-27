@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../models/book/book_chapter.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
+import 'book_dao.dart';
 
 part 'chapter_dao.g.dart';
 
@@ -36,6 +37,31 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     });
   }
 
+  /// 背景更新目錄時按章節檔名沿用已存的字數。一次查出需要的欄位，
+  /// 讓書源處理資料期間，閱讀器仍可寫入進度。
+  Future<Map<String, String>> wordCountsByBook(String bookUrl) async {
+    final query = selectOnly(chapters)
+      ..addColumns([chapters.index, chapters.title, chapters.wordCount])
+      ..where(
+        chapters.bookUrl.equals(bookUrl) &
+            chapters.wordCount.isNotNull() &
+            chapters.wordCount.equals('').not(),
+      )
+      ..orderBy([
+        OrderingTerm(expression: chapters.index),
+        OrderingTerm(expression: chapters.url),
+      ]);
+    return {
+      for (final row in await query.get())
+        BookChapter.fileNameFor(
+          row.read(chapters.index)!,
+          row.read(chapters.title)!,
+        ): row.read(
+          chapters.wordCount,
+        )!,
+    };
+  }
+
   Stream<List<BookChapter>> watchByBook(String bookUrl) {
     return (select(chapters)
           ..where((t) => t.bookUrl.equals(bookUrl))
@@ -61,15 +87,63 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return true;
   });
 
+  /// 開書時發現缺目錄才抓取。等書源回覆期間已經補上的，以庫內那份為準。
+  Future<List<BookChapter>> fillMissingChapters(
+    String bookUrl,
+    List<BookChapter> fetched, {
+    BookRevision? revision,
+  }) => transaction(() async {
+    if (revision != null &&
+        await attachedDatabase.bookDao.revisionOf(bookUrl) != revision) {
+      return <BookChapter>[];
+    }
+    if (await insertChaptersIfNone(bookUrl, fetched)) return fetched;
+    return getByBook(bookUrl);
+  });
+
+  // Drift 的批次會在呼叫端逐列產生 SQL。完整章節的欄位固定，沿用表定義
+  // 產生一次，衝突時取新列的值，包含要清空的 nullable 欄位。
+  late final _chapterColumns = chapters.$columns.map((c) => c.$name).toList();
+  late final String _chapterUpsert = _buildChapterUpsert();
+
+  String _buildChapterUpsert() {
+    final keys = chapters.$primaryKey.map((c) => c.$name).toSet();
+    final fields = _chapterColumns.map((name) => '"$name"').join(', ');
+    final target = keys.map((name) => '"$name"').join(', ');
+    final values = List.filled(_chapterColumns.length, '?').join(', ');
+    final updates = [
+      for (final name in _chapterColumns)
+        if (!keys.contains(name)) '"$name" = excluded."$name"',
+    ].join(', ');
+    return 'INSERT INTO "${chapters.actualTableName}" ($fields) VALUES ($values) '
+        'ON CONFLICT ($target) DO UPDATE SET $updates';
+  }
+
+  /// 每批只準備有限筆參數，等資料庫接手後再準備下一批。
+  /// 同一本目錄共用一個交易，寫到一半失敗時連同前面的批次一起還原。
   Future<void> insertChapters(List<BookChapter> chapterList) async {
-    await batch(
-      (b) => b.insertAllOnConflictUpdate(
-        chapters,
-        chapterList
-            .map((e) => BookChapterToInsertable(e).toInsertable())
-            .toList(),
-      ),
-    );
+    if (chapterList.isEmpty) return;
+    // 呼叫端可能在等待交易時重用清單或修改章節。各批都寫入呼叫當下的值。
+    final snapshot = [for (final chapter in chapterList) chapter.copyWith()];
+    const writeBatch = 200;
+    final context = GenerationContext.fromDb(this);
+    final updates = [TableUpdate.onTable(chapters, kind: UpdateKind.insert)];
+    await transaction(() async {
+      for (var start = 0; start < snapshot.length; start += writeBatch) {
+        final end = (start + writeBatch).clamp(0, snapshot.length);
+        await batch((b) {
+          for (var i = start; i < end; i++) {
+            final row = BookChapterToInsertable(snapshot[i])
+                .toInsertable()
+                .toColumns(false);
+            b.customStatement(_chapterUpsert, [
+              for (final name in _chapterColumns)
+                (row[name] as Variable).mapToSimpleValue(context),
+            ], updates);
+          }
+        });
+      }
+    });
   }
 
   /// 抓正文時書源規則可能改了章節的欄位（例如 `variable`），寫回目錄裡
@@ -106,13 +180,36 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
         .getSingleOrNull();
   }
 
-  /// 整本目錄的章名，照序號排；同步進度時拿來對另一台的章節。
-  Future<List<String>> titlesByBook(String bookUrl) async {
+  Future<List<String>> titlesByBook(String bookUrl) =>
+      _orderedColumn(bookUrl, chapters.title);
+
+  Future<List<String>> urlsByBook(String bookUrl) =>
+      _orderedColumn(bookUrl, chapters.url);
+
+  /// 這本書的目錄裡不只一章叫 [title]（分卷各有「第一章」、好幾個「番外」）：
+  /// 只看章名認不出是哪一章，閱讀進度要連章節序號一起看。
+  Future<bool> titleRepeats(String bookUrl, String title) async {
+    final count = chapters.url.count();
     final query = selectOnly(chapters)
-      ..addColumns([chapters.title])
+      ..addColumns([count])
+      ..where(chapters.bookUrl.equals(bookUrl) & chapters.title.equals(title));
+    final row = await query.getSingle();
+    return (row.read(count) ?? 0) > 1;
+  }
+
+  /// 和完整目錄相同的順序，讓章名和本地漫畫每一話的識別對得上。
+  Future<List<String>> _orderedColumn(
+    String bookUrl,
+    Expression<String> column,
+  ) {
+    final query = selectOnly(chapters)
+      ..addColumns([column])
       ..where(chapters.bookUrl.equals(bookUrl))
-      ..orderBy([OrderingTerm(expression: chapters.index)]);
-    return [for (final row in await query.get()) row.read(chapters.title)!];
+      ..orderBy([
+        OrderingTerm(expression: chapters.index),
+        OrderingTerm(expression: chapters.url),
+      ]);
+    return query.map((row) => row.read(column)!).get();
   }
 
   /// 這本書目前的目錄裡這個網址的章節序號；目錄裡沒有這一章時回傳 null。

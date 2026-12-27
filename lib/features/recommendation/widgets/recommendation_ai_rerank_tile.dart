@@ -69,7 +69,7 @@ class _RecommendationAiRerankTileState
           'AI 只能重排清單裡的候選，不能新增書。之後可在這裡隨時關閉。',
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '同意並開啟', value: true, isDefault: true),
+        AppAlertAction(label: '同意並開啟', value: true),
       ],
     );
     final allow = agreed == true;

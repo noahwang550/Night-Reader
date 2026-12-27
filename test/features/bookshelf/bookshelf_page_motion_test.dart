@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+// ignore: implementation_imports
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -17,19 +21,12 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
-
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
+import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {
   final StreamController<bool> hasAny = StreamController<bool>.broadcast();
@@ -40,6 +37,25 @@ class _FakeBookSourceDao extends Fake implements BookSourceDao {
 
 class _FakeChapterDao extends Fake implements ChapterDao {}
 
+/// 系統選檔器打不開。
+class _BrokenPicker extends FilePickerPlatform {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
+  }) async => throw PlatformException(code: 'no_activity');
+}
+
 void main() {
   // 最近閱讀：甲、乙、丙；依書名（Unicode）：丙、乙、甲。
   final books = [
@@ -49,7 +65,7 @@ void main() {
   ]..forEach((book) => book.isInBookshelf = true);
 
   late BookshelfProvider provider;
-  late _FakeBookDao bookDao;
+  late ShelfBookDao bookDao;
   late _FakeBookSourceDao sourceDao;
 
   setUp(() async {
@@ -62,7 +78,7 @@ void main() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(bookDao = _FakeBookDao(List.of(books)))
+      ..registerSingleton<BookDao>(bookDao = ShelfBookDao(List.of(books)))
       ..registerSingleton<BookSourceDao>(sourceDao = _FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     provider = BookshelfProvider(
@@ -194,7 +210,7 @@ void main() {
     await tester.pump(AppMotion.fade ~/ 2);
     // 淡換途中新舊標題都在，玻璃不在淡入裡，寬度在半路。
     expect(find.text('書架'), findsOneWidget);
-    expect(find.text('已選 0 本'), findsOneWidget);
+    expect(find.text('選取書籍'), findsOneWidget);
     expectNoGlassUnderFade(tester);
     final midway = leadingWidth();
     expect(midway, greaterThan(iconWidth));
@@ -227,15 +243,17 @@ void main() {
     await provider.setSortMode(BookshelfSortMode.custom);
     provider.setGridView(false);
     await pumpShelf(tester);
-    expect(find.byType(ReorderableListView), findsOneWidget);
+    expect(find.byType(DragReorder), findsOneWidget);
 
-    await tester.drag(find.byType(ReorderableListView), const Offset(0, -400));
+    await tester.drag(find.byType(DragReorder), const Offset(0, -400));
     await tester.pumpAndSettle();
     final scrollable = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byType(ReorderableListView),
-        matching: find.byType(Scrollable),
-      ),
+      find
+          .descendant(
+            of: find.byType(DragReorder),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     final offset = scrollable.position.pixels;
     expect(offset, greaterThan(0));
@@ -243,14 +261,16 @@ void main() {
     await enterSelect(tester);
     await tester.pump(AppMotion.menu ~/ 2);
     // 同一個清單、同一個捲動位置；勾選圈的位子正在讓出來。
-    expect(find.byType(ReorderableListView), findsOneWidget);
+    expect(find.byType(DragReorder), findsOneWidget);
     expect(
       tester
           .state<ScrollableState>(
-            find.descendant(
-              of: find.byType(ReorderableListView),
-              matching: find.byType(Scrollable),
-            ),
+            find
+                .descendant(
+                  of: find.byType(DragReorder),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
           )
           .position
           .pixels,
@@ -271,6 +291,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollable.position.pixels, offset);
   });
+
+  for (final label in ['加入本地書籍', '從檔案匯入書架']) {
+    testWidgets('「$label」的選檔器打不開時說明原因', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _BrokenPicker();
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      await pumpShelf(tester);
+      await tester.tap(find.byTooltip('加入'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('匯入失敗'), findsOneWidget);
+    });
+  }
 
   testWidgets('全新安裝的空書架等查到書源才換場，不先畫搜尋書籍', (tester) async {
     reshelve([]);
@@ -299,7 +333,7 @@ void main() {
 
   testWidgets('書名要轉換時等字典好了才換場，書名一出現就是轉換後的字', (tester) async {
     reshelve([
-      Book(bookUrl: 's1', origin: 'o', name: '斗罗大陆')..isInBookshelf = true,
+      Book(bookUrl: 's1', origin: 'o', name: '星罗大陆')..isInBookshelf = true,
     ]);
     ChineseDisplay.mode.value = 1;
     addTearDown(() => ChineseDisplay.mode.value = 0);
@@ -316,8 +350,8 @@ void main() {
     // 骨架一直呼吸，等不到靜止。
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('斗罗大陆'), findsNothing, reason: '書到了，字典還沒好');
-    expect(find.text('斗羅大陸'), findsNothing);
+    expect(find.text('星罗大陆'), findsNothing, reason: '書到了，字典還沒好');
+    expect(find.text('星羅大陸'), findsNothing);
 
     ChineseUtils.initializeFromDictionaryData([
       for (final path in ChineseUtils.dictionaryAssetPaths)
@@ -325,7 +359,7 @@ void main() {
     ]);
     ChineseDisplay.mode.refresh();
     await tester.pumpAndSettle();
-    expect(find.text('斗羅大陸'), findsOneWidget);
-    expect(find.text('斗罗大陆'), findsNothing);
+    expect(find.text('星羅大陸'), findsOneWidget);
+    expect(find.text('星罗大陆'), findsNothing);
   });
 }

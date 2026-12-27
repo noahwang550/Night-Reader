@@ -315,6 +315,22 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
+      // 閱讀器與書源工作共用這條連線。只記這次執行中被換掉的書，交易
+      // 失敗時和書籍一起回復，關閉連線時自動清掉。
+      await customStatement('''
+        CREATE TEMP TABLE IF NOT EXISTS book_revisions (
+          url TEXT PRIMARY KEY, revision INTEGER NOT NULL
+        ) WITHOUT ROWID
+      ''');
+      // 本地書換到新檔案時網址跟著換，還是同一本書：記下從哪一版換到哪一版，
+      // 手上還拿著舊網址的寫入在交易裡照它找到現在的位置（[BookWrites.locate]）。
+      await customStatement('''
+        CREATE TEMP TABLE IF NOT EXISTS book_moves (
+          url TEXT NOT NULL, revision INTEGER NOT NULL,
+          to_url TEXT NOT NULL, to_revision INTEGER NOT NULL,
+          PRIMARY KEY (url, revision)
+        ) WITHOUT ROWID
+      ''');
       await customStatement('PRAGMA optimize');
     },
   );
@@ -676,11 +692,6 @@ class AppDatabase extends _$AppDatabase {
     ON recommendation_items (runId, rank)
     ''',
   ];
-
-  static Future<String> getDatabasePath() async {
-    final appSupportDir = await getApplicationSupportDirectory();
-    return p.join(appSupportDir.path, 'databases', 'night_reader.db');
-  }
 }
 
 /// 在背景的 drift isolate 執行查詢，並讓其他 isolate 能連上同一個

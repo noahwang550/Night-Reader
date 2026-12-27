@@ -57,8 +57,10 @@ class ComicProgressSync {
   final Future<bool> Function(int chapterIndex, int pageIndex) jumpTo;
 
   /// 正文已經在畫面上之後才抓到比這台新的進度：交給頁面問要不要跳過去，
-  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）。
-  final void Function(Future<void> Function() jump) onProgressSuggestion;
+  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）；
+  /// `chapterTitle` 是雲端那一筆在這台目錄裡的話名，頁面寫進提示。
+  final void Function(Future<void> Function() jump, String? chapterTitle)
+  onProgressSuggestion;
 
   /// 接著上次讀的地方開書（不是從目錄或詳情點了某一話）。
   final bool resumes;
@@ -82,7 +84,10 @@ class ComicProgressSync {
 
   /// 問過幾次要不要跳：換下一則之後，前一個按鈕按了也不動。
   int _suggestions = 0;
-  bool _marked = false;
+
+  /// 這個閱讀器登記成開著的那一筆（[SyncService.openBook]）；還沒登記時是
+  /// null。關掉時只放這一筆，換源後新開的閱讀器那筆照樣算開著。
+  OpenBookHold? _openHold;
   bool _opened = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -108,9 +113,8 @@ class ComicProgressSync {
   }
 
   void _markOpen() {
-    if (_marked || _disposed) return;
-    _marked = true;
-    _sync.openBook(book);
+    if (_openHold != null || _disposed) return;
+    _openHold = _sync.openBook(book);
   }
 
   /// 開書前呼叫：要開在哪裡（這台資料庫裡的位置，抓得到比這台新的雲端
@@ -200,23 +204,29 @@ class ComicProgressSync {
     if (pulled == null || !pulled.isCurrent || _disposed) return;
     final now = current();
     if (now == null || !sameSpot(now, since)) return;
-    final index = pulled.progress.chapterIndexIn(
-      titles(),
-      ids: ids(),
-      reversed: book.getReverseToc(),
-    );
-    final page = pulled.progress.charOffset;
+    final (index, page) = _targetOf(pulled);
     if (shouldJump(now, index, page)) {
       final suggestion = ++_suggestions;
+      final all = titles();
       onProgressSuggestion(() async {
         // 換過一則提示（讀者又動了、回到前景又抓到）：前一個按鈕不再有用。
         if (suggestion != _suggestions) return;
         await _jumpIfStill(pulled, since);
-      });
+      }, index >= 0 && index < all.length ? all[index] : null);
       return;
     }
     await _jumpIfStill(pulled, since);
   }
+
+  /// 另一台讀到這本書的第幾話、第幾張。
+  (int, int) _targetOf(PulledProgress pulled) => (
+    pulled.progress.chapterIndexIn(
+      titles(),
+      ids: ids(),
+      reversed: book.getReverseToc(),
+    ),
+    pulled.progress.charOffset,
+  );
 
   /// 按了「跳過去」：讀者從 [since] 之後沒捲過、還是同一筆、同一個同步
   /// 空間，就跳到那一話那一張，存好、記成同步過。
@@ -224,12 +234,7 @@ class ComicProgressSync {
     if (pulled == null || !pulled.isCurrent || _disposed) return;
     final now = current();
     if (now == null || !sameSpot(now, since)) return;
-    final index = pulled.progress.chapterIndexIn(
-      titles(),
-      ids: ids(),
-      reversed: book.getReverseToc(),
-    );
-    final page = pulled.progress.charOffset;
+    final (index, page) = _targetOf(pulled);
     if (shouldJump(now, index, page)) {
       // 那一話載不下來、不能讀而換到別話、張數不夠：沒接上，不記成同步過，
       // 下次回到前景再抓。
@@ -295,7 +300,8 @@ class ComicProgressSync {
     _pacer.dispose();
     _lifecycle?.dispose();
     _sync.uploadsOnHide(this, false);
-    if (_marked) _sync.closeBook(book);
+    _openHold?.release();
+    _openHold = null;
     _upload();
   }
 }

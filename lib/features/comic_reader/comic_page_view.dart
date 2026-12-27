@@ -1,20 +1,22 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'comic_page_images.dart';
 
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
-
 /// 條漫上的一張圖：已經解碼好的直接畫；還沒到時畫骨架（照骨架呼吸），
 /// 到了淡入；載不到時寫原因，下面「重試」與「用網頁開啟」，其他張照常
-/// （`docs/design/comics.md`）。圖從 [ComicPageImages] 來，這裡不讀檔。
+/// 圖從 [ComicPageImages] 來，這裡不讀檔。
 class ComicPageView extends StatefulWidget {
   const ComicPageView({
     super.key,
@@ -39,7 +41,7 @@ class ComicPageView extends StatefulWidget {
   /// 載入失敗或重試時呼叫：失敗那一張要佔約八成螢幕高。
   final ValueChanged<bool> onFailed;
 
-  /// 「用網頁開啟」；沒有網址時不顯示這個鈕。
+  /// 「用網頁開啟」；沒有網址時是 null，鈕灰著。
   final VoidCallback? onOpenWeb;
 
   /// 載入失敗時能解決它的那一步（登入、前往驗證）；沒有時是 null。有的話
@@ -121,11 +123,6 @@ class _ComicPageViewState extends State<ComicPageView> {
     widget.images.retry(widget.imageKey);
   }
 
-  /// 登入或驗證回來：登入資料有變才重試這一張。
-  Future<void> _runRemedy(SourceFailureRemedy remedy) async {
-    if (await remedy.run(context) && mounted) _retry();
-  }
-
   @override
   void dispose() {
     widget.images.removeListener(widget.imageKey, _onChanged);
@@ -140,12 +137,28 @@ class _ComicPageViewState extends State<ComicPageView> {
       final remedy = widget.remedyFor?.call(error);
       return SizedBox.fromSize(
         size: size,
-        child: _PageError(
-          error: error,
-          onRetry: _retry,
-          onOpenWeb: widget.onOpenWeb,
-          remedy: remedy,
-          onRemedy: remedy == null ? null : () => unawaited(_runRemedy(remedy)),
+        child: DerivedTheme(
+          derive: ReaderMenuStyle.paperThemeOf,
+          child: OfflineRetry(
+            failures: widget.images.offline,
+            place: widget.imageKey,
+            onRetry: _retry,
+            builder: (_, offline) => ComicLoadError.view(
+              title: '這張圖載不到',
+              error: error,
+              offline: offline,
+              onRetry: _retry,
+              remedy: remedy,
+              more: [
+                // 本地漫畫沒有網址，灰著留在原位（ADR 0059）。
+                AppStateAction(
+                  label: '用網頁開啟',
+                  icon: Icons.public_rounded,
+                  onPressed: widget.onOpenWeb,
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -214,90 +227,38 @@ class _FadeInState extends State<_FadeIn> with SingleTickerProviderStateMixin {
       FadeTransition(opacity: _opacity, child: widget.child);
 }
 
-/// 一張圖載不到：置中寫原因，下面「重試」與「用網頁開啟」（照 Mihon 的
-/// `ReaderPageError`）。
-class _PageError extends StatelessWidget {
-  const _PageError({
-    required this.error,
-    required this.onRetry,
-    this.onOpenWeb,
-    this.remedy,
-    this.onRemedy,
-  });
-
-  final Object error;
-  final VoidCallback onRetry;
-  final VoidCallback? onOpenWeb;
-
-  /// 有解法（登入、前往驗證）時排第一，「用網頁開啟」不顯示。
-  final SourceFailureRemedy? remedy;
-  final VoidCallback? onRemedy;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = DefaultTextStyle.of(context).style.color;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.broken_image_outlined, size: 40, color: color),
-            const SizedBox(height: AppSpacing.md),
-            UiText(
-              '這張圖載不到',
-              style: AppTextStyles.titleSm.copyWith(color: color),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            DragOverflowText(
-              child: UiText(
-                ComicLoadError.describe(error),
-                textAlign: TextAlign.center,
-                maxLines: 3,
-                style: AppTextStyles.labelSm.copyWith(
-                  color: color?.withValues(alpha: 0.7),
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            if (remedy case final remedy?)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton(
-                    onPressed: onRemedy,
-                    child: UiText(remedy.label),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  TextButton(onPressed: onRetry, child: const UiText('重試')),
-                ],
-              )
-            else
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton(onPressed: onRetry, child: const UiText('重試')),
-                  if (onOpenWeb case final open?) ...[
-                    const SizedBox(width: AppSpacing.md),
-                    TextButton(onPressed: open, child: const UiText('用網頁開啟')),
-                  ],
-                ],
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 載入失敗時給使用者看的原因。
 abstract final class ComicLoadError {
+  /// 單張與整本打不開的畫面，畫在閱讀的紙上：第一格是能解決問題的動作
+  /// （[RemedyOrRetry]），後面接 [more]。[offline] 時不寫 [title] 與原因，
+  /// 直接說手機沒有網路。
+  static Widget view({
+    required String title,
+    required Object error,
+    required VoidCallback onRetry,
+    required SourceFailureRemedy? remedy,
+    bool offline = false,
+    List<AppStateAction> more = const [],
+  }) => RemedyOrRetry(
+    remedy: remedy,
+    onRetry: onRetry,
+    builder: (_, first) => AppStateView(
+      icon: Icons.broken_image_outlined,
+      title: offline ? offlineTitle : title,
+      description: offline ? offlineHint : describe(error),
+      tone: AppStateTone.error,
+      actions: [first, ...more],
+    ),
+  );
+
+  static final _han = RegExp(r'[㐀-鿿]');
+
+  /// 寫給讀者看的中文原因照用；連線錯誤與其他英文原文換成 [userErrorReason]。
   static String describe(Object error) {
-    final text = error.toString().replaceFirst(
-      RegExp(r'^\w*(Exception|Error): '),
-      '',
-    );
-    // 放不下的部分由顯示的地方讓讀者拖動看完，這裡不截。
-    return text;
+    if (error is DioException) return userErrorReason(error);
+    final text = error is StateError
+        ? error.message
+        : error.toString().replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
+    return _han.hasMatch(text) ? text : userErrorReason(error);
   }
 }

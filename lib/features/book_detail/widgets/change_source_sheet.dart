@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
@@ -28,6 +29,8 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 換源面板選源後的處理結果（成功/失敗 + 提示訊息）。
 typedef ChangeSourceOutcome = ({bool success, String message});
@@ -177,7 +180,10 @@ class ChangeSourceSheet extends StatelessWidget {
           return switching.then(
             (prepared) => (
               success: true,
-              message: '已切換到 ${prepared.source.bookSourceName}',
+              message: sourceSwitchedNotice(
+                prepared.source.bookSourceName,
+                prepared.targetChapter.title,
+              ),
             ),
             onError: (Object error, StackTrace stackTrace) {
               if (!isSourceSwitchUnavailable(error)) {
@@ -324,43 +330,53 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
           Expanded(
             child: IgnorePointer(
               ignoring: _isSwitchingSource,
-              // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或
-              // 書源都失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
-              child: sources.isEmpty && !provider.isSearching
-                  ? Center(
-                      child: provider.allResults.isEmpty
-                          ? null
-                          : UiText(
-                              '沒有符合篩選的來源',
-                              style: AppTextStyles.bodyBase.copyWith(
-                                color: chrome.sectionText,
+              // 整份清單一起灰掉，換完或沒換成就恢復。
+              child: DisabledDim(
+                disabled: _isSwitchingSource,
+                // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或
+                // 書源都失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
+                child: sources.isEmpty && !provider.isSearching
+                    ? Center(
+                        child: provider.allResults.isEmpty
+                            ? null
+                            : UiText(
+                                '沒有符合篩選的來源',
+                                style: AppTextStyles.bodyBase.copyWith(
+                                  color: chrome.sectionText,
+                                ),
                               ),
+                      )
+                    : ListView.builder(
+                        padding: EdgeInsets.only(
+                          bottom:
+                              MediaQuery.paddingOf(context).bottom +
+                              AppGrouped.sectionGap,
+                        ),
+                        itemCount: count,
+                        itemBuilder: (ctx, i) {
+                          final result = sources[i];
+                          return GroupedSliceItem(
+                            index: i,
+                            count: count,
+                            child: BookDetailChangeSourceItem(
+                              searchBook: result,
+                              chapterCount: provider.chapterCountOf(result),
+                              // 借源不受書架影響，照樣能借。
+                              onShelf:
+                                  widget.borrow == null &&
+                                  provider.isOnShelf(result),
+                              onTap: _isSwitchingSource
+                                  ? null
+                                  : () => _handleSelect(
+                                      context,
+                                      result,
+                                      provider.tocOf(result),
+                                    ),
                             ),
-                    )
-                  : ListView.builder(
-                      padding: EdgeInsets.only(
-                        bottom:
-                            MediaQuery.paddingOf(context).bottom +
-                            AppGrouped.sectionGap,
+                          );
+                        },
                       ),
-                      itemCount: count,
-                      itemBuilder: (ctx, i) {
-                        final result = sources[i];
-                        return GroupedSliceItem(
-                          index: i,
-                          count: count,
-                          child: BookDetailChangeSourceItem(
-                            searchBook: result,
-                            chapterCount: provider.chapterCountOf(result),
-                            onTap: () => _handleSelect(
-                              context,
-                              result,
-                              provider.tocOf(result),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+              ),
             ),
           ),
         ],
@@ -401,8 +417,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       }
       if (!context.mounted) return;
       if (outcome.success) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(outcome.message)));
+        AppNotice.of(context).show(outcome.message);
         Navigator.pop(context);
       } else {
         setState(() => _notice = (message: outcome.message, action: null));
@@ -416,7 +431,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     final primary = Theme.of(context).colorScheme.primary;
     return SheetHeader(
       title: widget.borrow == null ? '更換來源' : '單章借源',
-      // 左右各一顆（docs/design/components.md）：兩個篩選收進一顆選單，
+      // 左右各一顆：兩個篩選收進一顆選單，
       // 有一項開著時圖示用強調色。
       leading: GlassMenuButton<_SourceFilter>(
         icon: Icons.filter_list_rounded,
@@ -450,12 +465,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       trailing: provider.isSearching
           ? const SizedBox.square(
               dimension: AppGlass.buttonSize,
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
+              child: Center(child: LoadingSpinner(size: 18, strokeWidth: 2)),
             )
           : GlassIconButton(
               icon: Icons.refresh_rounded,
@@ -482,8 +492,15 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       if (source == null) {
         throw SourceException('找不到對應書源', sourceUrl: result.origin);
       }
+      // 單章借源只讀取選中的一章，不替換原書目錄。
       final loaded =
-          toc ?? await loadSourceToc(provider.service, source, result);
+          toc ??
+          await loadSourceToc(
+            provider.service,
+            source,
+            result,
+            requireComplete: false,
+          );
       final book = widget.originalBook;
       final lenderBook = loaded.book;
       // 聚合源的書是哪一類抓完詳情才知道；作者兩邊都寫了才比。
@@ -525,8 +542,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     }
   }
 
+  /// 提示條的動作字最短兩個字（約 24～28 寬，看字型）：貼著列尾，右邊補到
+  /// 44 的那一截在這一行外面（列的內距裡），照最窄的 24 算。
+  static const double _noticeSlop = (AppGlass.buttonSize - 24) / 2;
+
   /// 夾在目前來源卡與清單中間的那一行：狀態與來源數是資料，用粗字（ADR
-  /// 0076），上下一樣。
+  /// 0076），上下一樣。列尾的動作字（[_noticeAction]）上下補到 44 時超出
+  /// 這一行的那一截由整行接，[HitSlop] 收不到上層範圍外的點擊。
   Widget _statusRow(String text, {Widget? trailing}) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin + AppGrouped.rowPadding,
@@ -540,24 +562,37 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
         height: 1.3,
         color: Theme.of(context).colorScheme.onSurface,
       ),
-      child: Row(
-        children: [
-          Expanded(child: UiText(text)),
-          ?trailing,
-        ],
+      child: HitSlop(
+        inflate: const EdgeInsets.only(right: _noticeSlop),
+        minSize: const Size(0, AppGlass.buttonSize),
+        child: Row(
+          children: [
+            Expanded(child: UiText(text)),
+            ?trailing,
+          ],
+        ),
       ),
     ),
   );
 
   Widget? _noticeAction(_Notice? notice) => switch (notice?.action) {
-    final action? => TextButton(
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    // 字多寬就畫多寬，點擊範圍上下左右補到 44。
+    final action? => HitSlop.toMinSize(
+      const Size.square(AppGlass.buttonSize),
+      child: PressScaleButton(
+        builder: (_, states) => TextButton(
+          statesController: states,
+          style: PressScaleButton.style.merge(
+            TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+          onPressed: action.onPressed,
+          child: UiText(action.label),
+        ),
       ),
-      onPressed: action.onPressed,
-      child: UiText(action.label),
     ),
     null => null,
   };

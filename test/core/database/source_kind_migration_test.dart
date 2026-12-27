@@ -21,26 +21,26 @@ void main() {
 
     final current = AppDatabase.forTesting(NativeDatabase(file));
     // schema 14 的夜讀匯入時把非小說書源停用、加上「非小說源」。
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(
         bookSourceUrl: 'https://comic.test',
-        bookSourceName: '包子漫画',
+        bookSourceName: '示范漫画',
         bookSourceGroup: '精選,$nonNovelSourceGroupTag',
         enabled: false,
         enabledExplore: false,
       ),
       BookSource(
         bookSourceUrl: 'https://audio.test',
-        bookSourceName: '懒人听书',
+        bookSourceName: '示范听书',
         enabled: false,
       ),
       BookSource(
         bookSourceUrl: 'https://film.test',
-        bookSourceName: '电影天堂',
+        bookSourceName: '示范影视',
         bookSourceGroup: nonNovelSourceGroupTag,
         enabled: false,
       ),
-      BookSource(bookSourceUrl: 'https://novel.test', bookSourceName: '番茄小说'),
+      BookSource(bookSourceUrl: 'https://novel.test', bookSourceName: '示范小说'),
     ]);
     // 用補判成漫畫的書源加的書跟著換類別；影視源的書不動。
     await BookDao(current).upsert(
@@ -103,7 +103,7 @@ void main() {
     final current = AppDatabase.forTesting(NativeDatabase(file));
     // schema 15 的夜讀照名稱把聚合源改成有聲、照說明當成影視停用。
     final toc = TocRule(chapterList: '<js>book.type = 64; result</js>');
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(
         bookSourceUrl: 'https://aggregate.test',
         bookSourceName: '小说，漫画，听书',
@@ -111,12 +111,12 @@ void main() {
       )..ruleToc = toc,
       BookSource(
         bookSourceUrl: 'https://disabled.test',
-        bookSourceName: '大灰狼聚合',
+        bookSourceName: '示范聚合',
         bookSourceGroup: nonNovelSourceGroupTag,
         enabled: false,
         enabledExplore: false,
       )..ruleToc = toc,
-      BookSource(bookSourceUrl: 'https://film.test', bookSourceName: '电影天堂'),
+      BookSource(bookSourceUrl: 'https://film.test', bookSourceName: '示范影视'),
     ]);
     // 聚合源規則寫的漫畫書（Legado 的位元）。
     await BookDao(current).upsert(

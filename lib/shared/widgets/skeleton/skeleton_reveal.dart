@@ -8,8 +8,7 @@ import '../../theme/app_tokens.dart';
 /// 骨架換場的方式；App 固定用 [sweep]（不給選，ADR 0024），[fade] 用在骨架
 /// 自己淡掉的地方。
 enum SkeletonRevealStyle {
-  /// 左緣先開始淡入，右緣在一半的時間才開始，最後同時到位；漸層跨整個
-  /// 寬度，看不到一條掃過去的帶子。
+  /// 左緣先開始淡入，越往右越晚開始。漸層跨整個寬度。
   sweep('由左而右'),
 
   /// 整頁同時淡入。
@@ -26,14 +25,11 @@ enum SkeletonRevealStyle {
 class SkeletonReveal extends ThemeExtension<SkeletonReveal> {
   const SkeletonReveal({
     this.style = SkeletonRevealStyle.sweep,
-    this.duration = defaultDuration,
+    this.duration = AppMotion.skeletonReveal,
   });
 
   final SkeletonRevealStyle style;
   final Duration duration;
-
-  /// 使用者定的時長（2026-10-17），App 固定用它（ADR 0024）。
-  static const Duration defaultDuration = Duration(milliseconds: 600);
 
   static SkeletonReveal of(BuildContext context) =>
       Theme.of(context).extension<SkeletonReveal>() ?? const SkeletonReveal();
@@ -44,24 +40,26 @@ class SkeletonReveal extends ThemeExtension<SkeletonReveal> {
   /// [u]（0 左緣、1 右緣）的濃度：[progress] 是整段換場經過的時間比例（不套
   /// 曲線），0 還沒開始、1 完全換好。
   ///
-  /// 由左而右時每個位置在自己那一半的時間裡各自套一次 [AppMotion.fadeCurve]：
-  /// 左緣在前一半、右緣在後一半，中間依位置錯開，每一處都是慢慢開始、慢慢
-  /// 停住。原本是整段套一次曲線、每個位置照進度直線淡入，左半邊在最快的
-  /// 時候急停、右半邊一開始就急衝出來，畫面看起來在抖（2026-10-22）。
+  /// 越往右越晚開始，每一處用相同的時長各自走完一次 [AppMotion.fadeCurve]，
+  /// 讓左右兩端都能緩起、緩停。
   static double incomingOpacityAt(
     double progress,
     double u, {
     bool sweep = true,
-  }) => AppMotion.fadeCurve.transform(
-    sweep ? (2 * progress - u).clamp(0.0, 1.0) : progress.clamp(0.0, 1.0),
-  );
+  }) {
+    const lag = AppMotion.skeletonSweepLag;
+    final local = sweep ? (progress - u * lag) / (1 - lag) : progress;
+    return AppMotion.fadeCurve.transform(local.clamp(0.0, 1.0));
+  }
 
   /// 由左而右時，畫成漸層用的停點（位置、換進來那一層的濃度），依位置排好。
   /// 正在變的那一段取 [_rampSegments] 段直線，兩側已經到底的部分只要兩端。
   static List<(double, double)> sweepStops(double progress) {
+    const lag = AppMotion.skeletonSweepLag;
     final points = <double>{0, 1};
     for (var i = 0; i <= _rampSegments; i++) {
-      final u = 2 * progress - 1 + i / _rampSegments;
+      // 將每一段的局部進度反推成橫向位置。
+      final u = (progress - (1 - lag) * i / _rampSegments) / lag;
       if (u > 0 && u < 1) points.add(u);
     }
     return [
@@ -200,17 +198,7 @@ class RenderSkeletonRevealLayer extends RenderProxyBox
       _isIncoming ? incoming : 1 - incoming;
 
   @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _presence.addListener(revealChanged);
-    syncRevealPartial();
-  }
-
-  @override
-  void detach() {
-    _presence.removeListener(revealChanged);
-    super.detach();
-  }
+  Animation<double> get revealPresence => _presence;
 
   @override
   bool get alwaysNeedsCompositing => child != null && revealPartial;
@@ -230,10 +218,26 @@ class RenderSkeletonRevealLayer extends RenderProxyBox
 /// 直接畫、不另開圖層；整頁淡時一層透明度，由左而右時一層橫向漸層的遮罩
 /// （每個位置的濃度是 [alphaAt]）。
 ///
-/// 用它的 render object 掛上去、開始聽進度之後呼叫 [syncRevealPartial]，
-/// 進度或方式變了時呼叫 [revealChanged]，`alwaysNeedsCompositing` 照
+/// 掛著的時候跟著 [revealPresence] 重畫；進度的來源或方式換了時由用它的
+/// render object 呼叫 [revealChanged]，`alwaysNeedsCompositing` 照
 /// [revealPartial] 回答。
 mixin SkeletonRevealPainting on RenderObject {
+  /// 這一層自己出現的進度。
+  Animation<double> get revealPresence;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    revealPresence.addListener(revealChanged);
+    syncRevealPartial();
+  }
+
+  @override
+  void detach() {
+    revealPresence.removeListener(revealChanged);
+    super.detach();
+  }
+
   /// 換場進度：0 還沒開始、1 換好，是經過的時間比例、不套曲線。
   double get revealProgress;
 

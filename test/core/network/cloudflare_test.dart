@@ -4,9 +4,6 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -20,14 +17,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
+import '../../test_helper.dart';
 
 const _webViewUserAgent = 'NightReaderTestWebView/1.0';
 
@@ -60,7 +50,7 @@ Future<void> Function(CancelToken) _holdRateSlot(String key) =>
       BookSource(bookSourceUrl: key, concurrentRate: '10'),
     ).withLimit(() => Completer<void>().future);
 
-/// 在 worker 裡抓網頁；只捕捉網址（`CODING_STANDARDS.md`）。
+/// 在 worker 裡抓網頁；只捕捉網址。
 Future<String> Function(CancelToken) _fetchTask(String url) =>
     (_) async =>
         (await NetworkService().dio.get<String>(
@@ -70,7 +60,7 @@ Future<String> Function(CancelToken) _fetchTask(String url) =>
         '';
 
 void main() {
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;
@@ -214,6 +204,31 @@ void main() {
 
     await failure();
     expect(solver.calls, 1);
+  });
+
+  // 准與不准連區域網路的書源各開各的瀏覽器：一邊通不過、或通過了網站仍不
+  // 接受，不能讓另一邊十分鐘內連試都不試。
+  test('一種權限的書源通不過，不影響同網站另一種權限的書源', () async {
+    final site = Uri.parse('https://site.example/book');
+    solver.outcome = ClearanceOutcome.failed;
+    await CloudflareClearance.clear(site);
+    await CloudflareClearance.clear(site);
+    expect(solver.calls, 1, reason: '同一種權限十分鐘內不再試');
+
+    solver.outcome = ClearanceOutcome.passed;
+    final other = await CloudflareClearance.clear(
+      site,
+      policy: SourceNetPolicy.anyNetwork,
+    );
+    expect(other.outcome, ClearanceOutcome.passed);
+
+    await CloudflareClearance.markRejected(site, SourceNetPolicy.anyNetwork);
+    final rejected = await CloudflareClearance.clear(
+      site,
+      policy: SourceNetPolicy.anyNetwork,
+    );
+    expect(rejected.outcome, ClearanceOutcome.failed);
+    expect(solver.calls, 2);
   });
 
   test('blocked networks are reported without opening a browser', () async {

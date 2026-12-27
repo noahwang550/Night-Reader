@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
 import 'package:night_reader/features/reader/screen/latest_only_scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
@@ -22,6 +24,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 排版設定送出的一筆：送出時用的 Runtime 與版面。
 typedef _PresentationJob = ({ReaderRuntime runtime, ReaderLayoutSpec spec});
@@ -29,15 +32,18 @@ typedef _PresentationJob = ({ReaderRuntime runtime, ReaderLayoutSpec spec});
 class ReaderControllerHost {
   ReaderControllerHost({
     required this.book,
+    this.inUse,
     required this.initialChapters,
     required this.openTarget,
     required this._entrance,
     required this._onChanged,
     required this._isMounted,
     this._openLocation,
+    this._chapterPanelShown,
   }) {
     settings.addListener(_onSettingsChanged);
     menu.controlsVisible.addListener(_onMenuChanged);
+    _chapterPanelShown?.addListener(_syncAutoPagePause);
     dependencies = ReaderDependencies(
       book: book,
       initialChapters: initialChapters,
@@ -69,6 +75,7 @@ class ReaderControllerHost {
   late final AppLifecycleListener _lifecycleListener;
 
   final Book book;
+  final BookInUse? inUse;
   final List<BookChapter> initialChapters;
   final ReaderOpenTarget? openTarget;
 
@@ -173,8 +180,14 @@ class ReaderControllerHost {
     _syncAutoPagePause();
   }
 
-  void _syncAutoPagePause() =>
-      autoPage?.setPaused(menu.controlsVisible.value || _awayOverMenu);
+  /// 目錄從開始拖出到完全收起前，正文維持在同一處。
+  final ValueListenable<bool>? _chapterPanelShown;
+
+  void _syncAutoPagePause() => autoPage?.setPaused(
+    menu.controlsVisible.value ||
+        _awayOverMenu ||
+        (_chapterPanelShown?.value ?? false),
+  );
 
   /// 選單開關只改自動捲動的暫停，不通知閱讀頁：選單、收起手勢與正文的
   /// 點擊層各自聽 [ReaderMenuController.controlsVisible]。
@@ -213,6 +226,7 @@ class ReaderControllerHost {
     // 開書時已經套用目前的繁簡轉換，不必再為設定重載一次正文。
     _appliedContentSettingsGeneration = settings.contentSettingsGeneration;
     final repository = dependencies.createChapterRepository(
+      inUse: inUse,
       // 閱讀器關掉時先關 repository 才關提示，關掉之後 repository 不再停用
       // 規則；runtime 還沒接上就關掉時 repository 沒被關，這裡也不送。
       onReplaceRuleDisabled: (rule) {
@@ -240,8 +254,10 @@ class ReaderControllerHost {
         unawaited(nextRuntime.reloadContentPreservingLocation());
       }
     };
-    final nextTts = ReaderTtsController(runtime: nextRuntime)
-      ..addListener(_onTtsChanged);
+    final nextTts = ReaderTtsController(
+      runtime: nextRuntime,
+      followsReading: () => settings.ttsFollow,
+    )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,
       viewportController: viewportController,
@@ -254,6 +270,7 @@ class ReaderControllerHost {
     runtime = nextRuntime;
     tts = nextTts;
     autoPage = nextAutoPage;
+    _syncAutoPagePause();
     unawaited(nextTts.loadSettings());
     _openRuntimeAfterEntrance(nextRuntime);
     return nextRuntime;
@@ -391,7 +408,22 @@ class ReaderControllerHost {
     );
   }
 
+  /// 上一次算出的排版規格與它的版面、尺寸：每次建正文都要對一次排版，
+  /// 版面與尺寸沒變時沿用，不重算（開書第一次建畫面時建 runtime 與對排版
+  /// 各要一次）。
+  ({Size size, ReaderStylePreferences style, ReaderLayoutSpec spec})? _spec;
+
   ReaderLayoutSpec specFromStyle(Size size, ReaderStylePreferences style) {
+    final cached = _spec;
+    if (cached != null && cached.size == size && cached.style == style) {
+      return cached.spec;
+    }
+    final spec = _computeSpec(size, style);
+    _spec = (size: size, style: style, spec: spec);
+    return spec;
+  }
+
+  ReaderLayoutSpec _computeSpec(Size size, ReaderStylePreferences style) {
     // cellWidth 只描述全形字 advance 的 typography metric。
     // ReaderLayoutSpec 可用它推導置中的內部 text frame，但不得用它
     // 裁切或重定義 viewport 擁有的實體 contentWidth。
@@ -467,6 +499,7 @@ class ReaderControllerHost {
   void _openRuntimeAfterEntrance(ReaderRuntime runtime) {
     if (_opening) return;
     _opening = true;
+    if (AppMotion.readerOpening.prefetchOnTap) runtime.prefetchOpening();
     unawaited(
       _entrance.then((_) async {
         if (!_isMounted() || runtime.disposed) return;
@@ -502,6 +535,7 @@ class ReaderControllerHost {
     _lifecycleListener.dispose();
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
+    _chapterPanelShown?.removeListener(_syncAutoPagePause);
     autoPage?.removeListener(_onControllerChanged);
     tts?.removeListener(_onTtsChanged);
     runtime?.removeListener(_onControllerChanged);

@@ -2,12 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// 頁面、卡片與浮動元件的分層規則，所有風格、淺色與深色共用。
+/// 頁面、卡片與浮動元件的分層規則，各風格的淺色與深色共用；牛皮淺色的
+/// 頁面、卡片與玻璃，紙墨淺色的卡片與玻璃，牛皮、紙墨淺色的閱讀選單照定好的
+/// 色碼（`StylePalette` 的選用欄位），不照這組數字。
 ///
 /// 差距以 CIELAB 明度差（ΔL*，人眼感受到的明暗差）表示。淺色卡片多已近白，
 /// 頁面以卡片為準：明度低 [cardGapLight]、彩度乘 [pageChromaLight]、色相不變；
 /// 深色頁面已近黑，卡片由頁面往文字色提亮。`StylePalette` 的底色照這組數字
-/// 算好寫死，`app_style_test` 檢查每個風格都符合。
+/// 算好寫死，`app_style_test` 檢查每個風格都符合（定色的除外，另有定色的測試）。
 class AppLayers {
   AppLayers._();
 
@@ -18,14 +20,13 @@ class AppLayers {
   static const double cardGapLight = 12;
   static const double cardGapDark = 15;
 
-  /// 深色的玻璃列（頁首、分頁列）比卡片再亮一階；淺色玻璃與卡片同色，
-  /// 靠貼邊陰影浮起來。
+  /// 深色的玻璃列（頁首、分頁列）比卡片再亮一階；淺色玻璃與卡片同色（牛皮
+  /// 淺色的玻璃是定色）。玻璃不畫陰影。
   static const double floatGapDark = 6;
 
-  /// 深色的閱讀選單比紙亮多少；淺色比紙暗 [cardGapLight]。使用者
-  /// 2026-11-22 在候選圖上選：「選單要和紙分得出來，對比要夠。淺色就選
-  /// 比較暗的，深色就選比較亮的。」原本深色同頁面到卡片的 15，選單看起來
-  /// 比 App 的彈出選單還暗。
+  /// 深色的閱讀選單比紙亮多少；淺色比紙暗 [cardGapLight]，牛皮、紙墨淺色
+  /// 的選單是共用的定色（`StylePalette.fixedMenu`）。深色同頁面到卡片的 15
+  /// 時，選單看起來比 App 的彈出選單還暗，所以再亮一階。
   static const double readerMenuGapDark = 27;
 
   /// 對比調高時字色不動，底色往字的方向移；選單與面板卡片的底和選單上的
@@ -106,6 +107,23 @@ class AppLayers {
     return y > 0.008856 ? 116 * math.pow(y, 1 / 3) - 16 : 903.3 * y;
   }
 
+  /// WCAG 2.x 對比度。
+  static double contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+  }
+
+  /// 暖棕提示（`StylePalette.noticeTones`）上的按鈕字：[primary] 往字色靠，
+  /// 靠到對比 5:1 以上；直接用主色只有 2–3:1，看不清楚。
+  static Color noticeAction(Color primary, Color text, Color background) {
+    for (var t = 0.45; t < 1; t += 0.05) {
+      final color = Color.lerp(primary, text, t)!;
+      if (contrastRatio(color, background) >= 5) return color;
+    }
+    return text;
+  }
+
   /// 把 [from] 往 [toward] 混到明度差 [gap]；混到底還不夠就是 [toward]。
   static Color step(Color from, Color toward, double gap) {
     final base = lightness(from);
@@ -134,13 +152,4 @@ class AppLayers {
     final lost = (l - lightness(from)).abs() - (l - lightness(to)).abs();
     return lost > 0 ? step(color, toward, lost) : color;
   }
-
-  /// 浮動玻璃貼著邊的那一圈陰影，補上散開的漫射陰影畫不出的邊界；深色
-  /// 同樣的透明度看不出來，疊多一些。[shown] 0→1 是玻璃進出場的程度。
-  static BoxShadow contactShadow({required bool dark, double shown = 1}) =>
-      BoxShadow(
-        color: Color.fromRGBO(0, 0, 0, (dark ? 0.5 : 0.12) * shown),
-        blurRadius: 3,
-        offset: const Offset(0, 1),
-      );
 }

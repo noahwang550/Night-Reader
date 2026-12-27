@@ -1,5 +1,7 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -12,10 +14,13 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 import '../source_debug_page.dart';
-import 'source_check_status_bar.dart' show sourceCheckPausedText;
+import 'source_check_status_bar.dart'
+    show sourceCheckPausedText, sourceCheckSettlingText;
 import '../source_manager_provider.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -31,17 +36,23 @@ class SourceManagerDialogs {
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => AnimatedBuilder(
-        animation: provider.checkService,
+        // 正在暫停時按結束、暫停好了，校驗服務都不會通知。
+        animation: Listenable.merge([provider.checkService, provider]),
         builder: (sheetContext, _) {
           final service = provider.checkService;
           final logs = service.logs;
           final chrome = AppChrome.of(sheetContext);
-          final running = service.isChecking || provider.pausedCheck.isPaused;
-          final Widget? trailing = running
+          final phase = provider.sourceCheckPhase;
+          final settlingText = sourceCheckSettlingText(phase);
+          final paused = phase == null ? provider.pausedCheck.plan : null;
+          final progress = '進度 ${service.currentCount}/${service.totalCount}';
+          final Widget? trailing = phase != null || paused != null
               ? GlassTextButton(
                   label: '結束校驗',
                   destructive: true,
-                  onPressed: provider.endSourceCheck,
+                  onPressed: phase == WorkPhase.ending
+                      ? null
+                      : provider.endSourceCheck,
                 )
               : service.lastReport.affectedCount > 0
               ? GlassTextButton(
@@ -58,16 +69,21 @@ class SourceManagerDialogs {
                 topGap: AppSpacing.md,
                 children: [
                   GroupedRow(
-                    title: service.isChecking
-                        ? '進度 ${service.currentCount}/${service.totalCount}'
-                        : provider.pausedCheck.plan != null
-                        ? sourceCheckPausedText(provider.pausedCheck.plan!)
+                    title: phase != null
+                        ? settlingText ?? progress
+                        : paused != null
+                        ? sourceCheckPausedText(paused)
                         : service.lastReport.stopped
                         ? '已結束'
                         : '已完成',
-                    subtitle: service.statusMsg.isEmpty
+                    // 還沒停好、暫停中時，服務的那一句是上一步的（正在校驗哪
+                    // 一個、已結束的摘要），對不上標題。
+                    subtitle: settlingText != null
+                        ? progress
+                        : paused != null || service.statusMsg.isEmpty
                         ? null
                         : service.statusMsg,
+                    maxSubtitleLines: 3,
                     showChevron: false,
                   ),
                   GroupedRow(
@@ -132,19 +148,17 @@ class SourceManagerDialogs {
     BuildContext context,
     CheckSourceService checkService,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       final text = await checkService.diagnostics.read();
       if (text.isEmpty) {
-        messenger.showSnackBar(const SnackBar(content: UiText('這次校驗沒有診斷')));
+        notices.show('這次校驗沒有診斷');
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製校驗診斷')));
-    } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText('複製校驗診斷失敗：${userErrorReason(error)}')),
-      );
+      notices.show('已複製校驗診斷');
+    } catch (error, stackTrace) {
+      notices.show(failureMessage('複製校驗診斷', error, stackTrace));
     }
   }
 
@@ -201,9 +215,7 @@ class SourceManagerDialogs {
         }
       } catch (error) {
         if (pageContext.mounted) {
-          ScaffoldMessenger.of(pageContext).showSnackBar(
-            SnackBar(content: UiText(failureMessage('校驗啟動', error))),
-          );
+          AppNotice.of(pageContext).show(failureMessage('校驗啟動', error));
         }
       }
     }
@@ -228,18 +240,28 @@ class SourceManagerDialogs {
               checkContent: checkContent,
             ).normalized().summary;
             return AppBottomSheet(
+              dirty:
+                  keywordController.text != initial.keyword ||
+                  timeoutController.text != initial.timeoutSeconds.toString() ||
+                  checkSearch != initial.checkSearch ||
+                  checkDiscovery != initial.checkDiscovery ||
+                  checkInfo != initial.checkInfo ||
+                  checkCategory != initial.checkCategory ||
+                  checkContent != initial.checkContent,
               title: checkAll
                   ? '校驗全部 $targetCount 個書源'
                   : '校驗選中的 $targetCount 個書源',
               trailing: GlassTextButton(
                 label: '開始',
                 emphasized: true,
-                onPressed: () => start(
-                  sheetContext,
-                  setState,
-                  keywordController,
-                  timeoutController,
-                ),
+                onPressed: timeoutController.isFilled
+                    ? () => start(
+                        sheetContext,
+                        setState,
+                        keywordController,
+                        timeoutController,
+                      )
+                    : null,
               ),
               children: [
                 GroupedSection(
@@ -340,23 +362,19 @@ class SourceManagerDialogs {
       final confirmed = await showAppConfirm(
         context: context,
         title: '清除所有校驗標記？',
-        message: '校驗分組與錯誤註解都會移除，所有書源回到可用。',
+        message: '失效標記與錯誤註解會清掉，回到可用。',
         confirmLabel: '清除',
-        destructive: true,
       );
       if (!confirmed) return;
     }
     try {
       final affected = await provider.clearCheckMarks(urls);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已清除 $affected 個書源的校驗標記')));
+        AppNotice.of(context).show('已清除 $affected 個書源的校驗標記');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('清除校驗標記', error))),
-        );
+        AppNotice.of(context).show(failureMessage('清除校驗標記', error));
       }
     }
   }
@@ -367,18 +385,15 @@ class SourceManagerDialogs {
     SourceManagerProvider provider,
   ) async {
     final chosen = await pickSourceTagsToDelete(context, provider);
-    if (chosen == null || chosen.isEmpty) return;
+    if (chosen == null || chosen.urls.isEmpty) return;
     try {
       final affected = await provider.deleteSourcesWithTags(chosen);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已刪除 $affected 個書源')));
+        AppNotice.of(context).show('已刪除 $affected 個書源');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除', error))));
+        AppNotice.of(context).show(failureMessage('刪除', error));
       }
     }
   }
@@ -392,69 +407,35 @@ class SourceManagerDialogs {
     BookSource source, {
     Future<List<ExploreKind>> Function(BookSource source)? loadExploreKinds,
   }) async {
-    String? inputError;
-    final pageContext = context;
     final checkKey = source.ruleSearch?.checkKeyWord?.trim() ?? '';
     final firstExploreKind = source.hasExploreUrl
         ? _firstExploreKind(source, loadExploreKinds)
         : null;
-    await showStatefulAppAlert<void>(
+    final debugKey = await showAppPrompt(
       context: context,
-      fieldTexts: [checkKey.isEmpty ? '我的世界' : checkKey],
-      builder: (dialogContext, setDialogState, fields) {
-        void start(String debugKey) {
-          Navigator.pop(dialogContext);
-          Navigator.push(
-            pageContext,
-            MaterialPageRoute(
-              builder: (c) =>
-                  SourceDebugPage(source: source, debugKey: debugKey),
-            ),
-          );
-        }
-
-        return AppAlert<bool>(
-          title: '輸入除錯關鍵字',
-          onAction: (confirmed) {
-            if (!confirmed) {
-              Navigator.pop(dialogContext);
-              return;
-            }
-            final debugKey = fields.single.text.trim();
-            if (debugKey.isEmpty) {
-              setDialogState(() => inputError = '請輸入除錯關鍵字或 URL');
-              return;
-            }
-            start(debugKey);
-          },
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AlertTextField(
-                controller: fields.single,
-                autofocus: true,
-                hintText: '搜尋詞或 URL',
-                errorText: inputError,
-                onChanged: (_) {
-                  if (inputError != null) {
-                    setDialogState(() => inputError = null);
-                  }
-                },
-              ),
-              _DebugKeyShortcuts(
-                checkKey: checkKey,
-                exploreKind: firstExploreKind,
-                onPick: start,
-              ),
-            ],
+      title: '輸入除錯關鍵字',
+      initialText: checkKey.isEmpty ? '我的世界' : checkKey,
+      submitLabel: '開始除錯',
+      hintText: '搜尋詞或 URL',
+      layout: (field, submit) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          field,
+          _DebugKeyShortcuts(
+            checkKey: checkKey,
+            exploreKind: firstExploreKind,
+            onPick: submit,
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '開始除錯', value: true, isDefault: true),
-          ],
-        );
-      },
+        ],
+      ),
+    );
+    if (debugKey == null || !context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SourceDebugPage(source: source, debugKey: debugKey),
+      ),
     );
   }
 
@@ -519,12 +500,19 @@ class _DebugKeyShortcuts extends StatelessWidget {
             ),
         ];
         if (capsules.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.sm),
-          child: Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: capsules,
+        // 膠囊 34 高：上面的間隔與下面按鈕之前的空白補到 44。
+        return HitSlop(
+          inflate: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: HitSlop(
+              inflate: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: capsules,
+              ),
+            ),
           ),
         );
       },
@@ -534,8 +522,8 @@ class _DebugKeyShortcuts extends StatelessWidget {
 
 /// 問要刪帶哪些標籤的書源：底部面板裡類別、校驗標記、自己的分組各一組，
 /// 每個標籤寫有幾個書源，預設都不勾；按頁首的「刪除 N 個」再確認一次。
-/// 回傳勾選的標籤，取消時是 null。
-Future<Set<SourceTag>?> pickSourceTagsToDelete(
+/// 回傳確認的標籤和當時列入計數的網址，取消時是 null。
+Future<SourceTagDeletion?> pickSourceTagsToDelete(
   BuildContext context,
   SourceManagerProvider provider,
 ) {
@@ -565,28 +553,29 @@ Future<Set<SourceTag>?> pickSourceTagsToDelete(
     ),
   ];
   final selected = <SourceTag>{};
-  return AppBottomSheet.showCustom<Set<SourceTag>>(
+  return AppBottomSheet.showCustom<SourceTagDeletion>(
     context: context,
     isScrollControlled: true,
     builder: (sheetContext) => StatefulBuilder(
       builder: (sheetContext, setState) {
-        final count = provider.countSourcesWithTags(selected);
+        final preview = provider.previewTagDeletion(selected);
+        final count = preview.urls.length;
         Future<void> confirm() async {
           final ok = await showAppConfirm(
             context: sheetContext,
             title: '刪除 $count 個書源？',
             message: '帶任一個勾選標籤的書源都會刪除。',
             confirmLabel: '刪除',
-            destructive: true,
             irreversible: true,
           );
           if (ok && sheetContext.mounted) {
-            Navigator.pop(sheetContext, Set<SourceTag>.of(selected));
+            Navigator.pop(sheetContext, preview);
           }
         }
 
         return AppBottomSheet(
           title: '按標籤刪除',
+          dirty: selected.isNotEmpty,
           trailing: GlassTextButton(
             label: count == 0 ? '刪除' : '刪除 $count 個',
             destructive: true,

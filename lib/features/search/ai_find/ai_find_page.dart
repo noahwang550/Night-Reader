@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/core/background_work/work_phase.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -23,7 +24,12 @@ import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart'
-    show aiInfoIcon, aiRepairStepIcon, aiStepsHistory;
+    show
+        aiInfoIcon,
+        aiRepairStepIcon,
+        aiRunMenuItems,
+        aiStepsHistory,
+        repairRunControls;
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -47,8 +53,12 @@ const String aiFindDepthKey = 'ai_find.depth';
 /// 上次輸入的本數：同深度，只存這台手機、不同步。
 const String aiFindCountKey = 'ai_find.count';
 
+/// 還沒送出的描述：打一個字存一次，按「開始找書」送出才清掉；只存這台
+/// 手機、不同步。
+const String aiFindDescriptionKey = 'ai_find.description';
+
 /// 搜尋頁的 ✦：有一次找書在跑、暫停中，或做完還沒看過結果時推回那一頁；
-/// 不然推開始前的頁面（docs/design/screens.md「AI 找書」）。[scope] 是搜尋頁
+/// 不然推開始前的頁面。[scope] 是搜尋頁
 /// 現在的範圍（ADR 0060：照搜尋頁的範圍膠囊）：從「在此書源中搜尋」進來的
 /// 只有那一個書源，不存進設定。
 Future<void> openAiFind(BuildContext context, {SearchScope? scope}) async {
@@ -73,7 +83,7 @@ String aiFindTokens(int tokens) => tokens < 10000
 
 /// AI 找書頁：開始前填描述與深度；開始後寫現在在做的事、過程收在「經過」，
 /// 做完列推薦與 AI 的說明
-/// （docs/design/screens.md「AI 找書」）。給了 [record] 是「過去的找書」的
+/// 給了 [record] 是「過去的找書」的
 /// 一次報告。
 class AiFindPage extends StatefulWidget {
   AiFindPage({
@@ -131,6 +141,9 @@ class _AiFindPageState extends State<AiFindPage> {
   AiService? _service;
   bool _starting = false;
 
+  /// 還沒送出的描述讀回來了：在這之前輸入框裡的字不存，免得把存著的蓋掉。
+  bool _draftLoaded = false;
+
   /// 「經過」展開著：每次進這一頁都是收起的。
   bool _historyOpen = false;
 
@@ -141,7 +154,9 @@ class _AiFindPageState extends State<AiFindPage> {
   void initState() {
     super.initState();
     _run = widget.run;
-    _description.addListener(_redraw);
+    _description
+      ..addListener(_redraw)
+      ..addListener(_saveDescription);
     BackgroundWork.instance.addListener(_redraw);
     final run = _run;
     if (run != null) {
@@ -158,6 +173,11 @@ class _AiFindPageState extends State<AiFindPage> {
     final prefs = await _prefs();
     final service = await widget.settings.findService();
     if (!mounted) return;
+    // 讀的時候使用者已經打了字就留著他打的。
+    if (_description.text.isEmpty) {
+      _description.text = prefs.getString(aiFindDescriptionKey) ?? '';
+    }
+    _draftLoaded = true;
     setState(() {
       _depth = AiFindDepth.fromName(prefs.getString(aiFindDepthKey));
       _count = (prefs.getInt(aiFindCountKey) ?? aiFindDefaultCount).clamp(
@@ -171,6 +191,20 @@ class _AiFindPageState extends State<AiFindPage> {
 
   void _redraw() {
     if (mounted) setState(() {});
+  }
+
+  /// 描述打一個字存一次：退出再進來還在；清空就是沒有。
+  void _saveDescription() {
+    if (!_draftLoaded) return;
+    final text = _description.text;
+    unawaited(() async {
+      final prefs = await _prefs();
+      if (text.isEmpty) {
+        await prefs.remove(aiFindDescriptionKey);
+      } else {
+        await prefs.setString(aiFindDescriptionKey, text);
+      }
+    }());
   }
 
   /// 頁面看著這一次：通知點了不再推一頁；推入動畫播完才開始（ADR 0018）。
@@ -212,9 +246,7 @@ class _AiFindPageState extends State<AiFindPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 背景工作的位置空著、也沒有還沒看過結果的那一次（ADR 0058）。
@@ -237,7 +269,6 @@ class _AiFindPageState extends State<AiFindPage> {
       // 讀設定的時候別的工作可能開始了。
       if (!_slotFree) return;
       final prefs = await _prefs();
-      await prefs.setString(aiFindDepthKey, _depth.name);
       await prefs.setInt(aiFindCountKey, _count);
       final scope = widget.scope ?? SearchScope.fromPrefs(prefs);
       final description = _description.text.trim();
@@ -255,6 +286,9 @@ class _AiFindPageState extends State<AiFindPage> {
           ..dispose();
         return;
       }
+      // 描述交給這一次了，下次進來從空白開始。
+      _draftLoaded = false;
+      await prefs.remove(aiFindDescriptionKey);
       setState(() => _run = run);
       _attach(run);
     } finally {
@@ -264,16 +298,21 @@ class _AiFindPageState extends State<AiFindPage> {
 
   /// 沒設定 AI 服務：提示框帶去設定頁（開始與繼續都一樣）。
   Future<void> _askForService() async {
-    final choice = await showAppAlert<String>(
+    final configure = await showAppConfirm(
       context: context,
       title: 'AI 找書',
       message: '還沒設定 AI 服務。',
-      actions: const [
-        AppAlertAction(label: '設定 AI 服務', value: 'settings', isDefault: true),
-        AppAlertAction(label: '取消', value: 'cancel'),
-      ],
+      confirmLabel: '設定 AI 服務',
     );
-    if (choice == 'settings' && mounted) await _openSettings();
+    if (configure && mounted) await _openSettings();
+  }
+
+  /// 選了深度就存：退出再進來停在這一個。
+  void _pickDepth(AiFindDepth depth) {
+    setState(() => _depth = depth);
+    unawaited(
+      _prefs().then((prefs) => prefs.setString(aiFindDepthKey, depth.name)),
+    );
   }
 
   /// 暫停中按了繼續：照現在的 AI 服務設定，從存的那一輪接著問。
@@ -319,41 +358,20 @@ class _AiFindPageState extends State<AiFindPage> {
 
   /// 本數：輸入 1 到 [aiFindMaxCount] 的整數，其他的不收、提示框留著。
   Future<void> _pickCount() async {
-    String? error;
-    final typed = await showStatefulAppAlert<int>(
+    final typed = await showAppPrompt(
       context: context,
-      fieldTexts: ['$_count'],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: '要找幾本',
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          errorText: error,
-          onChanged: (_) {
-            if (error != null) setDialogState(() => error = null);
-          },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.of(dialogContext).pop();
-            return;
-          }
-          final count = int.tryParse(fields.single.text.trim());
-          if (count == null || count < 1 || count > aiFindMaxCount) {
-            setDialogState(() => error = '請輸入 1 到 $aiFindMaxCount');
-            return;
-          }
-          Navigator.of(dialogContext).pop(count);
-        },
-      ),
+      title: '要找幾本',
+      initialText: '$_count',
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      errorOf: (text) {
+        final count = int.tryParse(text);
+        return count == null || count < 1 || count > aiFindMaxCount
+            ? '請輸入 1 到 $aiFindMaxCount'
+            : null;
+      },
     );
-    if (typed != null && mounted) setState(() => _count = typed);
+    if (typed != null && mounted) setState(() => _count = int.parse(typed));
   }
 
   /// 「不想看的」清單頁；回來時照改過的清單更新那一列。
@@ -396,25 +414,7 @@ class _AiFindPageState extends State<AiFindPage> {
         actions: [
           if (widget.record == null)
             GlassMenuButton<String>(
-              entriesBuilder: (_) => [
-                const GlassMenuItem(
-                  value: 'settings',
-                  icon: Icons.tune_rounded,
-                  label: 'AI 服務設定',
-                ),
-                GlassMenuItem(
-                  value: 'copy',
-                  icon: Icons.copy_rounded,
-                  label: '複製摘要',
-                  enabled: session != null,
-                ),
-                GlassMenuItem(
-                  value: 'share',
-                  icon: Icons.ios_share_rounded,
-                  label: '分享完整紀錄',
-                  enabled: session != null,
-                ),
-              ],
+              entriesBuilder: (_) => aiRunMenuItems(hasLog: session != null),
               onSelected: (value) {
                 switch (value) {
                   case 'settings':
@@ -483,7 +483,7 @@ class _AiFindPageState extends State<AiFindPage> {
                 GlassSegment(depth, depth.label),
             ],
             selected: _depth,
-            onChanged: (depth) => setState(() => _depth = depth),
+            onChanged: _pickDepth,
           ),
         ),
         GroupedHelpRow(
@@ -523,7 +523,7 @@ class _AiFindPageState extends State<AiFindPage> {
     ),
   ];
 
-  /// 進行中與暫停中（docs/design/screens.md「AI 找書」）：第一張卡片是描述、
+  /// 進行中與暫停中：第一張卡片是描述、
   /// 現在在做的事（暫停中是「已暫停」）與用量，問過的輪收在「經過」；最後一張
   /// 卡片兩列，做著時「暫停｜結束」，暫停中「繼續｜結束」。
   List<Widget> _running(
@@ -560,7 +560,6 @@ class _AiFindPageState extends State<AiFindPage> {
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
               title: '已暫停',
-              subtitle: '按「繼續」接著問',
               showChevron: false,
             )
           else
@@ -583,41 +582,9 @@ class _AiFindPageState extends State<AiFindPage> {
         ],
       ),
       ?history,
-      GroupedSection(children: _controls(run)),
-    ];
-  }
-
-  List<Widget> _controls(AiFindRun run) {
-    final ending = run.phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending ? null : () => unawaited(run.end()),
-    );
-    if (run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: run.canResume,
-          onTap: run.canResume ? () => unawaited(_resume(run)) : null,
-        ),
-        end,
-      ];
-    }
-    final pausing = run.phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : run.pauseNow,
+      GroupedSection(
+        children: repairRunControls(run, onResume: () => _resume(run)),
       ),
-      end,
     ];
   }
 
@@ -805,7 +772,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final book = pick.book;
-    return InkWell(
+    return PressInk(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => bookPage(

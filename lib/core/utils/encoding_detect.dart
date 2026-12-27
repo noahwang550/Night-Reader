@@ -99,7 +99,7 @@ class EncodingDetect {
   }
 
   /// 解 GBK：壞掉的位元組只換成一個替代字元，後面的照常解（同 Legado 的
-  /// `String(bytes, charset)`）。2026-11-14 86读书的正文頁有一個孤立的
+  /// `String(bytes, charset)`）。2026-11-14 一個書源的正文頁有一個孤立的
   /// 0xD0，原本整頁改用 UTF-8 解成亂碼；fast_gbk 自己的 `allowMalformed`
   /// 會把孤立位元組後面那個 `<` 一起吃掉，弄壞標籤，所以先挑出孤立的雙位元組
   /// 開頭（0x81–0xFE 後面不是 0x40–0xFE、或已經到結尾），前後分段解。
@@ -155,12 +155,6 @@ class EncodingDetect {
     return Uint8List.fromList(utf8.encode(text));
   }
 
-  static int bomLength(Uint8List bytes) {
-    if (_hasUtf8Bom(bytes)) return 3;
-    if (_hasUtf16LeBom(bytes) || _hasUtf16BeBom(bytes)) return 2;
-    return 0;
-  }
-
   /// 照 [charset] 解碼時要跳過的 BOM 長度：只跳過這個編碼認得的 BOM；
   /// 選錯編碼時 BOM 位元組照常解碼，章節位移才對得上正文。
   static int bomLengthFor(Uint8List bytes, String charset) {
@@ -214,11 +208,7 @@ class EncodingDetect {
 
       // 2. 尋找 <meta http-equiv="Content-Type" content="...charset=...">
       final contentTypeMatch = RegExp(
-        r'content=["'
-        "'"
-        r']?text/html;\s*charset=([a-zA-Z0-9_-]+)["'
-        "'"
-        r']?',
+        r'''content=["']?text/html;\s*charset=([a-zA-Z0-9_-]+)["']?''',
         caseSensitive: false,
       ).firstMatch(content);
       if (contentTypeMatch != null) {

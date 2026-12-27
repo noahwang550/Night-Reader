@@ -3,14 +3,21 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/paused_work_file.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/source_dedupe.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
+import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/background_jobs.dart';
+import '../../support/settle_io.dart';
 
 /// 可以把讀清單卡住的 DAO。[gate] 卡在讀之前；[hold] 開著時每一次讀先讀好、
 /// 回傳前各自卡在 [held] 的一個 completer，一個一個放行。
@@ -18,8 +25,17 @@ class _GatedDao extends BookSourceDao {
   _GatedDao(super.db);
 
   Completer<void>? gate;
+
+  /// 卡住開關一個書源的那次寫入。
+  Completer<void>? updating;
   var hold = false;
   final held = <Completer<void>>[];
+
+  @override
+  Future<void> updateEnabledByUrl(String url, bool enabled) async {
+    await updating?.future;
+    await super.updateEnabledByUrl(url, enabled);
+  }
 
   @override
   Future<List<BookSource>> getAllPart() async {
@@ -47,7 +63,7 @@ class _GatedImport extends SourceImportService {
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     await gate.future;
     if (!mergeSkipped) return super.importSources(sources);
-    await _dao.insertOrUpdateAll(sources);
+    await _dao.upsertAll(sources);
     return (imported: sources.length, merged: 0);
   }
 }
@@ -78,19 +94,23 @@ class _GatedMerge {
   }
 }
 
+/// 不寫檔的暫停存檔。
+class _NoFile extends PausedWorkFile {
+  _NoFile() : super('repair');
+
+  @override
+  void saveLater(String Function() encode) {}
+
+  @override
+  Future<void> close() async {}
+}
+
 BookSource _source(String url, {int order = 0}) => BookSource(
   bookSourceUrl: url,
   bookSourceName: url,
   searchUrl: '/s?q={{key}}',
   customOrder: order,
 );
-
-Future<void> _until(bool Function() done) async {
-  for (var i = 0; i < 400 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: '等不到');
-}
 
 void main() {
   late AppDatabase db;
@@ -122,16 +142,18 @@ void main() {
 
   Future<SourceManagerProvider> loaded({
     SourceImportService? importService,
+    RepairRuns? repairRuns,
     Future<int> Function(List<BookSource> sources, {String? preferredUrl})?
     mergeDuplicates,
   }) async {
     final provider = SourceManagerProvider(
       entrance: Future<void>.value(),
       importService: importService,
+      repairRuns: repairRuns,
       mergeDuplicates: mergeDuplicates,
     );
     addTearDown(provider.dispose);
-    await _until(() => !provider.isLoading && provider.totalSourceCount > 0);
+    await waitUntil(() => !provider.isLoading && provider.totalSourceCount > 0);
     return provider;
   }
 
@@ -171,7 +193,7 @@ void main() {
     expect(provider.totalSourceCount, 0);
 
     merge.gate.complete();
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(provider.lastMergedDuplicates, 1);
     expect(provider.isMutationBusy, isFalse);
@@ -184,7 +206,7 @@ void main() {
 
     dao.hold = true;
     final deleting = provider.deleteSelected();
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     expect(provider.isMutationBusy, isTrue);
     expect(provider.isSourceLocked('https://b.example'), isTrue);
     expect(provider.canReorder, isFalse);
@@ -207,10 +229,10 @@ void main() {
 
     dao.hold = true;
     final deleting = provider.deleteSelected();
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     // 校驗做完、同步套用這類背景重讀，蓋過批次作業自己的重讀。
     final background = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 2);
+    await waitUntil(() => dao.held.length == 2);
 
     dao.held[0].complete();
     await deleting;
@@ -231,9 +253,9 @@ void main() {
 
     dao.hold = true;
     final importing = provider.importSources([_source('https://new.example')]);
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     final background = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 2);
+    await waitUntil(() => dao.held.length == 2);
 
     dao.held[0].complete();
     await importing;
@@ -256,6 +278,148 @@ void main() {
     await provider.importSources([_source('https://a.example#copy')]);
     expect(provider.totalSourceCount, 3);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  test('duplicates that came in while a batch job held the list merge once '
+      'it lets go', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    // 批次作業開始前，同步剛帶進一個重複的書源。
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    provider.toggleSelect('https://c.example');
+    await provider.deleteSelected();
+
+    await waitUntil(() => !provider.isMutationBusy);
+    await waitUntil(() => provider.totalSourceCount == 2);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  test('duplicates read while one row was being changed merge once that '
+      'change is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    dao.updating = Completer<void>();
+    final toggling = provider.toggleEnabled(
+      provider.allSources.firstWhere(
+        (source) => source.bookSourceUrl == 'https://b.example',
+      ),
+    );
+    await provider.loadSources(showLoading: false);
+    expect(await dao.getByUrl('https://a.example#copy'), isNotNull);
+
+    dao.updating!.complete();
+    await toggling;
+    await waitUntil(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+    expect(
+      (await dao.getByUrl('https://b.example'))!.enabled,
+      isFalse,
+      reason: '改的那一列照存',
+    );
+  });
+
+  test('duplicates left alone while another background job ran merge once it '
+      'is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(
+      // 背景工作在跑時不併，同 [mergeDuplicateSources]。
+      mergeDuplicates: (sources, {preferredUrl}) async =>
+          BackgroundWork.instance.isBusy
+          ? 0
+          : merge.call(sources, preferredUrl: preferredUrl),
+    );
+    // AI 找書、自動換源這些做完不會讓書源管理重讀的工作。
+    final other = IdleBackgroundJob();
+    BackgroundWork.instance.begin(
+      other,
+      const BackgroundWorkStatus(title: '自動換源', text: ''),
+    );
+    addTearDown(() => BackgroundWork.instance.end(other));
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    await provider.loadSources(showLoading: false);
+    expect(provider.totalSourceCount, 4);
+
+    BackgroundWork.instance.end(other);
+    await waitUntil(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  group('a batch repair', () {
+    /// 重新校驗卡在 [gate] 的一批，正在跑。
+    Future<(BatchRepairRun, BackgroundWork)> running(
+      RepairRuns runs,
+      Completer<void> gate,
+    ) async {
+      final work = BackgroundWork(platform: null);
+      final run = BatchRepairRun(
+        SourceRepairBatch(
+          sources: [_source('https://a.example'), _source('https://b.example')],
+          service: (
+            baseUrl: 'https://ai.example/v1',
+            apiKey: 'k',
+            model: 'm',
+            effort: '',
+          ),
+          done: {
+            'https://a.example': (
+              outcome: RepairOutcome.siteGone,
+              detail: '網域查不到',
+              tokens: 0,
+            ),
+          },
+          recheck: (_, _, _) async {
+            await gate.future;
+            return const [];
+          },
+          delete: (urls, _) async {
+            await dao.deleteByUrls([...urls]);
+            return urls;
+          },
+        ),
+        title: '修復異常書源',
+        progress: _NoFile(),
+        work: work,
+        navigator: () => null,
+      );
+      expect(runs.adopt(run), isTrue);
+      run.start();
+      await Future<void>.delayed(Duration.zero);
+      return (run, work);
+    }
+
+    test('that deletes sources while still running reloads the list', () async {
+      final runs = RepairRuns(newEndsPaused: true);
+      final provider = await loaded(repairRuns: runs);
+      final gate = Completer<void>();
+      final (run, _) = await running(runs, gate);
+
+      expect(await run.batch.deleteGone({'https://a.example'}), 1);
+      expect(run.isRunning, isTrue);
+      await waitUntil(() => provider.totalSourceCount == 2);
+
+      gate.complete();
+      await run.batch.completion;
+    });
+
+    test('that pauses reloads the list: what it saved shows', () async {
+      final runs = RepairRuns(newEndsPaused: true);
+      final provider = await loaded(repairRuns: runs);
+      final gate = Completer<void>();
+      final (run, _) = await running(runs, gate);
+      // 修好的書源存進資料庫了。
+      await dao.upsert(
+        _source('https://b.example', order: 1)..bookSourceName = '修好的',
+      );
+
+      run.pauseNow();
+      gate.complete();
+      await run.batch.completion;
+      await waitUntil(() => run.isPaused);
+      await waitUntil(
+        () => provider.allSources.any((s) => s.bookSourceName == '修好的'),
+      );
+    });
   });
 
   test('a reload after the first load keeps the list and locks the list '
@@ -291,9 +455,10 @@ void main() {
     expect(provider.isMutationBusy, isTrue);
     expect(provider.isSourceLocked('https://b.example'), isFalse);
 
-    await provider.deleteSourcesByUrls(['https://c.example']);
+    provider.toggleSelect('https://c.example');
+    await provider.deleteSelected();
     expect(await dao.getByUrl('https://c.example'), isNotNull);
-    // 預覽面板開著時才忙起來的：說書源管理在忙，不是「未匯入有效書源」。
+    // 預覽面板開著時才忙起來的：說書源管理在忙，不是「沒有匯入書源」。
     Object? refused;
     try {
       await provider.importSources([_source('https://new.example')]);
@@ -354,7 +519,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => answered);
+    await waitUntil(() => answered);
     expect(opened, isNull);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
@@ -392,7 +557,7 @@ void main() {
     // 校驗做完、同步套用這類背景重讀，正好在第一次讀清單併重複書源時開始。
     dao.hold = true;
     final reload = provider.loadSources(showLoading: false);
-    await _until(() => dao.held.length == 1);
+    await waitUntil(() => dao.held.length == 1);
     // 讀到的是併之前的清單，回來時還在併。
     dao.hold = false;
     dao.held.single.complete();
@@ -401,7 +566,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(
       provider.allSources.map((s) => s.bookSourceUrl),
@@ -428,7 +593,7 @@ void main() {
 
     merge.gate.complete();
     await reload;
-    await _until(() => !provider.isLoading);
+    await waitUntil(() => !provider.isLoading);
     expect(provider.totalSourceCount, 3);
     expect(await dao.getByUrl('https://b.example#copy'), isNull);
   });
@@ -445,7 +610,7 @@ void main() {
       // 併的途中讀到併之前的清單，併完才回來。
       dao.hold = true;
       final reload = provider.loadSources(showLoading: false);
-      await _until(() => dao.held.length == 1);
+      await waitUntil(() => dao.held.length == 1);
       dao.hold = false;
       merge.gate.complete();
       await merging;

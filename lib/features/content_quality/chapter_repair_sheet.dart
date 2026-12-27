@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/core/content_quality/chapter_integrity_service.dart';
 import 'package:night_reader/core/content_quality/chapter_rule_repair_flow.dart';
 import 'package:night_reader/core/content_quality/content_quality.dart';
@@ -193,7 +194,7 @@ class _ChapterRepairPanelState extends State<ChapterRepairPanel> {
       content: _BeforeAfterPreview(before: current, after: plan.cleaned),
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '套用清理', value: true, isDefault: true),
+        AppAlertAction(label: '套用清理', value: true),
       ],
     );
     if (confirmed != true || !mounted) return;
@@ -286,7 +287,7 @@ class _ChapterRepairPanelState extends State<ChapterRepairPanel> {
         actions: [
           const AppAlertAction(label: '關閉', value: false),
           if (proposal.canSave)
-            const AppAlertAction(label: '儲存規則', value: true, isDefault: true),
+            const AppAlertAction(label: '儲存規則', value: true),
         ],
       );
       if (shouldSave != true || !mounted) return;
@@ -387,7 +388,7 @@ class _ChapterRepairPanelState extends State<ChapterRepairPanel> {
         if (_busy)
           const Padding(
             padding: EdgeInsets.all(16),
-            child: Center(child: CircularProgressIndicator()),
+            child: Center(child: LoadingSpinner()),
           ),
       ],
     );
