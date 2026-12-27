@@ -15,8 +15,8 @@ void main() {
         ),
       ),
     );
-    expect(find.byTooltip('AI Agent'), findsOneWidget);
-    await tester.tap(find.byTooltip('AI Agent'));
+    expect(find.byTooltip('夜讀助手'), findsOneWidget);
+    await tester.tap(find.byTooltip('夜讀助手'));
     expect(opened, 1);
   });
 
@@ -29,7 +29,7 @@ void main() {
         ),
       ),
     );
-    expect(find.byTooltip('AI Agent'), findsNothing);
+    expect(find.byTooltip('夜讀助手'), findsNothing);
   });
 
   testWidgets('the fab has the fixed 56 logical size', (tester) async {

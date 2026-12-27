@@ -929,14 +929,16 @@ class BookshelfGridTile extends StatelessWidget {
   /// 書名字級與行高，[heightFor] 依此推算兩行書名佔的高度。
   static const double _titleFontSize = 11;
   static const double _titleLineHeight = 1.25;
+  static const double _wordCountFontSize = 10;
+  static const double _wordCountLineHeight = 1.1;
   static final TextStyle titleStyle = AppTextStyles.labelXs.copyWith(
     fontSize: _titleFontSize,
     fontWeight: FontWeight.w600,
     height: _titleLineHeight,
   );
   static final TextStyle wordCountStyle = AppTextStyles.micro.copyWith(
-    fontSize: 10,
-    height: 1.1,
+    fontSize: _wordCountFontSize,
+    height: _wordCountLineHeight,
   );
 
   /// 一格的實際高度：封面、兩行書名（跟著系統字級放大）、字數與進度線，
@@ -956,7 +958,7 @@ class BookshelfGridTile extends StatelessWidget {
       textScaler.scale(_titleFontSize) * _titleLineHeight * 2;
 
   static double wordCountHeightFor(TextScaler textScaler) =>
-      textScaler.scale(10) * 1.1;
+      textScaler.scale(_wordCountFontSize) * _wordCountLineHeight;
 
   final Book book;
   final bool selecting;

@@ -1,4 +1,4 @@
-// 從閱讀器推入「閱讀偏好」再返回：下方選單的「進階」與外觀與排版面板的
+// 從閱讀器推入「閱讀偏好」再返回：下方選單的「更多」與排版面板的
 // 「更多排版設定」兩個入口，每一幀的成本從點下去到換頁播完後再一秒
 // （ADR 0029）。從「我的」推入在 `mine_frame_budget_test.dart`。用法見
 // `test/support/frame_budget.dart`；帶 `frame_budget` 標籤，平常的全套測試
@@ -33,8 +33,8 @@ void main() {
       await showReaderMenu(tester);
       await measureNavigation(
         tester,
-        '$round 閱讀器「進階」→閱讀偏好',
-        action: () => tester.tap(find.text('進階')),
+        '$round 閱讀器「更多」→閱讀偏好',
+        action: () => tester.tap(find.text('更多')),
         page: page,
       );
       await rest(tester);
@@ -53,14 +53,14 @@ void main() {
       await rest(tester);
       await measureNavigation(
         tester,
-        '$round 外觀與排版「更多排版設定」→閱讀偏好',
+        '$round 排版「更多排版設定」→閱讀偏好',
         action: () => tester.tap(find.text('更多排版設定')),
         page: page,
       );
       await rest(tester);
       await measureNavigation(
         tester,
-        '$round 閱讀偏好返回外觀與排版',
+        '$round 閱讀偏好返回排版',
         action: () => goBack(tester),
         settled: () => page.evaluate().isEmpty,
       );

@@ -20,6 +20,11 @@
     "第二輪 點「定位目前閱讀章節」": {"rebuilt": 1432, "painted": 697, "laidOut": 1284},
     "第二輪 目錄內甩動": {"rebuilt": 46, "painted": 198, "laidOut": 59}
   },
+  "bookshelf large shelf": {
+    "大書架 多選：全選": {"rebuilt": 12, "painted": 642, "laidOut": 39},
+    "大書架 批次面板：開啟": {"rebuilt": 24, "painted": 228, "laidOut": 13},
+    "大書架 批次：儲存": {"rebuilt": 1078, "painted": 947, "laidOut": 497}
+  },
   "bookshelf multi-select all": {
     "第一輪 多選：全選": {"rebuilt": 12, "painted": 535, "laidOut": 39},
     "第一輪 多選：全不選": {"rebuilt": 12, "painted": 530, "laidOut": 39},
@@ -203,14 +208,14 @@
     "正文連甩 8 下": {"rebuilt": 41, "painted": 153, "laidOut": 57}
   },
   "reading preferences pushed from the reader": {
-    "第一輪 閱讀器「進階」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第一輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第一輪 外觀與排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
-    "第一輪 閱讀偏好返回外觀與排版": {"rebuilt": 294, "painted": 374, "laidOut": 72},
-    "第二輪 閱讀器「進階」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72},
+    "第二輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第二輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第二輪 外觀與排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
-    "第二輪 閱讀偏好返回外觀與排版": {"rebuilt": 294, "painted": 374, "laidOut": 72}
+    "第二輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第二輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72}
   },
   "replace rule import preview with 30 rules": {
     "第一輪 打開 30 條的匯入預覽": {"rebuilt": 23, "painted": 114, "laidOut": 11},
@@ -228,9 +233,6 @@
     "淺色 閱讀偏好往下捲到底": {"rebuilt": 12, "painted": 275, "laidOut": 14},
     "淺色 閱讀偏好捲回頂端": {"rebuilt": 12, "painted": 648, "laidOut": 14},
     "淺色 閱讀偏好換成內容後馬上往下捲": {"rebuilt": 12, "painted": 275, "laidOut": 14},
-    "淺色 外觀與主題往下捲到底": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "淺色 外觀與主題捲回頂端": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "淺色 外觀與主題換成內容後馬上往下捲": {"rebuilt": 21, "painted": 39, "laidOut": 14},
     "淺色 關於夜讀往下捲到底": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 關於夜讀捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 關於夜讀換成內容後馬上往下捲": {"rebuilt": 12, "painted": 31, "laidOut": 14},
@@ -238,13 +240,10 @@
     "淺色 書源編輯捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "淺色 書源編輯換成內容後馬上往下捲": {"rebuilt": 12, "painted": 55, "laidOut": 14},
     "淺色 閱讀偏好從背景回來": {"static": "點下去後畫面只換一次、沒有動畫"},
-    "淺色 閱讀偏好往右拖返回我的": {"rebuilt": 79, "painted": 155, "laidOut": 21},
+    "淺色 閱讀偏好往右拖返回我的": {"rebuilt": 77, "painted": 168, "laidOut": 21},
     "深色 閱讀偏好往下捲到底": {"rebuilt": 12, "painted": 275, "laidOut": 14},
     "深色 閱讀偏好捲回頂端": {"rebuilt": 12, "painted": 648, "laidOut": 14},
     "深色 閱讀偏好換成內容後馬上往下捲": {"rebuilt": 12, "painted": 275, "laidOut": 14},
-    "深色 外觀與主題往下捲到底": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "深色 外觀與主題捲回頂端": {"rebuilt": 12, "painted": 39, "laidOut": 14},
-    "深色 外觀與主題換成內容後馬上往下捲": {"rebuilt": 21, "painted": 39, "laidOut": 14},
     "深色 關於夜讀往下捲到底": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 關於夜讀捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 關於夜讀換成內容後馬上往下捲": {"rebuilt": 12, "painted": 31, "laidOut": 14},
@@ -252,7 +251,7 @@
     "深色 書源編輯捲回頂端": {"rebuilt": 12, "painted": 31, "laidOut": 14},
     "深色 書源編輯換成內容後馬上往下捲": {"rebuilt": 12, "painted": 55, "laidOut": 14},
     "深色 閱讀偏好從背景回來": {"static": "點下去後畫面只換一次、沒有動畫"},
-    "深色 閱讀偏好往右拖返回我的": {"rebuilt": 79, "painted": 155, "laidOut": 21}
+    "深色 閱讀偏好往右拖返回我的": {"rebuilt": 77, "painted": 168, "laidOut": 21}
   },
   "searching 60 sources while results stream in": {
     "第一輪 進搜尋頁": {"rebuilt": 222, "painted": 350, "laidOut": 120},

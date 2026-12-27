@@ -77,8 +77,8 @@ Future<void> _steps(WidgetTester tester) async {
   }
 
   Future<void> none() async {}
-  Future<void> openArrange() => _tooltip(tester, '整理書架');
-  Future<void> openAdd() => _tooltip(tester, '加入書籍');
+  Future<void> openArrange() => _tooltip(tester, '整理');
+  Future<void> openAdd() => _tooltip(tester, '加入');
   Future<void> openBookMenu() => _longPressBook(tester);
 
   // 捲動：甩、慢拖、再甩回頂（顯示順序從最近閱讀開始，第一本在最上面）。

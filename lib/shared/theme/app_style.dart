@@ -265,6 +265,59 @@ enum AppStyle {
       );
 }
 
+/// 外觀頁預設露出的三套主題：紙墨（暖紙淺色）、夜墨（深墨深色）、純黑。
+/// 其餘六種風格仍可在「更多主題」選，舊的偏好值照 [AppStyle.fromStorage] 讀回。
+enum AppThemePreset {
+  paper(
+    '紙墨',
+    brightness: Brightness.light,
+    style: AppStyle.paper,
+    pureBlack: false,
+  ),
+  night(
+    '夜墨',
+    brightness: Brightness.dark,
+    style: AppStyle.paper,
+    pureBlack: false,
+  ),
+  black(
+    '純黑',
+    brightness: Brightness.dark,
+    style: AppStyle.plain,
+    pureBlack: true,
+  );
+
+  const AppThemePreset(
+    this.label, {
+    required this.brightness,
+    required this.style,
+    required this.pureBlack,
+  });
+
+  final String label;
+  final Brightness brightness;
+  final AppStyle style;
+  final bool pureBlack;
+
+  /// 目前畫面是不是這套預設主題。
+  bool matches({
+    required Brightness brightness,
+    required AppStyle style,
+    required bool isPureBlack,
+  }) {
+    if (this.brightness != brightness) return false;
+    return switch (this) {
+      paper => style == AppStyle.paper,
+      night => !isPureBlack && style == AppStyle.paper,
+      black => isPureBlack,
+    };
+  }
+
+  /// 這套預設主題在目前強調色下的預覽配色。
+  StylePalette paletteFor(AppAccent accent) =>
+      style.paletteFor(brightness, accent, pureBlack: pureBlack);
+}
+
 /// 強調色：開關、選取、勾勾、強調按鈕與純文字動作用的主色。預設跟隨風格；
 /// 其他顏色各有一個淺色、一個深色版本，不分風格。
 enum AppAccent {
@@ -294,6 +347,15 @@ enum AppAccent {
 
   /// 沒選過時的強調色：茶金（維護者自己讀書用的設定，2026-11-06）。
   static const AppAccent defaultAccent = AppAccent.tea;
+
+  /// 預設露出的五個推薦強調色；其餘顏色在「更多顏色」裡。
+  static const List<AppAccent> recommended = [
+    AppAccent.cinnabar,
+    AppAccent.tea,
+    AppAccent.bamboo,
+    AppAccent.azurite,
+    AppAccent.rouge,
+  ];
 
   static AppAccent fromStorage(String? value) => AppAccent.values.firstWhere(
     (accent) => accent.name == value,

@@ -74,6 +74,14 @@ final class ReaderContentUnavailableException implements Exception {
   String toString() => message;
 }
 
+/// 手動檢查本章時被使用者（或換章）取消。
+final class ChapterCheckCancelledException implements Exception {
+  const ChapterCheckCancelledException();
+
+  @override
+  String toString() => '已取消檢查';
+}
+
 class ReaderChapterRepository {
   ReaderChapterRepository({
     required this.book,
@@ -1293,6 +1301,70 @@ class ReaderChapterRepository {
         chapterUrl: chapter.url,
       ),
     );
+  }
+
+  /// 手動重新檢查一章：不看先前的檢查結果與跨書源比對快取，重新判定已存正文。
+  /// 尊重既有信心門檻（高信心才自動換用替代內容），保留原文版本與目前頁面
+  /// 位置；需要時由 [qualityUpdates] 通知閱讀器原地重載。
+  Future<ChapterInspectionOutcome> recheckChapter(
+    int chapterIndex, {
+    CancelToken? cancelToken,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final chapter = chapterAt(chapterIndex);
+    if (chapter == null) {
+      throw const ReaderContentUnavailableException('找不到章節');
+    }
+    final integrity = _requireIntegrity();
+    final stored = await _storedChapterContent(chapterIndex);
+    if (stored == null || stored.trim().isEmpty) {
+      throw const ReaderContentUnavailableException('這一章還沒有存下來的正文，請重新取得本章或換源');
+    }
+    final token = cancelToken ?? CancelToken();
+    _cancelQualityTask(chapterIndex, reason: 'manual recheck');
+    _registerQualityToken(chapterIndex, token);
+    try {
+      if (token.isCancelled) throw const ChapterCheckCancelledException();
+      final ChapterInspectionOutcome outcome;
+      try {
+        outcome = await integrity
+            .inspectChapter(
+              book: book,
+              chapter: chapter,
+              chapterIndex: chapterIndex,
+              content: stored,
+              chapterCount: chapterCount,
+              allowAutoRepair: true,
+              enableCrossSource: true,
+              bypassVerificationCache: true,
+              cancelToken: token,
+            )
+            .timeout(
+              timeout,
+              onTimeout: () {
+                if (!token.isCancelled) token.cancel('manual recheck timeout');
+                throw const ChapterRepairException('檢查本章逾時，請稍後再試');
+              },
+            );
+      } on ChapterRepairException {
+        rethrow;
+      } catch (error) {
+        if (token.isCancelled) {
+          throw const ChapterCheckCancelledException();
+        }
+        rethrow;
+      }
+      if (token.isCancelled) throw const ChapterCheckCancelledException();
+      if (_disposed) return outcome;
+      AppLog.d(
+        '手動正文檢查 ch=$chapterIndex kind=${outcome.summary.kind.name} '
+        'repaired=${outcome.repairedNow}',
+      );
+      _applyBackgroundOutcome(chapterIndex, outcome);
+      return outcome;
+    } finally {
+      _releaseQualityToken(chapterIndex, token);
+    }
   }
 
   Future<ChapterInspectionOutcome> refetchCurrentChapter(

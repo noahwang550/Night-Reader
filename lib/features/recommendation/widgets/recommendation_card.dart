@@ -48,7 +48,6 @@ class RecommendationCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: chrome.groupedSurface,
           borderRadius: AppGrouped.cardRadius,
-          border: Border.all(color: chrome.separator.withValues(alpha: 0.55)),
         ),
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -149,19 +148,19 @@ class RecommendationCard extends StatelessWidget {
                 spacing: AppSpacing.xs,
                 runSpacing: AppSpacing.xs,
                 children: [
-                  TextButton.icon(
-                    onPressed: onView,
-                    icon: const Icon(Icons.menu_book_outlined, size: 18),
-                    label: const UiText('查看'),
-                    style: _buttonStyle,
-                  ),
-                  TextButton.icon(
+                  FilledButton.icon(
                     onPressed: added ? null : onAddToShelf,
                     icon: Icon(
                       added ? Icons.check_rounded : Icons.add_rounded,
                       size: 18,
                     ),
                     label: UiText(added ? '已加入' : '加入書架'),
+                    style: _primaryButtonStyle,
+                  ),
+                  TextButton.icon(
+                    onPressed: onView,
+                    icon: const Icon(Icons.menu_book_outlined, size: 18),
+                    label: const UiText('詳情'),
                     style: _buttonStyle,
                   ),
                   TextButton.icon(
@@ -198,14 +197,15 @@ class RecommendationCard extends StatelessWidget {
     );
   }
 
+  static final ButtonStyle _primaryButtonStyle = FilledButton.styleFrom(
+    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+    minimumSize: const Size(0, AppGlass.buttonSize),
+    iconSize: 18,
+  );
+
   static final ButtonStyle _buttonStyle = TextButton.styleFrom(
-    padding: const EdgeInsets.symmetric(
-      horizontal: AppSpacing.sm,
-      vertical: AppSpacing.xs,
-    ),
-    minimumSize: const Size(0, 36),
-    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    visualDensity: VisualDensity.compact,
+    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+    minimumSize: const Size(0, AppGlass.buttonSize),
     iconSize: 18,
   );
 }

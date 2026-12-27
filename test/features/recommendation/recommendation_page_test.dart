@@ -180,7 +180,7 @@ void main() {
     expect(find.text('題材：奇幻'), findsOneWidget);
     expect(find.text('本機推薦'), findsOneWidget);
     expect(find.textContaining('喜歡題材：奇幻'), findsWidgets);
-    expect(find.text('查看'), findsWidgets);
+    expect(find.text('詳情'), findsWidgets);
     expect(find.text('加入書架'), findsWidgets);
     expect(find.text('喜歡'), findsWidgets);
     expect(find.text('不感興趣'), findsWidgets);

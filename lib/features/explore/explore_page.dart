@@ -271,7 +271,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
   Widget _buildNoExploreSources(ExploreProvider provider) {
     return AppStateView(
       icon: Icons.travel_explore_outlined,
-      title: '沒有支援發現的書源',
+      title: '還沒有支援發現的書源',
       primaryAction: AppStateAction(
         label: '管理書源',
         icon: Icons.source_outlined,

@@ -90,7 +90,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
     super.dispose();
   }
 
-  static const AppStyle defaultLightStyle = AppStyle.kraft;
+  static const AppStyle defaultLightStyle = AppStyle.paper;
   static const AppStyle defaultDarkStyle = AppStyle.plain;
   static const bool defaultPureBlack = true;
 

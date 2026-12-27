@@ -433,7 +433,7 @@ class ReaderBottomMenu extends StatelessWidget {
         ),
         _menuIcon(Icons.record_voice_over_outlined, '朗讀', onTts, menuStyle),
         _menuIcon(Icons.format_paint_outlined, '排版', onInterface, menuStyle),
-        _menuIcon(Icons.tune_rounded, '進階', onSettings, menuStyle),
+        _menuIcon(Icons.tune_rounded, '更多', onSettings, menuStyle),
       ],
     );
   }
