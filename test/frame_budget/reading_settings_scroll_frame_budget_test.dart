@@ -238,7 +238,7 @@ void main() {
         );
       }
       await rest(tester);
+      await tearDownApp(tester);
     }
-    await tearDownApp(tester);
   });
 }
