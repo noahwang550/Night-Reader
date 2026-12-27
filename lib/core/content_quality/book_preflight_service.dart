@@ -173,6 +173,8 @@ class BookPreflightService {
   final BookTitleValidator _titleValidator;
   final int maxAlternativeSources;
   final bool allowAggregates;
+  final Map<String, Future<PreflightResult>> _inFlightChecks =
+      <String, Future<PreflightResult>>{};
 
   Future<BookSource?> _findSource(String origin) async {
     final lookup = sourceByUrl;
@@ -189,12 +191,58 @@ class BookPreflightService {
   }
 
   /// 只檢查一組指定的書源與書，不搜尋替代書源；給書架稽核與測試用。
+  /// 同一時間對同一本書、同一組快取選項只會發出一次請求。
   Future<PreflightResult> checkSource(
     BookSource source,
     Book book, {
     CancelToken? cancelToken,
     bool allowDetailFailure = false,
     List<BookChapter> cachedChapters = const <BookChapter>[],
+    bool preferCachedDetail = false,
+    bool preferCachedToc = false,
+    String? cachedFirstChapterContent,
+  }) {
+    final key = [
+      source.bookSourceUrl,
+      book.bookUrl,
+      book.name,
+      book.author,
+      allowDetailFailure,
+      preferCachedDetail,
+      preferCachedToc,
+      cachedChapters.length,
+      cachedFirstChapterContent?.hashCode ?? 0,
+      cancelToken == null,
+    ].join('\u0000');
+    final pending = _inFlightChecks[key];
+    if (pending != null) return pending;
+    final future = _checkSourceUncached(
+      source,
+      book,
+      cancelToken: cancelToken,
+      allowDetailFailure: allowDetailFailure,
+      cachedChapters: cachedChapters,
+      preferCachedDetail: preferCachedDetail,
+      preferCachedToc: preferCachedToc,
+      cachedFirstChapterContent: cachedFirstChapterContent,
+    );
+    _inFlightChecks[key] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightChecks[key], future)) {
+        _inFlightChecks.remove(key);
+      }
+    });
+  }
+
+  Future<PreflightResult> _checkSourceUncached(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+    bool allowDetailFailure = false,
+    List<BookChapter> cachedChapters = const <BookChapter>[],
+    bool preferCachedDetail = false,
+    bool preferCachedToc = false,
+    String? cachedFirstChapterContent,
   }) async {
     final stopwatch = Stopwatch()..start();
 
@@ -220,69 +268,49 @@ class BookPreflightService {
     }
 
     final originalTitle = _titleValidator.validate(book.name);
-    final initialFailure = originalTitle.isValid
-        ? null
-        : PreflightResult(
-            ok: false,
-            book: book.copyWith(name: originalTitle.repaired),
-            source: source,
-            failure: PreflightFailureKind.invalidTitle,
-            reason: '書名無效：${originalTitle.reason}',
-          );
-    if (originalTitle.blockingIssues.contains(BookTitleIssue.empty)) {
-      await _quality.recordFailure(
-        source.bookSourceUrl,
-        reason: originalTitle.reason,
-        elapsedMs: stopwatch.elapsedMilliseconds,
-      );
-      return _withAttempt(
-        initialFailure!,
-        source,
-        PreflightFailureKind.invalidTitle,
-        initialFailure.reason!,
-        stopwatch,
-      );
-    }
-
     Book detailBook;
-    try {
-      detailBook = await _service.getBookInfo(
-        source,
-        book.copyWith(name: originalTitle.repaired),
-        cancelToken: cancelToken,
-      );
-    } catch (error) {
-      final failure = _failureFromError(error);
-      final canUseCachedDetail = allowDetailFailure && originalTitle.isValid;
-      if (!canUseCachedDetail) {
-        final reason = failure == PreflightFailureKind.network
-            ? '取得書籍詳情時${PreflightFailureKind.network.defaultReason}'
-            : currentTitleInvalid(originalTitle)
-            ? '書名無效，且${PreflightFailureKind.detailFailed.defaultReason}'
-            : PreflightFailureKind.detailFailed.defaultReason;
-        await _quality.recordFailure(
-          source.bookSourceUrl,
-          reason: reason,
-          elapsedMs: stopwatch.elapsedMilliseconds,
-        );
-        return _withAttempt(
-          PreflightResult(
-            ok: false,
-            book: book.copyWith(name: originalTitle.repaired),
-            source: source,
-            failure: currentTitleInvalid(originalTitle)
-                ? PreflightFailureKind.invalidTitle
-                : failure,
-            reason: '$reason${_errorSuffix(error)}',
-          ),
-          source,
-          failure,
-          reason,
-          stopwatch,
-        );
-      }
-      // 詳情抓不到但書名有效、手上已有目錄時，先沿用快取詳情，繼續檢查正文。
+    if (preferCachedDetail && originalTitle.isValid) {
       detailBook = book.copyWith(name: originalTitle.repaired);
+    } else {
+      try {
+        detailBook = await _service.getBookInfo(
+          source,
+          book.copyWith(name: originalTitle.repaired),
+          cancelToken: cancelToken,
+        );
+      } catch (error) {
+        final failure = _failureFromError(error);
+        final canUseCachedDetail = allowDetailFailure && originalTitle.isValid;
+        if (!canUseCachedDetail) {
+          final reason = failure == PreflightFailureKind.network
+              ? '取得書籍詳情時${PreflightFailureKind.network.defaultReason}'
+              : currentTitleInvalid(originalTitle)
+              ? '書名無效，且${PreflightFailureKind.detailFailed.defaultReason}'
+              : PreflightFailureKind.detailFailed.defaultReason;
+          await _quality.recordFailure(
+            source.bookSourceUrl,
+            reason: reason,
+            elapsedMs: stopwatch.elapsedMilliseconds,
+          );
+          return _withAttempt(
+            PreflightResult(
+              ok: false,
+              book: book.copyWith(name: originalTitle.repaired),
+              source: source,
+              failure: currentTitleInvalid(originalTitle)
+                  ? PreflightFailureKind.invalidTitle
+                  : failure,
+              reason: '$reason${_errorSuffix(error)}',
+            ),
+            source,
+            failure,
+            reason,
+            stopwatch,
+          );
+        }
+        // 詳情抓不到但書名有效、手上已有目錄時，先沿用快取詳情，繼續檢查正文。
+        detailBook = book.copyWith(name: originalTitle.repaired);
+      }
     }
 
     final detailTitle = _titleValidator.validate(detailBook.name);
@@ -330,43 +358,47 @@ class BookPreflightService {
     );
 
     List<BookChapter> chapters;
-    try {
-      chapters = await _service.getChapterList(
-        source,
-        mergedBook,
-        cancelToken: cancelToken,
-      );
-      if (chapters.isEmpty && cachedChapters.isNotEmpty) {
-        chapters = cachedChapters;
-      }
-    } catch (error) {
-      if (cachedChapters.isNotEmpty) {
-        chapters = cachedChapters;
-      } else {
-        final failure = _failureFromError(error);
-        final reason = failure == PreflightFailureKind.loginRequired
-            ? PreflightFailureKind.loginRequired.defaultReason
-            : '${PreflightFailureKind.tocFailed.defaultReason}${_errorSuffix(error)}';
-        await _quality.recordFailure(
-          source.bookSourceUrl,
-          reason: reason,
-          elapsedMs: stopwatch.elapsedMilliseconds,
-        );
-        return _withAttempt(
-          PreflightResult(
-            ok: false,
-            book: mergedBook,
-            source: source,
-            failure: failure == PreflightFailureKind.loginRequired
-                ? PreflightFailureKind.loginRequired
-                : PreflightFailureKind.tocFailed,
-            reason: reason,
-          ),
+    if (preferCachedToc && cachedChapters.isNotEmpty) {
+      chapters = cachedChapters;
+    } else {
+      try {
+        chapters = await _service.getChapterList(
           source,
-          failure,
-          reason,
-          stopwatch,
+          mergedBook,
+          cancelToken: cancelToken,
         );
+        if (chapters.isEmpty && cachedChapters.isNotEmpty) {
+          chapters = cachedChapters;
+        }
+      } catch (error) {
+        if (cachedChapters.isNotEmpty) {
+          chapters = cachedChapters;
+        } else {
+          final failure = _failureFromError(error);
+          final reason = failure == PreflightFailureKind.loginRequired
+              ? PreflightFailureKind.loginRequired.defaultReason
+              : '${PreflightFailureKind.tocFailed.defaultReason}${_errorSuffix(error)}';
+          await _quality.recordFailure(
+            source.bookSourceUrl,
+            reason: reason,
+            elapsedMs: stopwatch.elapsedMilliseconds,
+          );
+          return _withAttempt(
+            PreflightResult(
+              ok: false,
+              book: mergedBook,
+              source: source,
+              failure: failure == PreflightFailureKind.loginRequired
+                  ? PreflightFailureKind.loginRequired
+                  : PreflightFailureKind.tocFailed,
+              reason: reason,
+            ),
+            source,
+            failure,
+            reason,
+            stopwatch,
+          );
+        }
       }
     }
 
@@ -429,49 +461,83 @@ class BookPreflightService {
       ),
     );
 
-    String content;
-    try {
-      content = await _service.getContent(
-        source,
-        bookWithTotals,
-        firstChapter,
-        cancelToken: cancelToken,
-      );
-    } catch (error) {
-      final failure = _failureFromError(error);
-      final reason = '${_preflightFailureLabel(failure)}${_errorSuffix(error)}';
-      await _quality.recordFailure(
-        source.bookSourceUrl,
-        reason: reason,
-        elapsedMs: stopwatch.elapsedMilliseconds,
-      );
-      return _withAttempt(
-        PreflightResult(
-          ok: false,
-          book: bookWithTotals,
-          source: source,
-          chapters: chapters,
-          firstChapter: firstChapter,
-          failure: _chapterFailure(failure),
+    String? content;
+    final cached = cachedFirstChapterContent;
+    if (cached != null && cached.trim().isNotEmpty) {
+      final record = await _quality.recordOf(source.bookSourceUrl);
+      if (!record.isDegraded) content = cached;
+    }
+    var usingCachedContent = content != null;
+    if (content == null) {
+      try {
+        content = await _service.getContent(
+          source,
+          bookWithTotals,
+          firstChapter,
+          cancelToken: cancelToken,
+        );
+      } catch (error) {
+        final failure = _failureFromError(error);
+        final reason =
+            '${_preflightFailureLabel(failure)}${_errorSuffix(error)}';
+        await _quality.recordFailure(
+          source.bookSourceUrl,
           reason: reason,
-        ),
-        source,
-        failure,
-        reason,
-        stopwatch,
-      );
+          elapsedMs: stopwatch.elapsedMilliseconds,
+        );
+        return _withAttempt(
+          PreflightResult(
+            ok: false,
+            book: bookWithTotals,
+            source: source,
+            chapters: chapters,
+            firstChapter: firstChapter,
+            failure: _chapterFailure(failure),
+            reason: reason,
+          ),
+          source,
+          failure,
+          reason,
+          stopwatch,
+        );
+      }
     }
 
-    final assessment = _detector.detect(
-      content,
+    var text = content;
+    var assessment = _detector.detect(
+      text,
       chapterTitle: firstChapter.title,
       chapterLooksLocked: firstChapter.isLocked,
     );
-    final unusableFailure = _assessContent(
-      content,
+    var unusableFailure = _assessContent(
+      text,
       assessment,
       bookKind: bookWithTotals.bookKind,
     );
+    if (unusableFailure != null && usingCachedContent) {
+      // 快取的正文不能用時，再向書源抓一次確認，不以舊快取判定可讀。
+      usingCachedContent = false;
+      try {
+        text = await _service.getContent(
+          source,
+          bookWithTotals,
+          firstChapter,
+          cancelToken: cancelToken,
+        );
+        assessment = _detector.detect(
+          text,
+          chapterTitle: firstChapter.title,
+          chapterLooksLocked: firstChapter.isLocked,
+        );
+        unusableFailure = _assessContent(
+          text,
+          assessment,
+          bookKind: bookWithTotals.bookKind,
+        );
+      } catch (_) {
+        // 重抓失敗時保留快取檢查的失敗原因。
+      }
+    }
     if (unusableFailure != null) {
       final reason = _contentFailureReason(unusableFailure, assessment);
       await _quality.recordFailure(
@@ -529,6 +595,9 @@ class BookPreflightService {
     bool allowFallback = true,
     bool allowDetailFailure = false,
     List<BookChapter> cachedChapters = const <BookChapter>[],
+    bool preferCachedDetail = false,
+    bool preferCachedToc = false,
+    String? cachedFirstChapterContent,
     CancelToken? cancelToken,
   }) async {
     if (book.isLocal) {
@@ -580,6 +649,9 @@ class BookPreflightService {
       cancelToken: cancelToken,
       allowDetailFailure: allowDetailFailure,
       cachedChapters: cachedChapters,
+      preferCachedDetail: preferCachedDetail,
+      preferCachedToc: preferCachedToc,
+      cachedFirstChapterContent: cachedFirstChapterContent,
     );
     if (first.ok || !allowFallback) return first;
 

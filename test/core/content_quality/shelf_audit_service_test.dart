@@ -1,4 +1,7 @@
 import 'package:dio/dio.dart';
+
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/content_quality/book_preflight_service.dart';
 import 'package:night_reader/core/content_quality/shelf_audit_report.dart';
@@ -9,6 +12,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 
 class _FakeBookDao extends Fake implements BookDao {
   _FakeBookDao(this.shelfBooks);
@@ -28,8 +32,41 @@ class _FakeBookDao extends Fake implements BookDao {
         wordCountInt: fields.wordCountInt.present
             ? fields.wordCountInt.value
             : null,
+        author: fields.author.present ? fields.author.value : null,
+        coverLocalPath: fields.coverLocalPath.present
+            ? fields.coverLocalPath.value
+            : null,
+        shelfStatus: fields.shelfStatus.present
+            ? fields.shelfStatus.value
+            : null,
       ),
     );
+  }
+}
+
+class _FakeCoverStorage extends Fake implements BookCoverStorageService {
+  bool failEnsure = false;
+  bool failStore = false;
+  int ensureCalls = 0;
+  int storeCalls = 0;
+
+  @override
+  Future<void> ensureBookCoverStored(Book book) async {
+    ensureCalls += 1;
+    if (failEnsure) throw StateError('download failed');
+    book.coverLocalPath = '/covers/${book.bookUrl.hashCode}.jpg';
+  }
+
+  @override
+  Future<void> storeEmbeddedCover(
+    Book book,
+    Uint8List bytes, {
+    String extension = '.jpg',
+  }) async {
+    storeCalls += 1;
+    if (failStore) throw StateError('store failed');
+    book.coverLocalPath =
+        '/covers/generated-${book.bookUrl.hashCode}$extension';
   }
 }
 
@@ -94,6 +131,7 @@ void main() {
   late _FakeSourceService sourceService;
   late _FakeBookDao bookDao;
   late MemoryShelfAuditStore store;
+  late _FakeCoverStorage coverStorage;
   late ShelfAuditService service;
 
   setUp(() {
@@ -104,8 +142,11 @@ void main() {
     );
     bookDao = _FakeBookDao([]);
     store = MemoryShelfAuditStore();
+    coverStorage = _FakeCoverStorage();
     service = ShelfAuditService(
       bookDao: bookDao,
+      coverStorage: coverStorage,
+      fallbackCoverBytes: (book) async => Uint8List.fromList([1, 2, 3]),
       sourceByUrl: (origin) async => origin == 's1' ? source : null,
       enabledSources: () async => [source],
       preflight: BookPreflightService(
@@ -185,6 +226,9 @@ void main() {
   });
 
   test('autoFix repairs title and fills metadata from detail', () async {
+    sourceService.contents['s1'] =
+        '這是一段可以正常閱讀的小說正文內容，長度足夠通過第一章檢查，'
+        '主角今天出發去冒險，遇見了許多有趣的事情，故事就這樣開始了。';
     sourceService.details['s1'] = _book('https://s1.test/book/1').copyWith(
       name: '原来我是仙道天骄',
       coverUrl: 'https://cover.test/1.jpg',
@@ -195,7 +239,9 @@ void main() {
     final outcome = await service.autoFix(book);
 
     expect(outcome.fixed, isTrue);
-    expect(bookDao.written.single.name, '原来我是仙道天骄');
-    expect(bookDao.written.single.coverUrl, 'https://cover.test/1.jpg');
+    expect(bookDao.written.isNotEmpty, isTrue);
+    expect(bookDao.written.last.name, '原来我是仙道天骄');
+    expect(bookDao.written.last.coverUrl, 'https://cover.test/1.jpg');
+    expect(bookDao.written.last.coverLocalPath, isNotEmpty);
   });
 }
