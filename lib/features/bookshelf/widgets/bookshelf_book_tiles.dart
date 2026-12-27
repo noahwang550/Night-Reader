@@ -927,18 +927,17 @@ class BookshelfGridTile extends StatelessWidget {
       (width - columnGap * (columns - 1)) / columns;
 
   /// 書名字級與行高，[heightFor] 依此推算兩行書名佔的高度。
-  static const double _titleFontSize = 12;
-  static const double _titleLineHeight = 1.3;
-  static const double _wordCountFontSize = 11;
-  static const double _wordCountLineHeight = 1.15;
-  static final TextStyle titleStyle = AppTextStyles.labelSm.copyWith(
+  static const double _titleFontSize = 11;
+  static const double _titleLineHeight = 1.25;
+  static const double _wordCountFontSize = 10;
+  static const double _wordCountLineHeight = 1.1;
+  static final TextStyle titleStyle = AppTextStyles.labelXs.copyWith(
     fontSize: _titleFontSize,
     fontWeight: FontWeight.w600,
     height: _titleLineHeight,
   );
-  static final TextStyle wordCountStyle = AppTextStyles.labelXs.copyWith(
+  static final TextStyle wordCountStyle = AppTextStyles.micro.copyWith(
     fontSize: _wordCountFontSize,
-    fontWeight: FontWeight.w500,
     height: _wordCountLineHeight,
   );
 
