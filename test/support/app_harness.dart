@@ -602,13 +602,13 @@ ReaderScrollPosition readerTextPosition(WidgetTester tester) {
   return view.controller!.position as ReaderScrollPosition;
 }
 
-/// 書中段的單頁距離，沿用閱讀器的重疊行數與目前字號。
+/// 書中段的單頁距離：視口快照翻頁整屏翻、不重複保留行，沿用目前字號。
 double readerPageDistance(WidgetTester tester) {
   final view = tester.widget<ReaderTextView>(find.byType(ReaderTextView));
   final style = view.runtime.state.layoutSpec.style;
   return pageTurnDistance(
     viewportHeight: readerTextPosition(tester).viewportDimension,
-    overlapLines: view.pageTurnOverlap,
+    overlapLines: 0,
     lineExtent: style.fontSize * style.effectiveLineHeight,
   )!;
 }
