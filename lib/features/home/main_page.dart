@@ -310,6 +310,7 @@ class _MainPageState extends State<MainPage>
     }
     _backTicker.dispose();
     _holdTimer?.cancel();
+    _prebuildStartTimer?.cancel();
     _disposeRetiring();
     final outgoing = _scene.outgoing;
     _scene.dispose();
@@ -376,10 +377,11 @@ class _MainPageState extends State<MainPage>
   /// 0029）。不用 [Priority.idle] 的閒置工作：只要畫面上還有動畫（別的
   /// 分頁的骨架呼吸）就一直輪不到，等這些工作的資料的骨架會永遠停著。
   ///
-  /// 要預先建好的分頁（[MainDestination.prebuild]）也在這時開始，和這串
-  /// 工作並行，不排在它們後面。
+  /// 要預先建好的分頁（[MainDestination.prebuild]）錯開到進場播完後
+  /// [AppMotion.prebuildStartDelay] 才開始，不和啟動尾段的背景工作擠在一起。
   void _onLaunchSettled() {
-    _startPrebuilds();
+    _prebuildStartTimer?.cancel();
+    _prebuildStartTimer = Timer(AppMotion.prebuildStartDelay, _startPrebuilds);
     unawaited(_startLaunchWork());
   }
 
@@ -452,12 +454,13 @@ class _MainPageState extends State<MainPage>
               switching: _switching,
               child: _KeepAliveWrapper(child: page),
             );
-            // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
-            return ValueListenableBuilder<int>(
-              valueListenable: _selection,
+            // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點；
+            // 聽每個分頁自己的 active，換頁時只有進出的兩頁重建。
+            return ValueListenableBuilder<bool>(
+              valueListenable: _tabActives[index],
               child: kept,
-              builder: (_, selected, child) =>
-                  ExcludeFocus(excluding: index != selected, child: child!),
+              builder: (_, active, child) =>
+                  ExcludeFocus(excluding: !active, child: child!),
             );
           }),
         ),
@@ -573,7 +576,7 @@ class _MainPageState extends State<MainPage>
     );
     // 開 App 的進場只在真正的主頁面播（ADR 0025）。
     return _WhenRouteCurrent(
-      onCurrent: _buildAwaitingWhenUncovered,
+      onCurrent: _onRouteCurrent,
       child: widget.destinations == null
           ? LaunchEntrance(
               onFinished: _onLaunchSettled,
@@ -667,6 +670,14 @@ class _MainPageState extends State<MainPage>
   /// 等各個要預先建的分頁讀好資料（[MainDestination.prebuild]），再在畫面
   /// 靜止時建好。
   void _startPrebuilds() {
+    if (_prebuildStarted || _prebuildPending) return;
+    final route = pageRouteOf(context);
+    if (route != null && !route.isCurrent) {
+      // 被閱讀器等上層頁面蓋住：等回到主頁、轉場播完再重新計時。
+      _prebuildPending = true;
+      return;
+    }
+    _prebuildStarted = true;
     for (var index = 0; index < _destinations.length; index++) {
       final ready = _destinations[index].prebuild;
       if (ready == null || _visited.contains(index)) continue;
@@ -729,6 +740,25 @@ class _MainPageState extends State<MainPage>
     binding
       ..addPostFrameCallback(check)
       ..ensureVisualUpdate();
+  }
+
+  /// 上層頁面或面板移走後，預建若曾因此等待，等轉場播完再隔
+  /// [AppMotion.prebuildStartDelay] 才開始，不擠在返回動畫尾段。
+  void _onRouteCurrent() {
+    if (_prebuildPending) {
+      _prebuildPending = false;
+      unawaited(
+        TransitionSettled.uncovered(context).then((_) {
+          if (!mounted || _prebuildStarted) return;
+          _prebuildStartTimer?.cancel();
+          _prebuildStartTimer = Timer(
+            AppMotion.prebuildStartDelay,
+            _startPrebuilds,
+          );
+        }),
+      );
+    }
+    _buildAwaitingWhenUncovered();
   }
 
   /// 上面的頁、面板或對話框移走了：返回的轉場播完才算露出來。
@@ -888,6 +918,11 @@ class _MainPageState extends State<MainPage>
 
   /// [_switchTo] 停在起點的計時器。
   Timer? _holdTimer;
+
+  /// 開 App 進場播完後等畫面站穩才開始預建其他分頁。
+  Timer? _prebuildStartTimer;
+  bool _prebuildPending = false;
+  bool _prebuildStarted = false;
 
   /// 收尾後暫時握著的舊頁快照：讓收尾那一幀卸下 [RawImage] 時只降參考計數，
   /// 不在那一幀的 `FINALIZE TREE` 裡同步釋放整張畫面的點陣圖；等畫面靜止
