@@ -14,6 +14,7 @@ import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
 import 'package:provider/provider.dart';
 
@@ -30,6 +31,17 @@ void main() {
       await seedSiteSource();
     });
     await pumpApp(tester);
+    // 預先建分頁錯開到進場播完後 [AppMotion.prebuildStartDelay] 才開始。
+    await tester.pump(AppMotion.prebuildStartDelay);
+    for (var i = 0; i < 100; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (find.byType(ExplorePage, skipOffstage: false).evaluate().isNotEmpty) {
+        break;
+      }
+    }
+
+    await settle(tester, const Duration(milliseconds: 300));
 
     // 建好了、不在畫面上；是書源清單，不是骨架；動畫停著。
     final explore = find.byType(ExplorePage, skipOffstage: false);

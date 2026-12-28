@@ -270,6 +270,57 @@ class ExploreProvider extends ChangeNotifier {
     return saved;
   }
 
+  /// 上次通知監聽者時的載入狀態與書源快照；重讀到一模一樣的書源時不重畫。
+  bool? _lastNotifiedLoading;
+  String? _lastNotifiedLoadError;
+  String? _lastSourceSnapshotKey;
+
+  @override
+  void notifyListeners() {
+    _lastNotifiedLoading = _isLoadingSources;
+    _lastNotifiedLoadError = _sourceLoadError;
+    super.notifyListeners();
+  }
+
+  /// 發現頁看得到的書源欄位；檢查時間與回應時間變了不算畫面變動。
+  String _sourceSnapshotKey(List<BookSource> sources) {
+    final key = StringBuffer();
+    for (final source in sources) {
+      key
+        ..write(source.bookSourceUrl)
+        ..write('\u0000')
+        ..write(source.bookSourceName)
+        ..write('\u0000')
+        ..write(source.bookSourceGroup)
+        ..write('\u0000')
+        ..write(source.bookSourceType)
+        ..write('\u0000')
+        ..write(source.bookSourceComment)
+        ..write('\u0000')
+        ..write(source.loginUrl)
+        ..write('\u0000')
+        ..write(source.bookUrlPattern)
+        ..write('\u0000')
+        ..write(source.customOrder)
+        ..write('\u0000')
+        ..write(source.weight)
+        ..write('\u0000')
+        ..write(source.enabled)
+        ..write('\u0000')
+        ..write(source.enabledExplore)
+        ..write('\u0000')
+        ..write(source.enabledCookieJar)
+        ..write('\u0000')
+        ..write(source.concurrentRate)
+        ..write('\u0000')
+        ..write(source.exploreUrl)
+        ..write('\u0000')
+        ..write(source.searchUrl)
+        ..write('\n');
+    }
+    return key.toString();
+  }
+
   void _bindSources() {
     _sourceSubscription = _sourceDao.watchDiscoveryPart().listen(
       (sources) {
@@ -309,6 +360,13 @@ class ExploreProvider extends ChangeNotifier {
   }
 
   void _reloadFromSnapshot(List<BookSource> sources) {
+    final snapshotKey = _sourceSnapshotKey(sources);
+    if (snapshotKey == _lastSourceSnapshotKey &&
+        _isLoadingSources == _lastNotifiedLoading &&
+        _sourceLoadError == _lastNotifiedLoadError) {
+      return;
+    }
+    _lastSourceSnapshotKey = snapshotKey;
     final expandedSource =
         _expandedIndex >= 0 && _expandedIndex < _filteredSources.length
         ? _filteredSources[_expandedIndex]

@@ -307,6 +307,10 @@ class AppMotion {
   /// 放開。
   static const Duration stillGap = Duration(milliseconds: 100);
 
+  /// 開 App 進場播完後先隔這麼久才預建其他分頁：讓啟動尾段與背景工作錯開，
+  /// 不在剛換成書架的那幾十幀集中建發現頁。
+  static const Duration prebuildStartDelay = Duration(milliseconds: 1500);
+
   // ─── 動畫中不回收記憶體 ─────────────────────────────────────────────
   // 有動畫在播（或手指拖著畫面在動）時，Dart 先不做舊生區的記憶體回收，靜止後
   // 才補做，回收的一次停頓就不會落在動畫裡（`AnimationLatency`，ADR 0036）。
