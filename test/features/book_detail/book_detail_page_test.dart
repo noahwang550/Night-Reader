@@ -26,6 +26,7 @@ import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -898,5 +899,52 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
     expect(find.text('刷新封面'), findsOneWidget);
+  });
+
+  testWidgets('資訊卡收斂：分類列帶狀態與字數副標，最新章節放副標不擠右欄', (tester) async {
+    final book = bookWith()
+      ..originName = '測試書源'
+      ..kind = '仙俠、連載'
+      ..wordCount = '128.6萬字'
+      ..latestChapterTitle = '第120章 書頁之間（120）';
+    await pumpDetail(tester, book);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('分類'), findsOneWidget);
+    expect(find.text('仙俠、連載'), findsOneWidget);
+    expect(find.text('連載中 · 128.6萬字'), findsOneWidget);
+    expect(find.text('狀態'), findsNothing);
+    expect(find.text('字數'), findsNothing);
+    expect(find.text('最新章節'), findsOneWidget);
+    expect(find.text('第120章 書頁之間（120）'), findsOneWidget);
+    for (final label in ['來源', '分類', '最新章節']) {
+      final row = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(GroupedRow),
+      );
+      expect(
+        tester.getSize(row).height,
+        greaterThanOrEqualTo(44),
+        reason: label,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('沒有分類時狀態與字數仍在同一列，最新章節副標最多兩行', (tester) async {
+    final book = bookWith()
+      ..originName = '測試書源'
+      ..wordCount = '3.2千字'
+      ..latestChapterTitle = '第一卷 ${'很長的章節名稱' * 8}';
+    await pumpDetail(tester, book);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text('分類'), findsNothing);
+    expect(find.text('狀態'), findsOneWidget);
+    expect(find.textContaining('3.2千字'), findsOneWidget);
+    expect(find.text('最新章節'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
