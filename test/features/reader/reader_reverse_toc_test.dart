@@ -69,7 +69,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('本地書照檔案的順序，「反轉目錄」灰掉', (tester) async {
+  testWidgets('本地書照檔案的順序，「更多」不列反轉目錄', (tester) async {
     setUpPhone(tester);
     final dir = Directory.systemTemp.createTempSync('reverse_toc');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -94,7 +94,7 @@ void main() {
       await showReaderMenu(tester);
 
       await openReaderMore(tester);
-      expect(_row(tester, '反轉目錄').enabled, isFalse);
+      expect(find.text('反轉目錄'), findsNothing);
       await tearDownApp(tester);
     } finally {
       await tester.runAsync(LocalBookService().closeOpenFile);

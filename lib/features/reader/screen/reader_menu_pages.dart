@@ -92,67 +92,64 @@ final class ReaderMenuPages {
       _lookingUpMore = false;
     }
     if (!_mounted()) return;
+    // Phase 2（ADR 0059 更新的例外）：這本書用不到的項目不畫，選單只列
+    // 目前能做的事；本地書、非 TXT 與沒有登入書源的項目各自省略。
     final action = await showAppActionSheet<_ReaderMoreAction>(
       context: _context(),
-      // 本地書與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
       actions: [
-        AppSheetAction(
-          label: '書籤',
-          icon: Icons.bookmark_add_outlined,
-          value: _ReaderMoreAction.bookmark,
-          enabled: _host.bookmarks.available,
-        ),
-        AppSheetAction(
-          label: '換源',
-          icon: Icons.swap_horiz_rounded,
-          value: _ReaderMoreAction.changeSource,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '單章借源',
-          icon: Icons.content_paste_go_rounded,
-          value: _ReaderMoreAction.borrowChapter,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '重新取得本章',
-          icon: Icons.refresh_rounded,
-          value: _ReaderMoreAction.refetchChapter,
-          enabled: !isLocal,
-        ),
-        AppSheetAction(
-          label: '檢查本章正文',
-          icon: Icons.fact_check_outlined,
-          value: _ReaderMoreAction.recheckChapter,
-          enabled: !isLocal,
-        ),
+        if (_host.bookmarks.available)
+          AppSheetAction(
+            label: '書籤',
+            icon: Icons.bookmark_add_outlined,
+            value: _ReaderMoreAction.bookmark,
+          ),
+        if (!isLocal) ...[
+          AppSheetAction(
+            label: '換源',
+            icon: Icons.swap_horiz_rounded,
+            value: _ReaderMoreAction.changeSource,
+          ),
+          AppSheetAction(
+            label: '單章借源',
+            icon: Icons.content_paste_go_rounded,
+            value: _ReaderMoreAction.borrowChapter,
+          ),
+          AppSheetAction(
+            label: '重新取得本章',
+            icon: Icons.refresh_rounded,
+            value: _ReaderMoreAction.refetchChapter,
+          ),
+          AppSheetAction(
+            label: '檢查本章正文',
+            icon: Icons.fact_check_outlined,
+            value: _ReaderMoreAction.recheckChapter,
+          ),
+        ],
         AppSheetAction(
           label: '重新分段',
           icon: Icons.wrap_text_rounded,
           value: _ReaderMoreAction.reSegment,
           selected: _host.book.getReSegment(),
         ),
-        // 本地書的目錄照檔案的順序，灰掉。
-        AppSheetAction(
-          label: '反轉目錄',
-          icon: Icons.swap_vert_rounded,
-          value: _ReaderMoreAction.reverseToc,
-          enabled: !isLocal,
-          selected: _host.book.getReverseToc(),
-        ),
-        // 只有本地 TXT 有編碼可改；EPUB 與網路書灰掉。
-        AppSheetAction(
-          label: '設定編碼',
-          icon: Icons.text_fields_rounded,
-          value: _ReaderMoreAction.charset,
-          enabled: _isLocalTxt,
-        ),
-        AppSheetAction(
-          label: '登入',
-          icon: Icons.login_rounded,
-          value: _ReaderMoreAction.login,
-          enabled: loginSource != null,
-        ),
+        if (!isLocal)
+          AppSheetAction(
+            label: '反轉目錄',
+            icon: Icons.swap_vert_rounded,
+            value: _ReaderMoreAction.reverseToc,
+            selected: _host.book.getReverseToc(),
+          ),
+        if (_isLocalTxt)
+          AppSheetAction(
+            label: '設定編碼',
+            icon: Icons.text_fields_rounded,
+            value: _ReaderMoreAction.charset,
+          ),
+        if (loginSource != null)
+          AppSheetAction(
+            label: '登入',
+            icon: Icons.login_rounded,
+            value: _ReaderMoreAction.login,
+          ),
         AppSheetAction(
           label: '閱讀狀態',
           icon: Icons.checklist_rounded,

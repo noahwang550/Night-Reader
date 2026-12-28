@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -84,10 +86,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 「整理」→「分組」。
+  /// 「整理」→「分類」分頁。
   Future<void> openGroupsMenu(WidgetTester tester) async {
     await openArrange(tester);
-    await tester.tap(find.text('分組'));
+    await tester.tap(find.text('分類').first);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapSheet(WidgetTester tester, String label) async {
+    final finder = find.text(label).last;
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeSheet(WidgetTester tester) async {
+    Navigator.of(tester.element(find.byType(AppBottomSheet))).pop();
     await tester.pumpAndSettle();
   }
 
@@ -393,7 +408,7 @@ void main() {
     ]);
   });
 
-  testWidgets('整理直接切換常用排序，保留分組與類別，完整選單仍可選其他排序', (tester) async {
+  testWidgets('分類分頁列出所有排序，選一種就收起並保留分組與類別', (tester) async {
     await setUpShelf([book('小說甲', group: 1), book('漫畫乙', type: 2, group: 1)]);
     await provider.createGroup('待讀');
     provider.setGroupFilter(1);
@@ -406,20 +421,14 @@ void main() {
       BookshelfSortMode.recentRead,
       BookshelfSortMode.author,
     ]) {
-      await openArrange(tester);
-      if (mode == BookshelfSortMode.author) {
-        expect(find.text(mode.label), findsNothing);
-        await tester.tap(find.text('排序與篩選'));
-        await tester.pumpAndSettle();
-        for (final choice in BookshelfSortMode.values) {
-          expect(find.text(choice.label), findsOneWidget);
-        }
+      await openGroupsMenu(tester);
+      for (final choice in BookshelfSortMode.values) {
+        expect(find.text(choice.label), findsOneWidget);
       }
-      await tester.tap(find.text(mode.label));
-      await tester.pump();
+      await tapSheet(tester, mode.label);
       await tester.pump(AppMotion.viewSwitchWait);
       await tester.pumpAndSettle();
-      expect(find.text('排序與篩選'), findsNothing);
+      expect(find.text('布局'), findsNothing);
       expect(provider.sortMode, mode);
       expect(provider.activeGroupId, 1);
       expect(provider.activeKindFilter, BookSourceKind.comic);
@@ -427,7 +436,7 @@ void main() {
     }
   });
 
-  testWidgets('捷徑同字級、選中加粗、勾號跟在字後，點分組和全部只換顯示範圍', (tester) async {
+  testWidgets('分類分頁直接選分組和全部，選了就收起並只換顯示範圍', (tester) async {
     await setUpShelf([
       book('小說甲', group: 1),
       book('漫畫乙', type: 2, group: 1),
@@ -436,64 +445,29 @@ void main() {
     await provider.createGroup('武俠');
     provider.setKindFilter(BookSourceKind.comic);
     await pumpShelf(tester);
-    await openArrange(tester);
+    await openGroupsMenu(tester);
 
-    TextStyle style(String s) => tester.widget<Text>(find.text(s)).style!;
-    final left = tester.getTopLeft(find.text('網格')).dx;
-    for (final label in ['列表', '排序與篩選', '最近閱讀', '分組', '全部', '選取']) {
-      expect(tester.getTopLeft(find.text(label)).dx, left, reason: label);
-    }
-    for (final label in ['最近閱讀', '更新時間', '書名', '全部', '武俠']) {
-      expect(style(label).fontSize, style('分組').fontSize);
-    }
-    expect(style('最近閱讀').fontWeight, FontWeight.w700);
-    expect(style('全部').fontWeight, FontWeight.w700);
-    expect(style('武俠').fontWeight, FontWeight.w400);
-    final view = find.text(provider.isGridView ? '網格' : '列表');
-    final check = find.descendant(
-      of: find.ancestor(of: view, matching: find.byType(PressInk)),
-      matching: find.byIcon(Icons.check_rounded),
+    expect(find.text('武俠'), findsOneWidget);
+    expect(find.text('全部分組'), findsOneWidget);
+    expect(find.text('管理分組'), findsOneWidget);
+
+    await tapSheet(tester, '武俠');
+    expect(find.text('布局'), findsNothing);
+    expect(provider.activeGroupId, 1);
+    expect(provider.shownBooks.single.name, '漫畫乙');
+    await openGroupsMenu(tester);
+    final groupRow = find.ancestor(
+      of: find.text('武俠'),
+      matching: find.byType(PressInk),
     );
     expect(
-      tester.getTopLeft(check).dx,
-      greaterThan(tester.getTopRight(view).dx),
+      find.descendant(of: groupRow, matching: find.byIcon(Icons.check_rounded)),
+      findsOneWidget,
     );
-
-    await tester.tap(find.text('武俠'));
-    await tester.pumpAndSettle();
-    expect(find.text('分組'), findsNothing);
-    expect(provider.shownBooks.single.name, '漫畫乙');
-    await openArrange(tester);
-    expect(style('武俠').fontWeight, FontWeight.w700);
-    expect(style('全部').fontWeight, FontWeight.w400);
-    await tester.tap(find.text('全部'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '全部分組');
     expect(provider.activeGroupId, isNull);
     expect(provider.activeKindFilter, BookSourceKind.comic);
     expect(provider.shownBooks, hasLength(2));
-  });
-
-  testWidgets('分組左右翻頁不會選取，「全部」不動，重開定位到所選分組', (tester) async {
-    await setUpShelf([book('甲', group: 8)]);
-    for (final name in ['武俠', '待讀', '推理', '睡前讀物', '奇幻', '歷史']) {
-      await provider.createGroup(name);
-    }
-    await pumpShelf(tester);
-    await openArrange(tester);
-    final all = tester.getCenter(find.text('全部'));
-    await tester.drag(find.text('推理'), const Offset(-155, 0));
-    await tester.pumpAndSettle();
-    expect(tester.getCenter(find.text('全部')), all);
-    expect(provider.activeGroupId, isNull);
-    await tester.tap(find.text('睡前讀物'));
-    await tester.pumpAndSettle();
-    expect(provider.activeGroupId, 8);
-    await openArrange(tester);
-    expect(find.text('睡前讀物').hitTestable(), findsOneWidget);
-    await tester.drag(find.text('睡前讀物'), const Offset(155, 0));
-    await tester.pumpAndSettle();
-    expect(find.text('武俠').hitTestable(), findsOneWidget);
-    expect(provider.activeGroupId, 8);
   });
 
   testWidgets('小螢幕與放大字級仍能選超長分組及捲到選單末尾', (tester) async {
@@ -507,16 +481,24 @@ void main() {
     await provider.createGroup(name);
     await provider.createGroup('待讀');
     await pumpShelf(tester);
-    await openArrange(tester);
-    await tester.drag(find.byType(ListView).last, const Offset(0, -260));
+    await openGroupsMenu(tester);
+    await tester.scrollUntilVisible(
+      find.bySemanticsLabel(name),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel(name));
     await tester.pumpAndSettle();
     expect(provider.activeGroupId, 1);
-    await openArrange(tester);
-    await tester.drag(find.byType(ListView).last, const Offset(0, -260));
+    await openGroupsMenu(tester);
+    await tester.scrollUntilVisible(
+      find.text('管理分組'),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.pumpAndSettle();
-    expect(find.text('匯出書架').hitTestable(), findsOneWidget);
+    expect(find.text('管理分組').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -532,22 +514,19 @@ void main() {
     expect(find.text('丙'), findsOneWidget);
 
     await openGroupsMenu(tester);
-    await tester.tap(find.text('武俠'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '武俠');
     expect(provider.activeGroupId, 1);
     expect(find.text('甲'), findsOneWidget);
     expect(find.text('乙'), findsNothing);
     expect(find.text('丙'), findsNothing);
 
     await openGroupsMenu(tester);
-    await tester.tap(find.text('科幻'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '科幻');
     expect(find.text('乙'), findsOneWidget);
     expect(find.text('甲'), findsNothing);
 
     await openGroupsMenu(tester);
-    await tester.tap(find.text('全部'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '全部分組');
     expect(provider.activeGroupId, isNull);
     expect(find.text('甲'), findsOneWidget);
     expect(find.text('乙'), findsOneWidget);
@@ -587,8 +566,13 @@ void main() {
     expect(find.text('全部'), findsNothing);
     expect(find.byType(BookshelfPage), findsOneWidget);
     await openArrange(tester);
-    expect(find.text('全部'), findsNothing);
-    expect(find.text('分組'), findsOneWidget);
+    expect(find.text('網格'), findsOneWidget);
+    expect(find.text('全部分組'), findsNothing);
+    expect(find.text('分組'), findsNothing);
+    expect(find.text('最近閱讀'), findsNothing);
+    await tester.tap(find.text('分類').first);
+    await tester.pumpAndSettle();
+    expect(find.text('全部分組'), findsOneWidget);
     expect(find.text('最近閱讀'), findsOneWidget);
   });
 
@@ -609,8 +593,7 @@ void main() {
     expect(provider.groups.map((group) => group.groupName), ['連載']);
     await openGroupsMenu(tester);
     expect(find.text('連載'), findsOneWidget);
-    await tester.tap(find.text('連載'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '連載');
     expect(find.text('連載中'), findsWidgets);
     expect(find.text('完結'), findsNothing);
   });
@@ -620,8 +603,7 @@ void main() {
     await pumpShelf(tester);
 
     await openGroupsMenu(tester);
-    await tester.tap(find.text('管理分組'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '管理分組');
     expect(find.text('書架分組'), findsOneWidget);
 
     await tester.tap(find.text('新增分組'));
@@ -659,8 +641,7 @@ void main() {
     await pumpShelf(tester);
 
     await openGroupsMenu(tester);
-    await tester.tap(find.text('管理分組'));
-    await tester.pumpAndSettle();
+    await tapSheet(tester, '管理分組');
     await tester.tap(find.text('新增分組'));
     await tester.pumpAndSettle();
 
@@ -714,8 +695,7 @@ void main() {
     await pumpShelf(tester);
     await openGroupsMenu(tester);
     for (final label in ['管理分組', '武俠', '刪除分組', '刪除']) {
-      await tester.tap(find.text(label).last);
-      await tester.pumpAndSettle();
+      await tapSheet(tester, label);
     }
     expect(provider.groups.single.groupName, '待讀');
     // 面板底下的書架也有一份，只有畫在面板上面的那份點得到。
@@ -825,5 +805,84 @@ void main() {
     expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 3);
     expect((await bookDao.getByUrl(book('乙').bookUrl))!.group, 2);
     expect((await bookDao.getByUrl(book('丙').bookUrl))!.group, 0);
+  });
+
+  testWidgets('整理面板分成三個分頁，分頁鈕與列都有 44 高，更多分頁的動作都在', (tester) async {
+    await setUpShelf([book('甲')]);
+    await pumpShelf(tester);
+    await openArrange(tester);
+    expect(find.text('布局'), findsOneWidget);
+    expect(find.text('分類'), findsWidgets);
+    expect(find.text('更多'), findsOneWidget);
+    expect(find.text('網格'), findsOneWidget);
+    expect(find.text('列表'), findsOneWidget);
+    expect(find.text('統一封面'), findsOneWidget);
+    expect(find.text('列表併成一面'), findsOneWidget);
+
+    final segmented = find.byWidgetPredicate(
+      (widget) => widget is GlassSegmented,
+    );
+    expect(segmented, findsOneWidget);
+    final rect = tester.getRect(segmented);
+    // 軌道 36 高，點軌道外 2 仍在 44 的觸控範圍內就切到「分類」。
+    await tester.tapAt(Offset(rect.left + rect.width / 2, rect.top - 2));
+    await tester.pumpAndSettle();
+    expect(find.text('最近閱讀'), findsOneWidget);
+    expect(
+      tester
+          .getSize(
+            find.ancestor(
+              of: find.text('最近閱讀'),
+              matching: find.byType(GroupedRow),
+            ),
+          )
+          .height,
+      greaterThanOrEqualTo(44),
+    );
+
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    for (final label in ['書架檢查', '選取', '匯出書架']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+      expect(
+        tester
+            .getSize(
+              find.ancestor(
+                of: find.text(label),
+                matching: find.byType(GroupedRow),
+              ),
+            )
+            .height,
+        greaterThanOrEqualTo(44),
+        reason: label,
+      );
+    }
+    await closeSheet(tester);
+  });
+
+  testWidgets('書架沒有書時更多分頁的書架檢查與選取灰掉，匯出書架仍可按', (tester) async {
+    await setUpShelf([]);
+    await pumpShelf(tester);
+    await openArrange(tester);
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+
+    bool enabled(String label) =>
+        tester
+            .widget<PressInk>(
+              find.ancestor(
+                of: find.text(label),
+                matching: find.byType(PressInk),
+              ),
+            )
+            .onTap !=
+        null;
+    expect(enabled('書架檢查'), isFalse);
+    expect(enabled('選取'), isFalse);
+    expect(enabled('匯出書架'), isTrue);
+    await closeSheet(tester);
+    // 空書架才會查書源，漂移串流取消的零延遲計時器要在測試結束前跑完。
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

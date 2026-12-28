@@ -194,7 +194,7 @@ Future<void> _openToc(WidgetTester tester) async {
   await settle(tester, const Duration(milliseconds: 1200));
 }
 
-/// 選單的「排版」，面板開好（字號、行高、邊距都在上面）。
+/// 選單的「排版」，面板開好（主題、字號、翻頁都在上面）。
 Future<void> _openTypography(WidgetTester tester) async {
   await _openMenu(tester);
   await tester.tap(find.text('排版'));
@@ -227,7 +227,6 @@ Future<void> _tapOnShelf(WidgetTester tester, String name) async {
 Finder _stepUp(String label) => _stepButton(label, Icons.add_rounded);
 
 /// 同一列裡的「減」鈕。
-Finder _stepDown(String label) => _stepButton(label, Icons.remove_rounded);
 
 Finder _stepButton(String label, IconData icon) => find.descendant(
   of: find.ancestor(of: find.text(label), matching: find.byType(Row)).first,
@@ -309,11 +308,6 @@ final scenarios = <String, _Scenario>{
   'font-a': _Scenario(
     '閱讀中加大字號（A 組欄位）',
     (t) => t.tap(_stepUp('字號')),
-    before: _openTypography,
-  ),
-  'margin-a': _Scenario(
-    '閱讀中減少每行字數，兩側留白變寬（A 組欄位）',
-    (t) => t.tap(_stepDown('每行字數')),
     before: _openTypography,
   ),
   'new-a': _Scenario('剛加入書架、從沒讀過的書（A 組欄位）', (t) => _tapOnShelf(t, _newBook)),

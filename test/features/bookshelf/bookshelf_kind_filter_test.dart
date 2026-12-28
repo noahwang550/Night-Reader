@@ -42,11 +42,13 @@ void main() {
     await pumpBookshelf(tester, provider);
   }
 
-  /// 篩選在「整理」的第二層「排序與篩選」裡。
+  /// 篩選在「整理」的「分類」分頁裡。
   Future<void> openMenu(WidgetTester tester) async {
     await tester.tap(find.byTooltip('整理'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('排序與篩選'));
+    await tester.tap(find.text('分類').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('全部類型'));
     await tester.pumpAndSettle();
   }
 
@@ -64,7 +66,7 @@ void main() {
   testWidgets('書架上只有一種書時篩選還在，各類灰掉（ADR 0059）', (tester) async {
     await pumpShelf(tester, [_book('甲', 0), _book('乙', 0)]);
     await openMenu(tester);
-    expect(enabled(tester, '全部'), isTrue);
+    expect(enabled(tester, '全部類型'), isTrue);
     expect(enabled(tester, '小說'), isFalse);
     expect(enabled(tester, '漫畫'), isFalse);
     expect(enabled(tester, '有聲書'), isFalse);
@@ -91,7 +93,7 @@ void main() {
     expect(find.text('小說甲'), findsNothing);
 
     await openMenu(tester);
-    await tester.tap(find.text('全部'));
+    await tester.tap(find.text('全部類型'));
     await tester.pumpAndSettle();
     expect(find.text('小說甲'), findsOneWidget);
     expect(find.text('漫畫乙'), findsOneWidget);
