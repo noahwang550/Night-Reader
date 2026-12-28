@@ -66,7 +66,7 @@ class SettingsPage extends StatelessWidget {
               GroupedRow(
                 leading: const GroupedIconTile(
                   Icons.palette_outlined,
-                  tint: AppTint.aubergine,
+                  tint: AppTint.azurite,
                 ),
                 title: '外觀與主題',
                 onTap: () => _push(context, const AppearanceSettingsPage()),
@@ -101,8 +101,8 @@ class SettingsPage extends StatelessWidget {
               ),
               GroupedRow(
                 leading: const GroupedIconTile(
-                  Icons.auto_fix_high_outlined,
-                  tint: AppTint.azurite,
+                  Icons.auto_awesome_outlined,
+                  tint: AppTint.aubergine,
                 ),
                 title: 'AI 服務',
                 onTap: () => _push(context, const AiRepairSettingsPage()),

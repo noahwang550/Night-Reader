@@ -74,6 +74,7 @@ final _usualLooks = [
   if (heavyTests || _shotsPath != null) ...const [
     _Look('手機', Size(412, 915), largestTextScale),
     _Look('平板', Size(800, 1280), largestTextScale),
+    _Look('橫向平板', Size(1280, 800), largestTextScale),
     _Look('窄手機一般字級整頁', Size(360, 4000), 1),
   ],
   // 只拍圖：一般字級的外觀沒有變，和修改前的圖比。

@@ -53,7 +53,7 @@ class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
   );
 }
 
-/// 書籍資訊分組：來源（含書源狀態）、分類、連載狀態、字數、最新章節。
+/// 書籍資訊分組：來源（含書源狀態）、分類（副標連載狀態與字數）、最新章節（副標）。
 class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   final Book book;
 
@@ -108,8 +108,14 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final kind = StringUtils.kindLabels(context.zh(book.kind ?? '')).join('、');
-    final status = BookStatusInference.statusOf(book).label;
-    final wordCount = StringUtils.displayWordCount(book.wordCount, book.kind);
+    final status = context.ui(BookStatusInference.statusOf(book).label);
+    final wordCount = context.ui(
+      StringUtils.displayWordCount(book.wordCount, book.kind),
+    );
+    final meta = [
+      if (status.isNotEmpty) status,
+      if (wordCount.isNotEmpty) wordCount,
+    ].join(' · ');
     final latest = context.zh(book.latestChapterTitle ?? '').trim();
     return GroupedSection(
       children: [
@@ -122,12 +128,25 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
           showChevron: !book.isLocal,
           onTap: book.isLocal ? null : onShowSourceOptions,
         ),
+        // 短的中繼資料收成一列：分類在右邊，狀態與字數排在下面的副標；
+        // 沒有分類時才把狀態與字數放在右邊。
         if (kind.isNotEmpty)
-          GroupedRow(title: '分類', value: kind, translateValue: false),
-        GroupedRow(title: '狀態', value: status),
-        if (wordCount.isNotEmpty) GroupedRow(title: '字數', value: wordCount),
+          GroupedRow(
+            title: '分類',
+            value: kind,
+            translateValue: false,
+            subtitle: meta.isEmpty ? null : meta,
+            translateSubtitle: false,
+          )
+        else if (meta.isNotEmpty)
+          GroupedRow(title: '狀態', value: meta, translateValue: false),
         if (latest.isNotEmpty)
-          GroupedRow(title: '最新章節', value: latest, translateValue: false),
+          GroupedRow(
+            title: '最新章節',
+            subtitle: latest,
+            translateSubtitle: false,
+            maxSubtitleLines: 2,
+          ),
       ],
     );
   }
