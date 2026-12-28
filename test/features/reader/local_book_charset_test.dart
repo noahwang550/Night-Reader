@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -88,6 +86,8 @@ void main() {
 
     await openReaderMore(tester);
     expect(find.text('設定編碼'), findsOneWidget);
+    expect(find.text('換源'), findsNothing);
+    expect(find.text('反轉目錄'), findsNothing);
     await tester.tap(find.text('設定編碼'));
     await settle(tester, const Duration(milliseconds: 600));
     for (final label in [
@@ -162,7 +162,7 @@ void main() {
     await tearDownApp(tester);
   });
 
-  testWidgets('網路書的「更多」：設定編碼留在原位灰著，按了沒反應', (tester) async {
+  testWidgets('網路書的「更多」：用不到的設定編碼不列（ADR 0059 第二階段例外）', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -173,23 +173,9 @@ void main() {
     await showReaderMenu(tester);
 
     await openReaderMore(tester);
-    final row = find.text('設定編碼');
-    await tester.scrollUntilVisible(
-      row,
-      100,
-      scrollable: find.byType(Scrollable).last,
-    );
-    expect(
-      tester
-          .widget<GroupedRow>(
-            find.ancestor(of: row, matching: find.byType(GroupedRow)).first,
-          )
-          .enabled,
-      isFalse,
-    );
-    await tester.tap(row);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(row, findsOneWidget, reason: '灰著的列不收起選單');
+    expect(find.text('設定編碼'), findsNothing);
+    expect(find.text('換源'), findsOneWidget);
+    expect(find.text('反轉目錄'), findsOneWidget);
 
     // 關掉 App，讓它留下的資料庫串流與計時器在測試裡收乾淨。
     await tearDownApp(tester);

@@ -168,7 +168,6 @@
     "第一輪 點「排版」→面板滑入、選單滑出": {"rebuilt": 70, "painted": 468, "laidOut": 144},
     "第一輪 面板裡字號 +0.5→正文重排、紙掀開": {"rebuilt": 327, "painted": 527, "laidOut": 107},
     "第一輪 面板裡字號 −0.5→正文重排、紙掀開": {"rebuilt": 327, "painted": 524, "laidOut": 107},
-    "第一輪 面板裡行高 +0.1→正文重排、紙掀開": {"rebuilt": 327, "painted": 527, "laidOut": 94},
     "第一輪 關面板→選單滑回": {"rebuilt": 58, "painted": 438, "laidOut": 11},
     "第一輪 點「朗讀」→面板滑入、選單滑出": {"rebuilt": 127, "painted": 498, "laidOut": 178},
     "第一輪 朗讀面板步進語速": {"static": "點下去後畫面只換一次、沒有動畫"},
@@ -190,7 +189,6 @@
     "第二輪 點「排版」→面板滑入、選單滑出": {"rebuilt": 70, "painted": 468, "laidOut": 144},
     "第二輪 面板裡字號 +0.5→正文重排、紙掀開": {"rebuilt": 327, "painted": 522, "laidOut": 107},
     "第二輪 面板裡字號 −0.5→正文重排、紙掀開": {"rebuilt": 327, "painted": 522, "laidOut": 107},
-    "第二輪 面板裡行高 +0.1→正文重排、紙掀開": {"rebuilt": 327, "painted": 522, "laidOut": 94},
     "第二輪 關面板→選單滑回": {"rebuilt": 58, "painted": 438, "laidOut": 11},
     "第二輪 點「朗讀」→面板滑入、選單滑出": {"rebuilt": 127, "painted": 498, "laidOut": 178},
     "第二輪 朗讀面板步進語速": {"static": "點下去後畫面只換一次、沒有動畫"},
@@ -210,11 +208,11 @@
   "reading preferences pushed from the reader": {
     "第一輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第一輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第一輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第一輪 排版「更多排版」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第一輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72},
     "第二輪 閱讀器「更多」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第二輪 閱讀偏好返回閱讀器": {"rebuilt": 53, "painted": 362, "laidOut": 12},
-    "第二輪 排版「更多排版設定」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
+    "第二輪 排版「更多排版」→閱讀偏好": {"rebuilt": 390, "painted": 1067, "laidOut": 413},
     "第二輪 閱讀偏好返回排版": {"rebuilt": 294, "painted": 374, "laidOut": 72}
   },
   "replace rule import preview with 30 rules": {

@@ -33,11 +33,11 @@ import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/core/taxonomy/book_status_inference.dart';
 import 'package:night_reader/features/bookshelf/shelf_audit_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/shelf_status_sheet.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_arrange_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/shelf_batch_metadata_sheet.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_category_sheet.dart';
-import 'package:night_reader/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
@@ -89,40 +89,9 @@ String localBookImportMessage({
   return already == null ? lead : '$lead；$already';
 }
 
-/// 頁首兩個選單的非排序項目；排序項目直接用 [BookshelfSortMode]。
+/// 頁首兩個選單的非排序項目。
 /// 左邊「整理」管書架怎麼看、怎麼排，右邊「加入」把書帶進書架。
-/// 「整理」的篩選選項：選了哪一類（null 是全部）。
-class _KindFilterChoice {
-  const _KindFilterChoice(this.kind);
-  final BookSourceKind? kind;
-
-  String get label => switch (kind) {
-    null => '全部',
-    BookSourceKind.novel => '小說',
-    BookSourceKind.comic => '漫畫',
-    BookSourceKind.audio => '有聲書',
-    BookSourceKind.unsupported => '其他',
-  };
-
-  static const List<_KindFilterChoice> all = [
-    _KindFilterChoice(null),
-    _KindFilterChoice(BookSourceKind.novel),
-    _KindFilterChoice(BookSourceKind.comic),
-    _KindFilterChoice(BookSourceKind.audio),
-  ];
-}
-
 enum _ShelfMenuAction {
-  gridView,
-  listView,
-  unifiedCovers,
-  mergedList,
-  sortFilter,
-  groups,
-  categories,
-  shelfAudit,
-  select,
-  export,
   search,
   addLocal,
   addLocalComic,
@@ -130,16 +99,6 @@ enum _ShelfMenuAction {
   importUrl,
   importFile,
 }
-
-/// [groupId] 是 null 時顯示全部分組。
-class _GroupChoice {
-  const _GroupChoice(this.groupId);
-
-  final int? groupId;
-}
-
-/// 「整理」第二層最後一項：打開分組管理。
-enum _GroupMenuAction { manage }
 
 /// 長按書籍的情境選單項目。
 enum _BookMenuAction {
@@ -481,28 +440,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     return GlassNavHeader(
       morph: true,
       title: '書架',
-      leading: Builder(
-        builder: (buttonContext) => GlassMenuButton<Object>(
-          icon: Icons.swap_vert_rounded,
-          tooltip: '整理',
-          entriesBuilder: (_) => _arrangeMenuEntries(provider),
-          onSelected: (value) => switch (value) {
-            _ShelfMenuAction.sortFilter => _openSortFilterMenu(
-              buttonContext,
-              provider,
-            ),
-            _ShelfMenuAction.groups => _openGroupsMenu(buttonContext, provider),
-            _ShelfMenuAction.categories => showShelfCategorySheet(
-              context,
-              provider,
-            ),
-            _ShelfMenuAction.shelfAudit => showShelfAuditSheet(
-              context,
-              provider,
-            ),
-            _ => _onShelfMenuSelected(provider, value),
-          },
-        ),
+      leading: GlassIconButton(
+        icon: Icons.swap_vert_rounded,
+        tooltip: '整理',
+        onPressed: () => _openArrangeSheet(provider),
       ),
       actions: [
         GlassMenuButton<Object>(
@@ -515,162 +456,21 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
-  List<GlassMenuEntry<Object>> _arrangeMenuEntries(BookshelfProvider provider) {
-    return [
-      GlassMenuItem(
-        value: _ShelfMenuAction.gridView,
-        label: '網格',
-        icon: Icons.grid_view_outlined,
-        checked: provider.isGridView,
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.listView,
-        label: '列表',
-        icon: Icons.view_list_outlined,
-        checked: !provider.isGridView,
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.unifiedCovers,
-        label: '統一封面',
-        icon: Icons.nights_stay_outlined,
-        checked: provider.unifiedCovers,
-        toggle: true,
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.mergedList,
-        label: '列表併成一面',
-        icon: Icons.view_agenda_outlined,
-        checked: ShelfLook.mergedList.value,
-        toggle: true,
-        enabled: !provider.isGridView,
-      ),
-      const GlassMenuDivider(),
-      GlassMenuItem(
-        value: _ShelfMenuAction.sortFilter,
-        label: '排序與篩選',
-        submenu: true,
-        shortcuts: BookshelfMenuShortcuts(
-          choices: [
-            for (final mode in const [
-              BookshelfSortMode.recentRead,
-              BookshelfSortMode.updateTime,
-              BookshelfSortMode.bookName,
-            ])
-              _sortItem(provider, mode),
-          ],
-        ),
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.groups,
-        label: '分組',
-        submenu: true,
-        shortcuts: provider.groups.isEmpty
-            ? null
-            : BookshelfMenuShortcuts(
-                choices: _groupItems(provider),
-                pinFirst: true,
-              ),
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.categories,
-        label: provider.hasClassificationFilter ? '分類（已篩選）' : '分類',
-        icon: Icons.account_tree_outlined,
-      ),
-      const GlassMenuDivider(),
-      GlassMenuItem(
-        value: _ShelfMenuAction.shelfAudit,
-        label: '書架檢查',
-        icon: Icons.health_and_safety_outlined,
-        enabled: provider.books.isNotEmpty,
-      ),
-      GlassMenuItem(
-        value: _ShelfMenuAction.select,
-        label: '選取',
-        icon: Icons.check_circle_outline,
-        enabled: provider.books.isNotEmpty,
-      ),
-      const GlassMenuItem(
-        value: _ShelfMenuAction.export,
-        label: '匯出書架',
-        icon: Icons.file_upload_outlined,
-      ),
-    ];
-  }
-
-  GlassMenuItem<BookshelfSortMode> _sortItem(
-    BookshelfProvider provider,
-    BookshelfSortMode mode,
-  ) => GlassMenuItem(
-    value: mode,
-    label: mode.label,
-    checked: provider.sortMode == mode,
-  );
-
-  /// 第二層保留完整排序和類別篩選。
-  List<GlassMenuEntry<Object>> _sortFilterEntries(BookshelfProvider provider) {
-    return [
-      for (final mode in BookshelfSortMode.values) _sortItem(provider, mode),
-      // 篩選一直在；書架上沒有的那一類、或書架上只有一種書時灰掉（ADR 0059）。
-      const GlassMenuDivider(),
-      for (final choice in _KindFilterChoice.all)
-        GlassMenuItem(
-          value: choice,
-          label: choice.label,
-          checked: provider.activeKindFilter == choice.kind,
-          enabled:
-              choice.kind == null ||
-              (provider.canFilterKinds &&
-                  provider.shelfKinds.contains(choice.kind)),
-        ),
-    ];
-  }
-
-  /// 在「整理」鈕的位置接著開出第二層（同書源管理「更多」）。
-  Future<void> _openSortFilterMenu(
-    BuildContext buttonContext,
-    BookshelfProvider provider,
-  ) async {
-    final value = await showGlassSubmenu<Object>(
-      buttonContext,
-      _sortFilterEntries(provider),
-    );
-    if (value == null || !mounted) return;
-    await _onShelfMenuSelected(provider, value);
-  }
-
-  List<GlassMenuItem<_GroupChoice>> _groupItems(BookshelfProvider provider) {
-    final active = provider.activeGroupId;
-    return [
-      GlassMenuItem(
-        value: const _GroupChoice(null),
-        label: '全部',
-        checked: active == null,
-      ),
-      for (final group in provider.groups)
-        GlassMenuItem(
-          value: _GroupChoice(group.groupId),
-          label: group.groupName,
-          translate: false,
-          checked: active == group.groupId,
-        ),
-    ];
-  }
-
-  Future<void> _openGroupsMenu(
-    BuildContext buttonContext,
-    BookshelfProvider provider,
-  ) async {
-    final value = await showGlassSubmenu<Object>(buttonContext, [
-      ..._groupItems(provider),
-      const GlassMenuDivider(),
-      const GlassMenuItem(
-        value: _GroupMenuAction.manage,
-        label: '管理分組',
-        icon: Icons.edit_note_outlined,
-      ),
-    ]);
-    if (!mounted || value == null) return;
-    await _onShelfMenuSelected(provider, value);
+  Future<void> _openArrangeSheet(BookshelfProvider provider) async {
+    final action = await showShelfArrangeSheet(context, provider);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case BookshelfArrangeSheetAction.categories:
+        await showShelfCategorySheet(context, provider);
+      case BookshelfArrangeSheetAction.manageGroups:
+        await showShelfGroupsSheet(context, provider);
+      case BookshelfArrangeSheetAction.shelfAudit:
+        await showShelfAuditSheet(context, provider);
+      case BookshelfArrangeSheetAction.select:
+        _enterEditMode();
+      case BookshelfArrangeSheetAction.export:
+        await _handleBookshelfExport(context, provider);
+    }
   }
 
   static const List<GlassMenuEntry<Object>> _addMenuEntries = [
@@ -711,35 +511,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
     Object value,
   ) async {
-    // 捷徑與完整清單都等選單收完再換排序或類別，讓書架靜止後才重排（ADR 0037）。
-    if (value is BookshelfSortMode || value is _KindFilterChoice) {
-      await Future<void>.delayed(AppMotion.viewSwitchWait);
-    }
-    if (!mounted) return;
     switch (value) {
-      case _GroupChoice(:final groupId):
-        provider.setGroupFilter(groupId);
-      case _GroupMenuAction.manage:
-        await showShelfGroupsSheet(context, provider);
-      case BookshelfSortMode mode:
-        await provider.setSortMode(mode);
-      case _KindFilterChoice choice:
-        provider.setKindFilter(choice.kind);
-      case _ShelfMenuAction.gridView:
-        provider.setGridView(true);
-      case _ShelfMenuAction.listView:
-        provider.setGridView(false);
-      case _ShelfMenuAction.unifiedCovers:
-        provider.setUnifiedCovers(!provider.unifiedCovers);
-      case _ShelfMenuAction.mergedList:
-        provider.setMergedList(!ShelfLook.mergedList.value);
-      case _ShelfMenuAction.sortFilter:
-      case _ShelfMenuAction.groups:
-      case _ShelfMenuAction.categories:
-      case _ShelfMenuAction.shelfAudit:
-        break;
-      case _ShelfMenuAction.select:
-        _enterEditMode();
       case _ShelfMenuAction.search:
         _openSearch();
       case _ShelfMenuAction.addLocal:
@@ -752,8 +524,6 @@ class _BookshelfPageState extends State<BookshelfPage>
         await _showAddBookUrlDialog(context);
       case _ShelfMenuAction.importUrl:
         await _showImportBookshelfUrlDialog(context, provider);
-      case _ShelfMenuAction.export:
-        await _handleBookshelfExport(context, provider);
     }
   }
 

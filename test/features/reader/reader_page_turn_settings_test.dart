@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/features/settings/reader_reading_mode.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
@@ -47,6 +49,33 @@ void main() {
     await pressVolume(tester, down: true);
     expect(position().pixels, closeTo(start, 0.5));
 
+    await tearDownApp(tester);
+  });
+
+  testWidgets('排版面板第一層切到上下滾動，關掉面板後閱讀器換成連續捲動', (tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await openReader(tester);
+    await rest(tester);
+
+    await showReaderMenu(tester);
+    await tester.tap(find.text('排版'));
+    await rest(tester);
+    await tester.tap(find.text('上下滾動'));
+    await rest(tester);
+    expect(tester.takeException(), isNull);
+
+    await goBack(tester);
+    await rest(tester);
+    expect(
+      tester.widget<ReaderTextView>(find.byType(ReaderTextView)).readingMode,
+      ReaderReadingMode.vertical,
+    );
+    expect(tester.takeException(), isNull);
     await tearDownApp(tester);
   });
 }

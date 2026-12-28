@@ -431,7 +431,7 @@ void main() {
     expect(prefs.getString(PreferKey.readerReadingMode), 'vertical');
   });
 
-  testWidgets('排版面板只放常調的幾項，更多排版設定進閱讀偏好，關掉後閱讀器才重讀', (tester) async {
+  testWidgets('排版面板第一層只放主題、字號、翻頁，更多排版進閱讀偏好，關掉後閱讀器才重讀', (tester) async {
     final themeSettings = ThemeSettingsProvider();
     final settings = ReaderSettingsController();
     addTearDown(settings.dispose);
@@ -451,14 +451,28 @@ void main() {
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();
 
-    for (final label in ['字號', '行高', '段距', '每行字數']) {
+    for (final label in ['字號', '翻頁', '左右翻頁', '上下滾動']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
-    for (final label in ['標題字號', '字距', '章節間距', '上邊距', '頁首與頁尾']) {
+    for (final label in [
+      '行高',
+      '段距',
+      '每行字數',
+      '標題字號',
+      '字距',
+      '章節間距',
+      '上邊距',
+      '頁首與頁尾',
+    ]) {
       expect(find.text(label), findsNothing, reason: label);
     }
 
-    final more = find.text('更多排版設定');
+    // 翻頁是面板第一層就能切的預設。
+    await tester.tap(find.text('上下滾動'));
+    await tester.pumpAndSettle();
+    expect(settings.readingMode, ReaderReadingMode.vertical);
+
+    final more = find.text('更多排版');
     await tester.ensureVisible(more);
     await tester.pumpAndSettle();
     await tester.tap(more);

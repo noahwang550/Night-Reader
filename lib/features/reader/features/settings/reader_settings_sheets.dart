@@ -65,14 +65,15 @@ class _ReaderInterfaceSheetState extends State<_ReaderInterfaceSheet> {
       maxHeightFactor: 0.6,
       children: [
         const _ReaderStyleSelector(),
-        // 面板只放邊讀邊會調的幾項；其他排版、版面、頁首頁尾在閱讀偏好頁。
+        // 面板第一層只放邊讀邊會調的三項：主題（上方色票）、字號、翻頁；
+        // 其他排版、版面、頁首頁尾進閱讀偏好頁。
         _groups.typography(compact: true),
-        ..._groups.pageLayout(compact: true),
+        _groups.pageTurn(compact: true),
         GroupedSection(
           margin: EdgeInsets.zero,
           children: [
             GroupedRow(
-              title: '更多排版設定',
+              title: '更多排版',
               onTap: () => _openReadingSettings(context),
             ),
           ],

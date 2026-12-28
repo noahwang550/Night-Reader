@@ -74,4 +74,4 @@
 - 有聲書播放器、離開播放器時的圓鈕、通知與鎖定畫面：[`docs/design/audiobook.md`](docs/design/audiobook.md)
 - 漫畫閱讀器與書架上的漫畫：[`docs/design/comics.md`](docs/design/comics.md)
 - 網站與 README：[`docs/design/website.md`](docs/design/website.md)
-- UI 改版第一階段（品牌圖示、命名、預設主題與核心介面）與第二階段待辦：[`docs/design/ui-redesign.md`](docs/design/ui-redesign.md)
+- UI 改版進度（Phase 0／1／2 已完成、Phase 3 待辦）：[`docs/design/ui-redesign.md`](docs/design/ui-redesign.md)

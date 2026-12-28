@@ -122,7 +122,7 @@ void main() {
     final provider = await launchBookshelf(tester);
     await tester.tap(find.byTooltip('整理').last);
     await settle(tester, const Duration(milliseconds: 600));
-    await tapText(tester, '排序與篩選');
+    await tapText(tester, '分類');
 
     final frames = await countFrames(
       tester,

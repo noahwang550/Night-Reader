@@ -59,8 +59,10 @@ class ReaderSettingsGroups {
   final EdgeInsetsGeometry? margin;
 
   // 排版與邊距變更會觸發正文重新排版；連按或長按步進時合併為一次提交。
-  late final _StagedEdits<_TypographyField> _typography =
-      _StagedEdits<_TypographyField>(
+  // 面板不一定用到邊距與形狀，用到時才建，釋放時只收掉建過的。
+  _StagedEdits<_TypographyField>? _typographyEdits;
+  _StagedEdits<_TypographyField> get _typography =>
+      _typographyEdits ??= _StagedEdits<_TypographyField>(
         settings,
         fields: _TypographyField.values,
         read: (field) => field.read(settings),
@@ -76,26 +78,30 @@ class ReaderSettingsGroups {
         ),
       );
 
-  late final _StagedEdits<_PaddingField> _padding = _StagedEdits<_PaddingField>(
-    settings,
-    fields: _PaddingField.values,
-    read: (field) => field.read(settings),
-    commit: (values) {
-      settings.setPagePadding(
-        top: values[_PaddingField.top],
-        bottom: values[_PaddingField.bottom],
+  _StagedEdits<_PaddingField>? _paddingEdits;
+  _StagedEdits<_PaddingField> get _padding =>
+      _paddingEdits ??= _StagedEdits<_PaddingField>(
+        settings,
+        fields: _PaddingField.values,
+        read: (field) => field.read(settings),
+        commit: (values) {
+          settings.setPagePadding(
+            top: values[_PaddingField.top],
+            bottom: values[_PaddingField.bottom],
+          );
+          final lineChars = values[_PaddingField.lineChars];
+          if (lineChars != null) settings.setLineChars(lineChars.round());
+        },
       );
-      final lineChars = values[_PaddingField.lineChars];
-      if (lineChars != null) settings.setLineChars(lineChars.round());
-    },
-  );
 
   /// 跟著別的設定出現的列在不在：「頁尾位置」（頁尾兩欄都不顯示時拿掉）、
   /// 「一起隱藏導覽列」（隱藏狀態列時才有）與「反向」（音量鍵翻頁打開時
   /// 才有）。列的有無跟著設定變時通知，所在頁面照它重建各組；列裡的值
   /// 變了不通知。
   ValueListenable<Object> get shape => _shape;
-  late final ValueNotifier<_Shape> _shape = ValueNotifier<_Shape>(_shapeNow);
+  ValueNotifier<_Shape>? _shapeNotifier;
+  ValueNotifier<_Shape> get _shape =>
+      _shapeNotifier ??= ValueNotifier<_Shape>(_shapeNow);
 
   _Shape get _shapeNow => (
     footer: !settings.footerInfo.isEmpty,
@@ -109,9 +115,9 @@ class ReaderSettingsGroups {
 
   void dispose() {
     settings.removeListener(_onSettingsChanged);
-    _typography.dispose();
-    _padding.dispose();
-    _shape.dispose();
+    _typographyEdits?.dispose();
+    _paddingEdits?.dispose();
+    _shapeNotifier?.dispose();
   }
 
   // ---------- 排版 ----------
@@ -132,8 +138,8 @@ class ReaderSettingsGroups {
   }
 
   /// 排版：字號、標題、行高、字距、段距與縮排。[compact] 是閱讀器面板的精簡版：
-  /// 只放邊讀邊會調的字號、行高與段距；其他排版項目與「恢復預設」在閱讀
-  /// 偏好頁（恢復預設會連看不到的項目一起重設）。
+  /// 只放邊讀邊會調的字號；其餘排版項目與「恢復預設」在閱讀偏好頁（恢復
+  /// 預設會連看不到的項目一起重設）。
   GroupedSection typography({bool compact = false}) {
     final full = !compact;
     return GroupedSection(
@@ -169,15 +175,16 @@ class ReaderSettingsGroups {
             fractionDigits: 1,
             unit: '行',
           ),
-        _StagedStepper(
-          edits: _typography,
-          field: _TypographyField.lineHeight,
-          label: '行高',
-          min: kReaderMinLineHeight,
-          max: kReaderMaxLineHeight,
-          step: 0.1,
-          fractionDigits: 1,
-        ),
+        if (full)
+          _StagedStepper(
+            edits: _typography,
+            field: _TypographyField.lineHeight,
+            label: '行高',
+            min: kReaderMinLineHeight,
+            max: kReaderMaxLineHeight,
+            step: 0.1,
+            fractionDigits: 1,
+          ),
         if (full)
           _StagedStepper(
             edits: _typography,
@@ -188,15 +195,16 @@ class ReaderSettingsGroups {
             step: 0.1,
             fractionDigits: 1,
           ),
-        _StagedStepper(
-          edits: _typography,
-          field: _TypographyField.paragraphSpacing,
-          label: '段距',
-          min: 0.0,
-          max: 3.0,
-          step: 0.1,
-          fractionDigits: 1,
-        ),
+        if (full)
+          _StagedStepper(
+            edits: _typography,
+            field: _TypographyField.paragraphSpacing,
+            label: '段距',
+            min: 0.0,
+            max: 3.0,
+            step: 0.1,
+            fractionDigits: 1,
+          ),
         if (full)
           _StagedStepper(
             edits: _typography,
@@ -330,16 +338,9 @@ class ReaderSettingsGroups {
   int _lineCapacity(BuildContext context) =>
       settings.lineCapacityFor(MediaQuery.sizeOf(context).width);
 
-  /// 版面：每行字數、正文邊距、系統狀態列與頁首／頁尾資訊列。[compact] 是
-  /// 閱讀器面板的精簡版：只放每行字數；其他版面項目、狀態列與頁首頁尾在
-  /// 閱讀偏好頁。
-  List<GroupedSection> pageLayout({bool compact = false}) {
+  /// 版面：每行字數、正文邊距、系統狀態列與頁首／頁尾資訊列。
+  List<GroupedSection> pageLayout() {
     final horizontal = _lineCharsStepper();
-    if (compact) {
-      return [
-        GroupedSection(margin: margin, children: [horizontal]),
-      ];
-    }
     return [
       GroupedSection(
         margin: margin,
@@ -496,15 +497,16 @@ class ReaderSettingsGroups {
   // ---------- 翻頁 ----------
 
   /// 閱讀模式與翻頁：左右翻頁分頁，或上下連續捲動；翻頁效果、動畫快慢，
-  /// 以及上下滾動路徑的保留行數（分頁模式停用）。
-  GroupedSection pageTurn() => GroupedSection(
+  /// 以及上下滾動路徑的保留行數（分頁模式停用）。[compact] 是閱讀器面板
+  /// 的第一層，只放翻頁方式，其餘翻頁設定在閱讀偏好頁。
+  GroupedSection pageTurn({bool compact = false}) => GroupedSection(
     margin: margin,
     children: [
       _Watch<ReaderReadingMode>(
         listenable: settings,
         select: () => settings.readingMode,
         builder: (context, mode) => GroupedLabeledRow(
-          label: '閱讀模式',
+          label: compact ? '翻頁' : '閱讀模式',
           child: GlassSegmented<ReaderReadingMode>(
             expand: false,
             segments: [
@@ -516,64 +518,66 @@ class ReaderSettingsGroups {
           ),
         ),
       ),
-      _Watch<ReaderPageTurnEffect>(
-        listenable: settings,
-        select: () => settings.pageTurnEffect,
-        builder: (context, effect) => GroupedLabeledRow(
-          label: '翻頁效果',
-          child: GlassSegmented<ReaderPageTurnEffect>(
-            expand: false,
-            segments: [
-              for (final option in ReaderPageTurnEffect.values)
-                GlassSegment(option, option.label),
-            ],
-            selected: effect,
-            onChanged: settings.setPageTurnEffect,
-          ),
-        ),
-      ),
-      _Watch<ReaderPageTurnSpeed>(
-        listenable: settings,
-        select: () => settings.pageTurnSpeed,
-        builder: (context, speed) => GroupedLabeledRow(
-          label: '翻頁速度',
-          child: GlassSegmented<ReaderPageTurnSpeed>(
-            expand: false,
-            segments: [
-              for (final option in ReaderPageTurnSpeed.values)
-                GlassSegment(option, option.label),
-            ],
-            selected: speed,
-            onChanged: settings.setPageTurnSpeed,
-          ),
-        ),
-      ),
-      _StepperRow(
-        _Watch<({int overlap, ReaderReadingMode mode})>(
+      if (!compact) ...[
+        _Watch<ReaderPageTurnEffect>(
           listenable: settings,
-          select: () =>
-              (overlap: settings.pageTurnOverlap, mode: settings.readingMode),
-          builder: (context, state) {
-            final horizontal = state.mode == ReaderReadingMode.horizontal;
-            return Opacity(
-              opacity: horizontal ? 0.4 : 1,
-              child: IgnorePointer(
-                ignoring: horizontal,
-                child: NumberStepperRow(
-                  label: '保留行數',
-                  value: state.overlap.toDouble(),
-                  min: ReaderPrefsRepository.minPageTurnOverlap.toDouble(),
-                  max: ReaderPrefsRepository.maxPageTurnOverlap.toDouble(),
-                  step: 1,
-                  unit: '行',
-                  onChanged: (value) =>
-                      settings.setPageTurnOverlap(value.round()),
-                ),
-              ),
-            );
-          },
+          select: () => settings.pageTurnEffect,
+          builder: (context, effect) => GroupedLabeledRow(
+            label: '翻頁效果',
+            child: GlassSegmented<ReaderPageTurnEffect>(
+              expand: false,
+              segments: [
+                for (final option in ReaderPageTurnEffect.values)
+                  GlassSegment(option, option.label),
+              ],
+              selected: effect,
+              onChanged: settings.setPageTurnEffect,
+            ),
+          ),
         ),
-      ),
+        _Watch<ReaderPageTurnSpeed>(
+          listenable: settings,
+          select: () => settings.pageTurnSpeed,
+          builder: (context, speed) => GroupedLabeledRow(
+            label: '翻頁速度',
+            child: GlassSegmented<ReaderPageTurnSpeed>(
+              expand: false,
+              segments: [
+                for (final option in ReaderPageTurnSpeed.values)
+                  GlassSegment(option, option.label),
+              ],
+              selected: speed,
+              onChanged: settings.setPageTurnSpeed,
+            ),
+          ),
+        ),
+        _StepperRow(
+          _Watch<({int overlap, ReaderReadingMode mode})>(
+            listenable: settings,
+            select: () =>
+                (overlap: settings.pageTurnOverlap, mode: settings.readingMode),
+            builder: (context, state) {
+              final horizontal = state.mode == ReaderReadingMode.horizontal;
+              return Opacity(
+                opacity: horizontal ? 0.4 : 1,
+                child: IgnorePointer(
+                  ignoring: horizontal,
+                  child: NumberStepperRow(
+                    label: '保留行數',
+                    value: state.overlap.toDouble(),
+                    min: ReaderPrefsRepository.minPageTurnOverlap.toDouble(),
+                    max: ReaderPrefsRepository.maxPageTurnOverlap.toDouble(),
+                    step: 1,
+                    unit: '行',
+                    onChanged: (value) =>
+                        settings.setPageTurnOverlap(value.round()),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     ],
   );
 

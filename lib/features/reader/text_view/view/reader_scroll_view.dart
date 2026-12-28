@@ -88,6 +88,9 @@ final class RenderReaderPixelAlignment extends RenderProxyBox {
 
   Offset get _shift {
     if (!_scroll.hasClients) return Offset.zero;
+    // 切換閱讀模式的那一幀新舊捲動同時掛在控制器上，舊的還在畫就被撕掉；
+    // 這時沒有單一位置可偏移，先不偏移，下一幀只剩新的那一個。
+    if (_scroll.positions.length != 1) return Offset.zero;
     final pixels = _scroll.offset;
     final aligned = alignedPhysicalOffset(pixels * _ratio);
     // 繪製端用單精度座標。行基線正好在半像素時，浮點誤差可能讓同一行
