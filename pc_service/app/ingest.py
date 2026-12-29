@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from .archives import archive_kind, extract_archive, is_zip_comic
 from .config import DIRECT_UPLOAD_FORMATS, find_calibre_convert
+from .content_origin import classify_content_origin
 from .covers import generate_cover
 from .db import row_to_dict, utcnow_iso
 from .dedupe import normalize_author, normalize_title
@@ -270,10 +271,29 @@ def import_book(
         norm_title = normalize_title(meta.title)
         norm_author = normalize_author(meta.author)
         original_ext = "".join(path.suffixes).lower()
+        origin_result = classify_content_origin(
+            {
+                "title": meta.title or path.stem,
+                "author": meta.author or "",
+                "intro": meta.intro or "",
+                "format": fmt,
+                "word_count": int(meta.word_count or 0),
+                "status": status,
+                "category": category,
+                "metadata": meta.metadata,
+                "file_path": str(actual_file_path),
+                "filename_tags": filename_tags,
+                "subjects": subjects,
+                "path_hints": path_hints(actual_file_path),
+            }
+        )
+        content_origin = origin_result.content_origin
+        content_origin_source = "rules"
         values = (
             folder_id, meta.title or path.stem, meta.author or "", meta.intro or "",
             cover_mime, cover_hash, int(meta.word_count or 0), status, int(status_locked),
             status_source, category, int(category_locked), category_source,
+            content_origin, content_origin_source,
             json.dumps(tags, ensure_ascii=False), fmt, original_ext, actual_file_path,
             source_path_str, source_archive, json.dumps(archive_chain, ensure_ascii=False),
             int(blob["raw_size"]), stat.st_mtime, digest, meta.text_fingerprint,
@@ -285,7 +305,8 @@ def import_book(
                 """UPDATE books SET folder_id=?, title=?, author=?, intro=?,
                        cover_path=NULL, cover_mime=?, cover_hash=?, word_count=?,
                        status=?, status_locked=?, status_source=?, category=?, category_locked=?,
-                       category_source=?, tags=?, format=?, original_ext=?, file_path=?,
+                       category_source=?, content_origin=?, content_origin_source=?,
+                       tags=?, format=?, original_ext=?, file_path=?,
                        source_path=?, source_archive=?, archive_chain=?, file_size=?, file_mtime=?,
                        sha256=?, text_fingerprint=?, norm_title=?, norm_author=?, metadata=?,
                        upload_state=?, upload_note=?, converted_path=NULL, converted_sha256=?,
@@ -299,13 +320,13 @@ def import_book(
                 """INSERT INTO books (
                        folder_id, title, author, intro, cover_path, cover_mime, cover_hash,
                        word_count, status, status_locked, status_source, category, category_locked,
-                       category_source, tags, format, original_ext, file_path, source_path,
+                       category_source, content_origin, content_origin_source,
+                       tags, format, original_ext, file_path, source_path,
                        source_archive, archive_chain, file_size, file_mtime, sha256,
                        text_fingerprint, norm_title, norm_author, metadata, upload_state,
                        upload_note, converted_path, converted_sha256, converted_size,
                        created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                             ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
+                   ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
                 (*values, now, now),
             )
             outcome = "added"

@@ -33,7 +33,7 @@ const state = {
   page_size: 24,
   grid: true,
   sort: "updated_at",
-  filters: { q: "", category: "", status: "", format: "", duplicate: "", tag: "" },
+  filters: { q: "", category: "", status: "", format: "", duplicate: "", tag: "", content_origin: "" },
   scans: [],
   currentScan: null,
   pollTimer: null,
@@ -72,6 +72,17 @@ function fmtDate(value) {
   if (Number.isNaN(d.getTime())) return String(value);
   const pad = (x) => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+const ORIGIN_LABELS = {
+  web_novel: "网络小说",
+  non_web_novel: "非网络小说",
+  unknown: "来源未知",
+};
+function originLabel(origin) { return ORIGIN_LABELS[origin] || ORIGIN_LABELS.unknown; }
+function originBadge(book) {
+  const origin = book && book.content_origin ? book.content_origin : "unknown";
+  const cls = origin === "web_novel" ? "origin-web" : origin === "non_web_novel" ? "origin-nonweb" : "origin-unknown";
+  return `<span class="badge ${cls}">${esc(book && book.content_origin_label ? book.content_origin_label : originLabel(origin))}</span>`;
 }
 function statusLabel(status) { return STATUS_LABELS[status] || status || "状态未知"; }
 function formatLabel(fmt) { return FORMAT_LABELS[String(fmt || "").toLowerCase()] || String(fmt || "").toUpperCase(); }
@@ -134,7 +145,7 @@ function switchView(view) {
   if (view === "duplicates") { loadDuplicates(); loadDedupeStatus(); }
   if (view === "scans") { loadScans(); pollScan(); }
   if (view === "folders") loadFolders();
-  if (view === "settings") { loadAiSettings(); loadLibraryInfo(); loadNetworkStatus(); }
+  if (view === "settings") { loadAiSettings(); loadLibraryInfo(); loadNetworkStatus(); loadReclassifyStatus(); }
 }
 
 /* ---------- Stats & folders ---------- */
@@ -143,16 +154,41 @@ async function loadStats() {
   if (!res.ok) return;
   state.stats = res.data;
   renderSidebarStats();
+  renderOriginChips();
   renderStatsChip();
 }
 function renderSidebarStats() {
   const s = state.stats;
   if (!s) return;
+  const origins = s.by_content_origin || {};
   $("#sidebar-stats").innerHTML =
     `<div><strong>${s.total_books}</strong> 本书 · <strong>${s.duplicate_groups}</strong> 组重复</div>` +
+    `<div>网络小说 ${origins.web_novel || 0} · 非网络小说 ${origins.non_web_novel || 0}` +
+    `${origins.unknown ? ` · 未知 ${origins.unknown}` : ""}</div>` +
     `<div>${s.needs_conversion ? `<span style="color:#e2b36b">${s.needs_conversion} 本需转换</span>` : "全部可直接上传或可转换"}</div>`;
   const navEl = $("#nav-dup-count");
   if (navEl) navEl.textContent = s.duplicate_groups ? String(s.duplicate_groups) : "";
+}
+function renderOriginChips() {
+  const box = $("#origin-filter-chips");
+  if (!box) return;
+  const counts = (state.stats && state.stats.by_content_origin) || {};
+  const current = state.filters.content_origin;
+  const items = [
+    ["", "全部", state.stats ? state.stats.total_books : 0],
+    ["web_novel", "网络小说", counts.web_novel || 0],
+    ["non_web_novel", "非网络小说", counts.non_web_novel || 0],
+    ["unknown", "来源未知", counts.unknown || 0],
+  ];
+  box.innerHTML = items.map(([value, label, count]) =>
+    `<button class="origin-chip ${current === value ? "active" : ""}" data-origin-filter="${esc(value)}">${esc(label)}<em>${esc(count)}</em></button>`
+  ).join("");
+  $$("[data-origin-filter]", box).forEach((btn) => btn.addEventListener("click", () => {
+    state.filters.content_origin = btn.dataset.originFilter || "";
+    state.page = 1;
+    renderOriginChips();
+    loadBooks();
+  }));
 }
 function renderStatsChip() { /* reserved */ }
 
@@ -231,6 +267,7 @@ function bookQueryParams() {
   if (f.format) params.set("format", f.format);
   if (f.duplicate) params.set("duplicate", f.duplicate);
   if (f.tag) params.set("tag", f.tag);
+  if (f.content_origin) params.set("content_origin", f.content_origin);
   params.set("page", state.page);
   params.set("page_size", state.page_size);
   params.set("sort", state.sort);
@@ -283,6 +320,7 @@ function renderCover(book, cls = "cover-wrap") {
 function renderBookCard(book) {
   const badges = [
     `<span class="badge format">${esc(formatLabel(book.format))}</span>`,
+    originBadge(book),
     book.dup_group && book.is_primary ? '<span class="badge primary">保留版本</span>' : "",
     book.dup_group && !book.is_primary ? '<span class="badge dupe">重复</span>' : "",
     uploadBadge(book),
@@ -313,7 +351,7 @@ function renderBookRow(book) {
     <div style="min-width:0"><div class="row-title">${esc(book.title)}</div><div class="row-sub">${esc(book.author || "作者未知")} · ${esc(fmtWords(book.word_count))}</div></div>
     <div class="row-cell row-hide-mobile">${esc(book.category || "未分类")}</div>
     <div class="row-cell row-hide-mobile">${esc(formatLabel(book.format))}</div>
-    <div class="row-cell row-hide-mobile"><span class="status-pill ${esc(book.status)}">${esc(statusLabel(book.status))}</span>${book.dup_group ? ` <span class="badge ${book.is_primary ? "primary" : "dupe"}">${book.is_primary ? "保留" : "重复"}</span>` : ""}</div>
+    <div class="row-cell row-hide-mobile"><span class="status-pill ${esc(book.status)}">${esc(statusLabel(book.status))}</span> ${originBadge(book)}${book.dup_group ? ` <span class="badge ${book.is_primary ? "primary" : "dupe"}">${book.is_primary ? "保留" : "重复"}</span>` : ""}</div>
     <div class="row-cell"><button class="btn small" data-send-book="${book.id}">发送</button></div>
   </div>`;
 }
@@ -329,6 +367,7 @@ function renderActiveChips() {
   if (f.format) add("format", `格式：${formatLabel(f.format)}`);
   if (f.duplicate) add("duplicate", f.duplicate === "only" ? "仅重复组" : f.duplicate === "unique" ? "仅非重复" : "重复副本");
   if (f.tag) add("tag", `标签：${f.tag}`);
+  if (f.content_origin) add("content_origin", `来源：${originLabel(f.content_origin)}`);
   box.innerHTML = chips.join("");
   $$("[data-chip-clear]", box).forEach((btn) => btn.addEventListener("click", () => {
     const key = btn.dataset.chipClear;
@@ -346,6 +385,7 @@ function syncFilterControls() {
   const dp = $("#filter-duplicate"); if (dp) dp.value = f.duplicate;
   renderCategoryTree();
   renderTagFilter();
+  renderOriginChips();
 }
 function renderPagination() {
   const box = $("#pagination");
@@ -363,7 +403,7 @@ function renderPagination() {
   }));
 }
 function clearFilters() {
-  state.filters = { q: "", category: "", status: "", format: "", duplicate: "", tag: "" };
+  state.filters = { q: "", category: "", status: "", format: "", duplicate: "", tag: "", content_origin: "" };
   state.page = 1;
   const input = $("#search-input"); if (input) input.value = "";
   syncFilterControls();

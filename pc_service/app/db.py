@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS books (
     category TEXT NOT NULL DEFAULT '未分类',
     category_locked INTEGER NOT NULL DEFAULT 0,
     category_source TEXT NOT NULL DEFAULT 'default',
+    content_origin TEXT NOT NULL DEFAULT 'unknown',
+    content_origin_source TEXT NOT NULL DEFAULT 'default',
     tags TEXT NOT NULL DEFAULT '[]',
     format TEXT NOT NULL,
     original_ext TEXT NOT NULL DEFAULT '',
@@ -96,6 +98,13 @@ CREATE TABLE IF NOT EXISTS dedupe_ai_cache (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS content_origin_ai_cache (
+    cache_key TEXT PRIMARY KEY,
+    content_origin TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS transfer_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     token_hash TEXT NOT NULL UNIQUE,
@@ -146,6 +155,11 @@ class Database:
             columns = {row[1] for row in conn.execute("PRAGMA table_info(books)")}
             if "cover_hash" not in columns:
                 conn.execute("ALTER TABLE books ADD COLUMN cover_hash TEXT")
+            if "content_origin" not in columns:
+                conn.execute("ALTER TABLE books ADD COLUMN content_origin TEXT NOT NULL DEFAULT 'unknown'")
+            if "content_origin_source" not in columns:
+                conn.execute("ALTER TABLE books ADD COLUMN content_origin_source TEXT NOT NULL DEFAULT 'default'")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_books_content_origin ON books(content_origin)")
             conn.execute(
                 "UPDATE scans SET status='interrupted', finished_at=?, "
                 "error=COALESCE(error, '服务重启，上次扫描已中断') WHERE status='running'",

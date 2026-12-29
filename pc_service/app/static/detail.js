@@ -53,6 +53,7 @@ function renderDetailModal(book) {
   const badges = [
     `<span class="badge format">${esc(formatLabel(book.format))}</span>`,
     `<span class="status-pill ${esc(book.status)}">${esc(statusLabel(book.status))}</span>`,
+    originBadge(book),
     book.dup_group && book.is_primary ? '<span class="badge primary">重复组保留版本</span>' : "",
     book.dup_group && !book.is_primary ? '<span class="badge dupe">重复副本</span>' : "",
     uploadBadge(book),

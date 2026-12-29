@@ -286,6 +286,62 @@ async function loadLibraryInfo() {
     <div class="muted small" style="grid-column:1/-1">编码分布：${codecs || "—"}</div>`;
 }
 
+async function reclassifyLibrary() {
+  const btn = $("#btn-reclassify");
+  const status = $("#reclassify-status");
+  if (btn) { btn.disabled = true; btn.textContent = "重新分类中…"; }
+  const useAi = !!(state.aiSettings && state.aiSettings.configured);
+  const res = await api("/api/library/reclassify", { method: "POST", body: { use_ai: useAi } });
+  if (!res.ok) {
+    if (btn) { btn.disabled = false; btn.textContent = "重新分类 / 补全内容来源"; }
+    toast(res.error, "error");
+    return;
+  }
+  renderReclassifyStatus(res.data);
+  pollReclassifyStatus();
+}
+function renderReclassifyStatus(data) {
+  const status = $("#reclassify-status");
+  if (!status) return;
+  if (!data || data.status === "idle") { status.textContent = "尚未运行重新分类。"; return; }
+  if (data.status === "running") {
+    const total = data.total || 0;
+    const processed = data.processed || 0;
+    status.textContent = `正在重新分类 ${processed}/${total || "?"}${data.current ? " · " + data.current : ""}`;
+    return;
+  }
+  if (data.status === "completed") {
+    const s = data.stats || {};
+    const o = s.content_origin || {};
+    status.textContent = `已完成：${s.books_checked || 0} 本，网络小说 ${o.web_novel || 0} · 非网络小说 ${o.non_web_novel || 0} · 来源未知 ${o.unknown || 0}；分类补全 ${s.categories_filled || 0}，${s.ai_status || "AI未配置"}`;
+    return;
+  }
+  if (data.status === "failed") {
+    status.textContent = `失败：${data.error || "未知错误"}`;
+  }
+}
+async function loadReclassifyStatus() {
+  const res = await api("/api/library/reclassify");
+  if (!res.ok) return;
+  renderReclassifyStatus(res.data);
+  if (res.data.status === "running") pollReclassifyStatus();
+}
+async function pollReclassifyStatus() {
+  const res = await api("/api/library/reclassify");
+  if (!res.ok) return;
+  renderReclassifyStatus(res.data);
+  if (res.data.status === "running") {
+    setTimeout(pollReclassifyStatus, 800);
+    return;
+  }
+  const btn = $("#btn-reclassify");
+  if (btn) { btn.disabled = false; btn.textContent = "重新分类 / 补全内容来源"; }
+  if (res.data.status === "completed") {
+    toast("重新分类与内容来源补全完成", "success");
+    await Promise.all([loadStats(), loadBooks(), loadLibraryInfo()]);
+  }
+}
+
 async function compactLibrary() {
   const btn = $("#btn-compact");
   if (btn) { btn.disabled = true; btn.textContent = "合并中…"; }

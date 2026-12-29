@@ -106,6 +106,8 @@ function bindEvents() {
   if (compactBtn) compactBtn.addEventListener("click", compactLibrary);
   const snapshotBtn = $("#btn-snapshot");
   if (snapshotBtn) snapshotBtn.addEventListener("click", snapshotLibrary);
+  const reclassifyBtn = $("#btn-reclassify");
+  if (reclassifyBtn) reclassifyBtn.addEventListener("click", reclassifyLibrary);
 }
 
 async function init() {

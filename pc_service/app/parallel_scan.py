@@ -395,6 +395,8 @@ def _write_batch(scanner, items: list[dict], report: dict, existing_rows: dict) 
             cover_hash, cover_mime = _store_cover(conn, item.get("cover"))
             category = item["category"]
             category_source = item["category_source"]
+            content_origin = item.get("content_origin") or "unknown"
+            content_origin_source = item.get("content_origin_source") or "rules"
             status = item["status"]
             status_source = item["status_source"]
             if locks.get("category_locked") and existing:
@@ -414,6 +416,7 @@ def _write_batch(scanner, items: list[dict], report: dict, existing_rows: dict) 
                 item.get("intro") or "", cover_mime, cover_hash, int(item.get("word_count") or 0),
                 status, int(locks.get("status_locked") or 0), status_source,
                 category, int(locks.get("category_locked") or 0), category_source,
+                content_origin, content_origin_source,
                 _json_dumps(item.get("tags") or []), fmt, item.get("original_ext") or "",
                 item["file_key"], item.get("source_path"), item.get("source_archive"),
                 _json_dumps(item.get("archive_chain") or []), raw_size,
@@ -426,7 +429,8 @@ def _write_batch(scanner, items: list[dict], report: dict, existing_rows: dict) 
                     """UPDATE books SET folder_id=?, title=?, author=?, intro=?,
                            cover_path=NULL, cover_mime=?, cover_hash=?, word_count=?,
                            status=?, status_locked=?, status_source=?, category=?, category_locked=?,
-                           category_source=?, tags=?, format=?, original_ext=?, file_path=?,
+                           category_source=?, content_origin=?, content_origin_source=?,
+                           tags=?, format=?, original_ext=?, file_path=?,
                            source_path=?, source_archive=?, archive_chain=?, file_size=?, file_mtime=?,
                            sha256=?, text_fingerprint=?, norm_title=?, norm_author=?, metadata=?,
                            upload_state=?, upload_note=?, converted_path=NULL, converted_sha256=?,
@@ -439,13 +443,14 @@ def _write_batch(scanner, items: list[dict], report: dict, existing_rows: dict) 
                     """INSERT INTO books (
                            folder_id, title, author, intro, cover_path, cover_mime, cover_hash,
                            word_count, status, status_locked, status_source, category, category_locked,
-                           category_source, tags, format, original_ext, file_path, source_path,
+                           category_source, content_origin, content_origin_source, tags, format,
+                           original_ext, file_path, source_path,
                            source_archive, archive_chain, file_size, file_mtime, sha256,
                            text_fingerprint, norm_title, norm_author, metadata, upload_state,
                            upload_note, converted_path, converted_sha256, converted_size,
                            created_at, updated_at
-                       ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                                 ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
+                       ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)""",
                     (*values, now, now),
                 )
                 existing_rows[item["file_key"]] = {
