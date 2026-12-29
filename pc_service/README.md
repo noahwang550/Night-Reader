@@ -135,6 +135,10 @@ EPUB 文本指纹会跳过导航/目录页；不同版本的前置页或插图�
 - 分类算法顺序：元数据主题/标签精确命中 → 关键词规则（书名权重高于主题/标签，高于简介）→ 分类节点名直接命中；无命中为「未分类」。标签合并文件名标签、元数据主题、命中规则标签、书名中出现的已知标签。
 - 手动修改：详情页可改分类、状态、标签并锁定分类/状态（`category_locked` / `status_locked`）；重扫不会覆盖已锁字段。取消锁定后重扫或调用 PATCH 解锁会按规则重新分类/识别状态。
 - 分类路径与标签在 `GET /api/taxonomy` 返回，分类筛选支持前缀（选「玄幻」包含「玄幻/东方玄幻」）。
+- **内容来源（`content_origin`）**：每本书持久化 `web_novel` / `non_web_novel` / `unknown` 与来源字段 `content_origin_source`（`rules` / `ai` / `default`），不修改共享 `book_taxonomy.json`，保持 App 端兼容。确定性规则综合 TXT 文本特征、连载章节标题、文件名/目录线索（精校/全本/完结/作者：/起点/晋江/男频/女频等）、字数、分类，以及 EPUB/MOBI/AZW3/PDF 的出版社/ISBN/语言/主题/经典作者与经典书名/外国作者等信号；未命中或分数接近标为 `unknown`。
+- **分类细化**：对规则回退为「其他」的书，额外解析正文前缀的「内容标签/分类」行、标题关键词和正文题材关键词（仅读取本地 blob 前缀，不发送给 AI），映射到现有共享分类；仍无法判断时保留「其他」。`GET /api/books` 新增 `content_origin` 筛选，`GET /api/stats` 新增 `by_content_origin` 计数。
+- **批量回填/重分类**：`POST /api/library/reclassify`（支持 `?sync=true` 或 body `{"sync": true}`）在后台对全库重算内容来源、分类与封面，`GET /api/library/reclassify` 返回进度与最近统计；Web UI 设置页有「重新分类 / 补全内容来源」按钮与进度，书库页有「全部 / 网络小说 / 非网络小说 / 来源未知」筛选 chips 和卡片/详情徽标。`enrich_library` 也会在扫描结束后自动补全新书。
+- 可选 AI 歧义分类：仅在 `use_ai=true` 且已配置 AI 时，对确定性规则标为歧义的内容来源调用 OpenAI 兼容接口，输入仅为紧凑书目元数据（简介片段最多 300 字），严格校验 JSON 的 `content_origin` 值，缓存于 `content_origin_ai_cache`，失败自动回退规则结果；未配置时统计回报 `AI未配置`。
 
 ### 可选 AI 分类（默认关闭）
 

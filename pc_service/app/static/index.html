@@ -97,6 +97,7 @@
                 </div>
               </div>
             </div>
+            <div id="origin-filter-chips" class="origin-chips" aria-label="内容来源筛选"></div>
             <div id="active-filter-chips" class="chips"></div>
             <div id="scan-progress" class="scan-progress hidden"></div>
             <div id="book-container" class="book-grid"></div>
@@ -189,7 +190,9 @@
             <div class="form-actions">
               <button id="btn-compact" class="btn">合并压缩（VACUUM）</button>
               <button id="btn-snapshot" class="btn">导出快照</button>
+              <button id="btn-reclassify" class="btn">重新分类 / 补全内容来源</button>
             </div>
+            <div id="reclassify-status" class="muted small"></div>
             <p class="muted small">所有书籍内容、封面和转换结果都按内容寻址存在单个 <code>.nrlib</code> 容器里（文本用 zstd 高压缩（旧版 xz 仍可读取），EPUB/ZIP/CBZ/PDF 等已压缩格式直接存储；无 WAL 残留）。拷贝这一个文件到新电脑或移动硬盘，用 <code>--library</code> 指向它即可直接打开；也可用 <code>manage.py import</code> 导入。</p>
           </div>
           <div class="card settings-card">

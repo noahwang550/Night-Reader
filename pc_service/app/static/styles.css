@@ -285,6 +285,14 @@ a { color: var(--accent); }
 .detail-cover .cover-fallback { font-size: 34px; }
 .detail-title { font-family: var(--serif); font-size: 24px; margin: 0 0 4px; line-height: 1.35; }
 .detail-author { color: var(--muted); margin-bottom: 12px; }
+.origin-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+.origin-chip { border: 1px solid rgba(120,100,70,.25); background: rgba(255,255,255,.55); color: var(--ink); border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.origin-chip em { font-style: normal; font-size: 11px; color: var(--muted); }
+.origin-chip.active { background: var(--ink); color: #fffaf0; border-color: var(--ink); }
+.origin-chip.active em { color: rgba(255,250,240,.75); }
+.badge.origin-web { background: rgba(48,112,78,.16); color: #2d6b4a; }
+.badge.origin-nonweb { background: rgba(46,92,138,.16); color: #2c5d8a; }
+.badge.origin-unknown { background: rgba(120,100,70,.14); color: #7a674e; }
 .detail-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .detail-intro { white-space: pre-wrap; color: var(--ink-2); background: var(--surface-2); border-radius: 10px; padding: 12px 14px; border: 1px solid var(--line); max-height: 190px; overflow-y: auto; font-size: 13px; }
 .detail-section { margin-top: 16px; }

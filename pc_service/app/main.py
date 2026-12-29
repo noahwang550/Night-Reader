@@ -6,6 +6,7 @@ import mimetypes
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from . import __version__
 from .auto_dedupe import DedupeAlreadyRunning, DedupeManager, dedupe_status
 from .config import DIRECT_UPLOAD_FORMATS, Settings, network_diagnostics
 from .converter import ConversionError, convert_book_to_epub
+from .content_origin import ORIGIN_LABELS, VALID_CONTENT_ORIGINS
 from .db import Database, row_to_dict, utcnow_iso
 from .dedupe import normalize_author, normalize_title, recompute_duplicates
 from .pages import render_transfer_error, render_transfer_page
@@ -114,6 +116,9 @@ def serialize_book(book: dict) -> dict:
     item["category_locked"] = bool(book.get("category_locked"))
     item["status_locked"] = bool(book.get("status_locked"))
     item["primary_locked"] = bool(book.get("primary_locked"))
+    item["content_origin"] = str(book.get("content_origin") or "unknown")
+    item["content_origin_source"] = str(book.get("content_origin_source") or "default")
+    item["content_origin_label"] = ORIGIN_LABELS.get(item["content_origin"], item["content_origin"])
     item["cover_url"] = f"/api/books/{book['id']}/cover" if (book.get("cover_path") or book.get("cover_hash")) else None
     item["added_at"] = book.get("created_at")
     item.update(_upload_view(book))
@@ -122,6 +127,93 @@ def serialize_book(book: dict) -> dict:
 
 def _book_row(conn: sqlite3.Connection, book_id: int) -> dict | None:
     return row_to_dict(conn.execute("SELECT * FROM books WHERE id=?", (book_id,)).fetchone())
+
+
+class EnrichAlreadyRunning(Exception):
+    pass
+
+
+class EnrichJobManager:
+    """Run enrich/reclassify in the background and expose progress."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running = False
+        self._state: dict | None = None
+
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._running
+
+    def current(self) -> dict | None:
+        with self._lock:
+            return dict(self._state) if self._state else None
+
+    def _set(self, **values) -> None:
+        with self._lock:
+            if self._state is not None:
+                self._state.update(values)
+
+    def start(
+        self,
+        db: Database,
+        taxonomy: Taxonomy,
+        settings: Settings,
+        *,
+        use_ai: bool = False,
+        reclassify: bool = False,
+        sync: bool = False,
+    ) -> dict:
+        with self._lock:
+            if self._running:
+                raise EnrichAlreadyRunning
+            self._running = True
+            self._state = {
+                "status": "running",
+                "phase": "reclassify",
+                "processed": 0,
+                "total": 0,
+                "current": "",
+                "started_at": utcnow_iso(),
+                "finished_at": None,
+                "stats": None,
+                "error": None,
+            }
+
+        def progress(update: dict) -> None:
+            self._set(
+                processed=int(update.get("processed") or 0),
+                total=int(update.get("total") or 0),
+                current=str(update.get("current") or ""),
+            )
+
+        def run() -> dict:
+            from .enrich import enrich_library
+
+            try:
+                stats = enrich_library(
+                    db, taxonomy, settings,
+                    progress_cb=progress,
+                    use_ai=use_ai,
+                    reclassify=reclassify,
+                    use_ai_origin=use_ai,
+                )
+                state = {"status": "completed", "stats": stats, "finished_at": utcnow_iso(), "error": None}
+                self._set(**state)
+                return state
+            except Exception as exc:
+                logger.exception("reclassify job failed")
+                state = {"status": "failed", "error": str(exc), "finished_at": utcnow_iso()}
+                self._set(**state)
+                return state
+            finally:
+                with self._lock:
+                    self._running = False
+
+        if sync:
+            return run()
+        threading.Thread(target=run, daemon=True).start()
+        return self.current() or {}
 
 
 def _duplicate_members(conn: sqlite3.Connection, book: dict) -> list[dict]:
@@ -183,6 +275,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db.init()
     manager = ScanManager(db, settings, taxonomy)
     auto_dedupe_manager = DedupeManager(db, settings)
+    enrich_manager = EnrichJobManager()
 
     app = FastAPI(title="夜读 · PC 本地书库服务", version=__version__)
     app.state.settings = settings
@@ -190,6 +283,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.taxonomy = taxonomy
     app.state.scan_manager = manager
     app.state.auto_dedupe_manager = auto_dedupe_manager
+    app.state.enrich_manager = enrich_manager
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -223,7 +317,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ------------------------------------------------------------------
     @app.get("/api/taxonomy")
     def api_taxonomy() -> dict:
-        return taxonomy.api_payload()
+        payload = taxonomy.api_payload()
+        payload["content_origins"] = list(VALID_CONTENT_ORIGINS)
+        payload["content_origin_labels"] = dict(ORIGIN_LABELS)
+        return payload
 
     def _ai_view() -> dict:
         return {
@@ -374,15 +471,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/library/enrich")
     def enrich_library_endpoint(payload: dict | None = Body(default=None)) -> Response:
         payload = payload or {}
-        if manager.is_running():
-            return _err("scan_running", "扫描进行中，请稍后再整理", 409)
+        if not isinstance(payload, dict):
+            payload = {}
+        if manager.is_running() or enrich_manager.is_running():
+            return _err("scan_running", "扫描或整理进行中，请稍后再试", 409)
         from .enrich import enrich_library
 
+        use_ai = bool(payload.get("use_ai"))
         stats = enrich_library(
             db, taxonomy, settings,
-            use_ai=bool(payload.get("use_ai")) if isinstance(payload, dict) else False,
+            use_ai=use_ai,
+            reclassify=bool(payload.get("reclassify")),
+            use_ai_origin=bool(payload.get("use_ai_origin", use_ai)),
         )
         return JSONResponse(stats)
+
+    @app.post("/api/library/reclassify")
+    def reclassify_library_endpoint(
+        payload: dict | None = Body(default=None), sync: bool = False
+    ) -> Response:
+        payload = payload or {}
+        if not isinstance(payload, dict):
+            return _err("invalid_payload", "请求内容必须是对象", 422)
+        if manager.is_running() or enrich_manager.is_running():
+            return _err("busy", "扫描或整理进行中，请稍后再试", 409)
+        use_ai = bool(payload.get("use_ai", True))
+        run_sync = bool(sync or payload.get("sync", False))
+        try:
+            state = enrich_manager.start(
+                db, taxonomy, settings,
+                use_ai=use_ai,
+                reclassify=True,
+                sync=run_sync,
+            )
+        except EnrichAlreadyRunning:
+            return _err("enrich_running", "重新分类正在进行中", 409)
+        return JSONResponse(state, status_code=200 if run_sync else 202)
+
+    @app.get("/api/library/reclassify")
+    def reclassify_status() -> dict:
+        current = enrich_manager.current()
+        if current:
+            return current
+        return {"status": "idle", "processed": 0, "total": 0, "stats": None, "error": None}
 
     @app.get("/api/settings/scan")
     def get_scan_settings() -> dict:
@@ -433,6 +564,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         format: str = "",
         tag: str = "",
         duplicate: str = "",
+        content_origin: str = "",
         locked: str = "",
         page: int = 1,
         page_size: int = 30,
@@ -474,6 +606,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 where.append("duplicate_of IS NOT NULL")
             elif dup in ("unique", "none"):
                 where.append("dup_group IS NULL")
+        if content_origin:
+            origin = content_origin.strip().lower()
+            if origin in VALID_CONTENT_ORIGINS:
+                where.append("content_origin = ?")
+                params.append(origin)
         if locked:
             if locked in ("category", "category_locked"):
                 where.append("category_locked = 1")
@@ -736,6 +873,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 r[0]: int(r[1])
                 for r in conn.execute("SELECT status, COUNT(*) FROM books GROUP BY status ORDER BY status")
             }
+            by_content_origin = {origin: 0 for origin in VALID_CONTENT_ORIGINS}
+            for r in conn.execute(
+                "SELECT content_origin, COUNT(*) FROM books GROUP BY content_origin ORDER BY content_origin"
+            ):
+                by_content_origin[str(r[0] or "unknown")] = int(r[1])
             categories = conn.execute(
                 "SELECT category, COUNT(*) FROM books GROUP BY category ORDER BY COUNT(*) DESC, category"
             ).fetchall()
@@ -756,6 +898,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "total_books": total,
             "by_format": by_format,
             "by_status": by_status,
+            "by_content_origin": by_content_origin,
             "categories": [{"category": c, "count": int(n)} for c, n in categories],
             "duplicate_groups": dup_groups,
             "duplicate_books": dup_books,

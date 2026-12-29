@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path, PurePosixPath
 
+from .content_origin import classify_content_origin
 from .covers import generate_cover
 from .metadata import BookMeta
 from .taxonomy import UNCLASSIFIED, Taxonomy
@@ -129,6 +130,23 @@ def finalize_meta(
     if not cover:
         cover = generate_cover(title, meta.author, category, seed=path_value or title)
 
+    origin_result = classify_content_origin(
+        {
+            "title": title,
+            "author": meta.author or "",
+            "intro": meta.intro or "",
+            "format": fmt,
+            "word_count": int(meta.word_count or 0),
+            "status": status,
+            "category": category,
+            "metadata": metadata,
+            "file_path": path_value,
+            "filename_tags": filename_tags,
+            "subjects": subjects,
+            "path_hints": path_hints(path_value),
+        }
+    )
+
     return {
         "title": title,
         "author": meta.author or "",
@@ -138,6 +156,8 @@ def finalize_meta(
         "status_source": status_source,
         "category": category,
         "category_source": category_source,
+        "content_origin": origin_result.content_origin,
+        "content_origin_source": "rules",
         "tags": tags,
         "metadata": metadata,
         "text_fingerprint": meta.text_fingerprint,
